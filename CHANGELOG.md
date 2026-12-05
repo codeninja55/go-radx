@@ -97,6 +97,12 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- `dicomweb.Client.Store` returns a `*StoreError` carrying the HTTP status when a 202 or 409 response body is
+  not a PS3.18 store response (a JSON error object, plain text, or nothing), instead of a generic parse error
+  that lost the status. (#165)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
