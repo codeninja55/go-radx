@@ -97,6 +97,12 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
+  deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
+  differs from the uncompressed encoding and inflates to exactly it. (#166)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
