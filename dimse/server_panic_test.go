@@ -200,9 +200,13 @@ func TestServerHandlerPanicDoesNotKillProcess(t *testing.T) {
 			if err != nil {
 				t.Fatalf("child process for mode %q failed: %v\n%s", mode, err, out)
 			}
-			// With no hook configured the panic must still be reported (default: standard logger).
-			if !strings.Contains(string(out), syntheticPanic) {
+			// With no hook configured the panic must still be reported (default: standard logger),
+			// naming the value's type but never the value itself.
+			if !strings.Contains(string(out), "dimse: recovered handler panic (value of type string)") {
 				t.Errorf("child output does not report the handler panic:\n%s", out)
+			}
+			if strings.Contains(string(out), syntheticPanic) {
+				t.Errorf("child output contains the panic value:\n%s", out)
 			}
 		})
 	}

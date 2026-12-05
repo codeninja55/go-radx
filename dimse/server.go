@@ -165,8 +165,10 @@ func WithAuthenticator(authenticate func(id *UserIdentity, peer net.Addr) ([]byt
 // operation ends only that association with an A-ABORT (service-user source, PS3.8 Table 9-26). The
 // Server and its other associations keep running either way. hook runs on the goroutine that
 // recovered the panic (the association's, or the C-FIND/C-MOVE match pump's), so it must be safe for
-// concurrent use and must not block; a panic inside hook is recovered too. A nil hook restores the default, which
-// writes the panic and stack to the standard library logger.
+// concurrent use and must not block; a panic inside hook is recovered too. The panic value in
+// HandlerPanicError.Value may hold patient data; HandlerPanicError.Error names only its type. A nil
+// hook restores the default, which writes the panic value's type and the stack (never the value) to
+// the standard library logger.
 func WithHandlerPanicHook(hook func(error)) ServerOption {
 	return func(c *serverConfig) { c.handlerPanicHook = hook }
 }

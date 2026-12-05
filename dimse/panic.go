@@ -32,16 +32,17 @@ func newHandlerPanicError(recovered any) *HandlerPanicError {
 
 // reportHandlerPanic passes hp to the hook in ctx, or to the standard library logger when there is
 // none, so a recovered panic is never silent. A panic raised by the hook itself is recovered and
-// logged, because a recover point must not become a new crash site.
+// logged, because a recover point must not become a new crash site. Neither log line writes a panic
+// value, which may hold patient data: only its Go type and the stack are logged.
 func reportHandlerPanic(ctx context.Context, hp *HandlerPanicError) {
 	hook, _ := ctx.Value(handlerPanicHookKey{}).(func(error))
 	if hook == nil {
-		log.Printf("%v\n%s", hp, hp.Stack)
+		log.Printf("%s\n%s", hp.Error(), hp.Stack)
 		return
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			log.Printf("dimse: handler panic hook panicked: %v\n%s", r, debug.Stack())
+			log.Printf("dimse: handler panic hook panicked (value of type %T)\n%s", r, debug.Stack())
 		}
 	}()
 	hook(hp)
