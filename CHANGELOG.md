@@ -97,6 +97,15 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- A panic in a DIMSE server handler no longer ends the process: a panicking C-STORE handler is answered with a
+  0xC000 C-STORE-RSP and any other handler or hook panic aborts only its own association.
+  `dimse.WithHandlerPanicHook` reports each recovered panic; the default log line and the error text name only
+  the type of the panic value, never the value. An association over the `WithMaxAssociations` limit is answered
+  with an A-ASSOCIATE-RJ (rejected-transient, local-limit-exceeded, PS3.8 Table 9-21) instead of a closed
+  socket. (#174)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added

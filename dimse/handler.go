@@ -246,7 +246,7 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 	if cmd.HasMoveOriginator {
 		info.MoveOriginatorAETitle = cmd.MoveOriginatorAETitle
 	}
-	status := h.Store(ctx, ds, info)
+	status := callStore(ctx, h, ds, info)
 
 	rsp := CommandSet{
 		CommandField:              CommandCStoreRSP,
@@ -261,6 +261,21 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 		return Status{}, err
 	}
 	return status, nil
+}
+
+// callStore runs the StoreHandler and turns a panic into StatusStoreCannotUnderstand (0xC000, a
+// C-STORE failure in PS3.4 Table B.2-1; PS3.7 9.1.1.1.9 lists no general processing-failure status
+// for C-STORE), after reporting it. Nothing has been written for this message yet, so the RSP can
+// still be sent and the association can carry on. The defer is open-coded by the compiler, so the
+// cost on the normal path is a few instructions per C-STORE.
+func callStore(ctx context.Context, h StoreHandler, ds *dicom.DataSet, info OpInfo) (status Status) {
+	defer func() {
+		if r := recover(); r != nil {
+			reportHandlerPanic(ctx, newHandlerPanicError(r))
+			status = StatusStoreCannotUnderstand
+		}
+	}()
+	return h.Store(ctx, ds, info)
 }
 
 // acceptedTransferSyntaxResolver maps a presentation context ID to the transfer syntax the

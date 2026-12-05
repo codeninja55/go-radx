@@ -40,7 +40,11 @@ func (k AssociationErrorKind) String() string {
 // unestablished/released association (Codex DIMSE-017). It names the kind, source, and reason
 // without PHI; it never carries a patient value.
 type AssociationError struct {
-	Kind   AssociationErrorKind
+	Kind AssociationErrorKind
+	// Result is the A-ASSOCIATE-RJ result (PS3.8 Table 9-21): 1 rejected-permanent, 2
+	// rejected-transient. It is 0 for kinds other than AssociationRejected. A transient rejection
+	// (for example local-limit-exceeded) may succeed if retried later.
+	Result uint8
 	Source uint8 // PS3.8 rejection/abort source (0 when not applicable)
 	Reason uint8 // PS3.8 reason (0 when not applicable)
 	// Detail names the violated constraint for kinds without a wire source/reason.
@@ -52,6 +56,24 @@ func (e *AssociationError) Error() string {
 		return fmt.Sprintf("dimse: association %s: %s", e.Kind, e.Detail)
 	}
 	return fmt.Sprintf("dimse: association %s (source %d, reason %d)", e.Kind, e.Source, e.Reason)
+}
+
+// HandlerPanicError reports a panic the Server recovered from an application handler (or a hook such
+// as an association authorizer) while serving one association. The Server passes it to the hook set
+// with WithHandlerPanicHook. It carries the recovered panic value and the stack of the goroutine that
+// panicked, and never a data set. Error names only the Go type of the value, so the error is safe to
+// log.
+type HandlerPanicError struct {
+	// Value is whatever the handler passed to panic. It may hold patient data, so it must not be
+	// logged unless the application has decided that is acceptable.
+	Value any
+	// Stack is the panicking goroutine's stack trace. It shows function arguments only as raw
+	// machine words, never the contents of strings or other values.
+	Stack []byte
+}
+
+func (e *HandlerPanicError) Error() string {
+	return fmt.Sprintf("dimse: recovered handler panic (value of type %T)", e.Value)
 }
 
 // AbortError reports an A-ABORT (user) or A-P-ABORT (provider) on an established association.

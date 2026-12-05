@@ -100,6 +100,9 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, cm
 			matches.stop()
 			return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
 		case match := <-matches.ch:
+			if match.panicked != nil {
+				panic(match.panicked)
+			}
 			if !match.ok {
 				// The handler exhausted its matches without a terminal of its own: send the terminal
 				// Success RSP, the no-hang contract (zero matches still terminates). Stop the cancel
@@ -195,11 +198,13 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
 // findMatch is one yield pulled from a FindHandler's iterator: a status, its identifier (Pending
-// only), and ok=false once the iterator is exhausted.
+// only), and ok=false once the iterator is exhausted. panicked is non-nil when the iterator panicked;
+// the consumer re-panics with it on the association goroutine, where it is reported and aborted.
 type findMatch struct {
 	status     Status
 	identifier *dicom.DataSet
 	ok         bool
+	panicked   *HandlerPanicError
 }
 
 // findMatchPump drives a FindHandler's iter.Seq2 in a tracked goroutine, delivering each yield over a
@@ -214,12 +219,30 @@ type findMatchPump struct {
 }
 
 // newFindMatchPump starts the pump goroutine draining seq under ctx.
+//
+// The handler's iterator runs on the pump goroutine, out of reach of the association goroutine's
+// recover, so the pump recovers a panic itself. It hands the panic to the consumer when the consumer is
+// still waiting (it is then reported once, by the association), and reports it here otherwise.
 func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]) *findMatchPump {
 	p := &findMatchPump{
 		ch:   make(chan findMatch),
 		quit: make(chan struct{}),
 	}
 	go func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			hp := newHandlerPanicError(r)
+			select {
+			case p.ch <- findMatch{panicked: hp}:
+			case <-ctx.Done():
+				reportHandlerPanic(ctx, hp)
+			case <-p.quit:
+				reportHandlerPanic(ctx, hp)
+			}
+		}()
 		for status, identifier := range seq {
 			select {
 			case p.ch <- findMatch{status: status, identifier: identifier, ok: true}:

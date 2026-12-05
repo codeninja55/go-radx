@@ -290,7 +290,25 @@ func WithRequireCalledAETitle(t AETitle) ServerOption
 func WithRequireCallingAETitles(t ...AETitle) ServerOption
 func WithAssociationAuthorizer(authorize func(callingAE string, peer net.Addr) error) ServerOption
 func WithAuthenticator(authenticate func(id *UserIdentity, peer net.Addr) ([]byte, error)) ServerOption // PS3.7 D.3.3.7
+func WithHandlerPanicHook(hook func(error)) ServerOption // receives each recovered *HandlerPanicError
 ```
+
+When every `WithMaxAssociations` slot (default 10) is in use, the server reads the next peer's A-ASSOCIATE-RQ and
+answers it with an A-ASSOCIATE-RJ: result 2 (rejected-transient), source 3 (service-provider, presentation related
+function), reason 2 (local-limit-exceeded), as PS3.8 Table 9-21 defines. The RQ read is bounded by the AE's ACSE
+timeout, so a peer that connects and sends nothing is dropped. A rejected association never holds an association
+slot. The goroutines that read and reject are capped at the same number as the limit; past that cap the connection
+is closed with no reply. The SCU sees an `*AssociationError` with `Kind` `AssociationRejected` and `Result` 2, so it
+can retry later.
+
+A panic in a handler does not stop the server. A panicking `StoreHandler` is answered with a C-STORE-RSP of `0xC000`
+(Error: Cannot understand, PS3.4 Table B.2-1) and the association continues. A panic in any other handler, in a
+C-FIND or C-MOVE match iterator, or in an authorizer or authenticator hook ends only that association with an
+A-ABORT (service-user source, PS3.8 Table 9-26). Every recovered panic is passed to the `WithHandlerPanicHook`
+function as a `*HandlerPanicError` that carries the panic value and stack, never a data set. The panic value may
+hold patient data, so `Error()` names only its Go type, and an application reads `Value` only by deliberate choice.
+With no hook set, the server writes the value's type and the stack to the standard library logger, never the value.
+The stack shows function arguments only as raw machine words, not string contents.
 
 ## Negotiation primitives
 
@@ -789,10 +807,20 @@ Errors are values (PRD §8.2). Three typed error categories cover the protocol s
 // during establishment. Rendered with the rejection reason by name, never bare codes.
 type AssociationError struct {
 	Kind   AssociationErrorKind // Rejected, Aborted, ProviderAborted, Timeout
+	Result uint8                // A-ASSOCIATE-RJ result: 1 rejected-permanent, 2 rejected-transient
 	Source uint8                // PS3.8 rejection/abort source
 	Reason uint8                // PS3.8 reason
 }
 func (e *AssociationError) Error() string
+
+// HandlerPanicError reports a panic the Server recovered from a handler or hook. It is passed to the
+// WithHandlerPanicHook function and carries the panic value and stack, never a data set. Error() names
+// only the value's Go type.
+type HandlerPanicError struct {
+	Value any    // may hold patient data: do not log it without deciding that is acceptable
+	Stack []byte // arguments appear as raw machine words, never string contents
+}
+func (e *HandlerPanicError) Error() string
 
 // AbortError reports an A-ABORT (user) or A-P-ABORT (provider) on an established association.
 type AbortError struct {
