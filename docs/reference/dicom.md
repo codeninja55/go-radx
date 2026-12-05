@@ -327,6 +327,10 @@ parses defined and undefined-length items recursively, honouring both encodings,
 loss. Recursion is bounded: a configurable maximum nesting depth (default 64) guards against a maliciously deep
 sequence, returning a typed error rather than overflowing the stack.
 
+A retired Group Length element (gggg,0000) in group 0008 or above is kept, and the writer recomputes its value from the
+elements of its group as they are encoded. PS3.5 §7.2 requires a Group Length element that is present to be consistent
+with the encoding of the data set, and it would otherwise go stale when a value in the group changes length.
+
 ### UID
 
 A `UID` is a dotted-numeric ISO OID of at most 64 characters (VR `UI`). It identifies SOP Classes and Instances,
