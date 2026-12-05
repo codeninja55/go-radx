@@ -376,7 +376,7 @@ func (s *Server) serveConn(ctx context.Context, conn *dul.Conn) {
 		Authenticate: s.authenticate(conn.RemoteAddr()),
 	}
 	move := moveSupport{ae: s.ae, destinations: s.cfg.moveDestinations}
-	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.handler, move); err != nil {
+	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.ae.config().limits, s.handler, move); err != nil {
 		// The association ended on a fault (rejection, abort, protocol error, or a connection the
 		// peer or Shutdown closed under us); the connection is closed below regardless. The error
 		// is intentionally not logged here (no logger wired into the skeleton yet) and never

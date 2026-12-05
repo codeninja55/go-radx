@@ -63,7 +63,7 @@ func (a *Association) Echo(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 
-	rsp, _, err := receiveCommand(opCtx, conn, m)
+	rsp, _, err := receiveCommand(opCtx, conn, m, a.limits)
 	if err != nil {
 		return Status{}, err
 	}

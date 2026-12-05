@@ -131,7 +131,7 @@ func serveEcho(ctx context.Context, acc *acse.Acceptor, calling, called AETitle,
 	conn := acc.Conn()
 	m := acc.Machine()
 
-	cmd, pcID, err := receiveCommand(ctx, conn, m)
+	cmd, pcID, err := receiveCommand(ctx, conn, m, defaultReceiveLimits())
 	if err != nil {
 		return Status{}, err
 	}

@@ -82,7 +82,7 @@ func (a *Association) NGet(ctx context.Context, sopClassUID dicom.SOPClassUID, i
 		return NGetResult{}, err
 	}
 
-	rsp, ds, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts))
+	rsp, ds, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts).withLimits(a.limits))
 	if err != nil {
 		return NGetResult{}, err
 	}

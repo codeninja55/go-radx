@@ -103,7 +103,7 @@ func (a *Association) Move(
 		// Message ID and drains the outstanding responses to the terminal, leaving the association
 		// clean for reuse.
 		for {
-			rsp, rspDS, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts))
+			rsp, rspDS, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts).withLimits(a.limits))
 			if err != nil {
 				// A cancelled or expired PARENT ctx is the cancellation contract: send a C-CANCEL and
 				// drain. A deadline that fired only on opCtx (the DIMSE timeout, parent still live) is a
