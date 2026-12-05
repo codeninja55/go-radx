@@ -265,21 +265,94 @@ func (c *Client) StoreToStudy(ctx context.Context, study dicom.UID, instances ..
 	return c.store(ctx, path, instances...)
 }
 
-// store builds the multipart/related STOW-RS body and POSTs it to path (either the root
-// /studies target or a study-scoped /studies/{study} target), then parses and fail-closes
-// on the application/dicom+json store response.
-func (c *Client) store(ctx context.Context, path string, instances ...*dicom.DataSet) (*StoreResponse, error) {
-	if len(instances) == 0 {
-		return nil, fmt.Errorf("dicomweb: Store requires at least one instance")
-	}
+// StoreFiles POSTs one or more Part 10 files to the unconstrained /studies target. Each
+// file is encoded in its own transfer syntax, f.Meta.TransferSyntaxUID, so an instance
+// read in an encapsulated (compressed) transfer syntax is stored as it was read, with its
+// fragment stream unchanged. A file with a nil Meta or an empty transfer syntax is encoded
+// as Explicit VR Little Endian. An empty File Meta SOP Class or SOP Instance UID is taken
+// from the data set; one that differs from the data set is rejected with
+// ErrInvalidResource before anything is sent. The caller's files are not modified. The
+// fail-closed semantics match Store.
+func (c *Client) StoreFiles(ctx context.Context, files ...*dicom.File) (*StoreResponse, error) {
+	return c.storeFiles(ctx, "/studies", files)
+}
 
-	var body bytes.Buffer
-	mw := NewMultipartWriter(&body, mediaTypeDICOM)
+// StoreFilesToStudy is StoreFiles against the study-scoped /studies/{study} target; see
+// StoreToStudy for the constraint the origin applies.
+func (c *Client) StoreFilesToStudy(ctx context.Context, study dicom.UID, files ...*dicom.File) (*StoreResponse, error) {
+	path, err := NewStudy(study).Path()
+	if err != nil {
+		return nil, err
+	}
+	return c.storeFiles(ctx, path, files)
+}
+
+// StoreEncoded POSTs one or more pre-encoded Part 10 objects to the unconstrained /studies
+// target. Each object is sent byte for byte as one application/dicom part; it is not
+// decoded. An object without the Part 10 preamble and "DICM" prefix is rejected with
+// ErrInvalidResource before anything is sent. The fail-closed semantics match Store.
+func (c *Client) StoreEncoded(ctx context.Context, objects ...[]byte) (*StoreResponse, error) {
+	return c.storeEncoded(ctx, "/studies", objects)
+}
+
+// StoreEncodedToStudy is StoreEncoded against the study-scoped /studies/{study} target; see
+// StoreToStudy for the constraint the origin applies.
+func (c *Client) StoreEncodedToStudy(ctx context.Context, study dicom.UID, objects ...[]byte) (*StoreResponse, error) {
+	path, err := NewStudy(study).Path()
+	if err != nil {
+		return nil, err
+	}
+	return c.storeEncoded(ctx, path, objects)
+}
+
+// store encodes each instance as Explicit VR Little Endian and POSTs the objects to path.
+func (c *Client) store(ctx context.Context, path string, instances ...*dicom.DataSet) (*StoreResponse, error) {
+	objects := make([][]byte, 0, len(instances))
 	for _, ds := range instances {
 		raw, err := encodeInstance(ds, defaultStorageTransferSyntax)
 		if err != nil {
 			return nil, err
 		}
+		objects = append(objects, raw)
+	}
+	return c.storeObjects(ctx, path, objects)
+}
+
+// storeFiles encodes each file in its own transfer syntax and POSTs the objects to path.
+func (c *Client) storeFiles(ctx context.Context, path string, files []*dicom.File) (*StoreResponse, error) {
+	objects := make([][]byte, 0, len(files))
+	for _, f := range files {
+		raw, err := encodeFile(f)
+		if err != nil {
+			return nil, err
+		}
+		objects = append(objects, raw)
+	}
+	return c.storeObjects(ctx, path, objects)
+}
+
+// storeEncoded checks each pre-encoded object for the Part 10 prefix and POSTs the objects
+// to path unchanged.
+func (c *Client) storeEncoded(ctx context.Context, path string, objects [][]byte) (*StoreResponse, error) {
+	for _, object := range objects {
+		if err := requirePart10Prefix(object); err != nil {
+			return nil, err
+		}
+	}
+	return c.storeObjects(ctx, path, objects)
+}
+
+// storeObjects builds the multipart/related STOW-RS body from complete Part 10 objects and
+// POSTs it to path (either the root /studies target or a study-scoped /studies/{study}
+// target), then parses and fail-closes on the application/dicom+json store response.
+func (c *Client) storeObjects(ctx context.Context, path string, objects [][]byte) (*StoreResponse, error) {
+	if len(objects) == 0 {
+		return nil, fmt.Errorf("dicomweb: Store requires at least one instance")
+	}
+
+	var body bytes.Buffer
+	mw := NewMultipartWriter(&body, mediaTypeDICOM)
+	for _, raw := range objects {
 		if err := mw.AddPart(mediaTypeDICOM, bytes.NewReader(raw)); err != nil {
 			return nil, err
 		}

@@ -43,6 +43,61 @@ func encodeInstance(ds *dicom.DataSet, ts dicom.TransferSyntax) ([]byte, error) 
 	return buf.Bytes(), nil
 }
 
+// encodeFile renders f as a complete Part 10 application/dicom object in its own transfer
+// syntax, so a file read in an encapsulated transfer syntax keeps its fragment stream. A nil
+// Meta or an empty transfer syntax selects the default. The File Meta SOP Class and SOP
+// Instance UIDs are taken from the data set when empty and must match it otherwise: an
+// object whose File Meta names a different instance than its content would be indexed
+// under the wrong identity. f is not modified.
+func encodeFile(f *dicom.File) ([]byte, error) {
+	if f == nil {
+		return nil, fmt.Errorf("%w: file is nil", ErrInvalidResource)
+	}
+	if err := requireSOPIdentity(f.DataSet); err != nil {
+		return nil, err
+	}
+	sopClass, _ := f.DataSet.GetString(dicom.TagSOPClassUID)
+	sopInstance, _ := f.DataSet.GetString(dicom.TagSOPInstanceUID)
+
+	var meta dicom.FileMeta
+	if f.Meta != nil {
+		meta = *f.Meta
+	}
+	if meta.MediaStorageSOPClassUID == "" {
+		meta.MediaStorageSOPClassUID = dicom.SOPClassUID(sopClass)
+	}
+	if meta.MediaStorageSOPInstanceUID == "" {
+		meta.MediaStorageSOPInstanceUID = dicom.SOPInstanceUID(sopInstance)
+	}
+	if string(meta.MediaStorageSOPClassUID) != sopClass {
+		return nil, fmt.Errorf("%w: File Meta SOP Class UID (0002,0002) differs from the data set's (0008,0016)", ErrInvalidResource)
+	}
+	if string(meta.MediaStorageSOPInstanceUID) != sopInstance {
+		return nil, fmt.Errorf("%w: File Meta SOP Instance UID (0002,0003) differs from the data set's (0008,0018)", ErrInvalidResource)
+	}
+	if meta.TransferSyntaxUID == "" {
+		meta.TransferSyntaxUID = defaultStorageTransferSyntax
+	}
+
+	var buf bytes.Buffer
+	if err := dicom.Write(&buf, &dicom.File{Preamble: f.Preamble, Meta: &meta, DataSet: f.DataSet}); err != nil {
+		return nil, fmt.Errorf("dicomweb: encode application/dicom part: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// part10PrefixOffset is where the "DICM" prefix follows the 128-byte preamble (PS3.10 §7.1).
+const part10PrefixOffset = 128
+
+// requirePart10Prefix rejects bytes that do not start with the Part 10 preamble and "DICM"
+// prefix. It reads nothing past the prefix, so the object is never decoded.
+func requirePart10Prefix(object []byte) error {
+	if len(object) < part10PrefixOffset+4 || string(object[part10PrefixOffset:part10PrefixOffset+4]) != "DICM" {
+		return fmt.Errorf("%w: object is not a Part 10 file (no DICM prefix)", ErrInvalidResource)
+	}
+	return nil
+}
+
 // encodeRetrievedInstance renders a retrieved instance as a Part-10 application/dicom object
 // for a WADO-RS response, honouring the transfer-syntax decision. The decision is taken to be
 // acceptable; the caller has already answered 406 otherwise.
