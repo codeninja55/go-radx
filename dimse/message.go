@@ -126,6 +126,10 @@ type messageReassembler struct {
 
 	command *CommandSet
 	dataset *dicom.DataSet
+	// datasetErr holds the dicom decode error when the command set decoded but the data set did
+	// not. The SCP uses it to answer that message with a failure status instead of aborting,
+	// because the whole message has been consumed and the association is still in step.
+	datasetErr error
 }
 
 // newMessageReassembler builds a reassembler that decodes the dataset with the fixed transfer
@@ -192,6 +196,7 @@ func (r *messageReassembler) add(item pdu.PresentationDataValue) (bool, error) {
 		}
 		ds, err := dicom.DecodeDataSet(bytes.NewReader(r.datasetBytes), ts)
 		if err != nil {
+			r.datasetErr = err
 			return false, &ProtocolError{State: Sta6, Detail: "decoding C-STORE dataset with the negotiated transfer syntax: " + err.Error()}
 		}
 		r.dataset = ds
