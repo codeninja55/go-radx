@@ -253,7 +253,7 @@ func (ds *DataSet) GetString(t Tag) (string, bool)        // first value of a te
 func (ds *DataSet) GetStrings(t Tag) ([]string, bool)     // all backslash-separated values
 func (ds *DataSet) GetUID(t Tag) (UID, bool)
 func (ds *DataSet) GetInt(t Tag) (int64, bool)            // IS/SS/US/SL/UL/SV/UV
-func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS
+func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS; ok is false for an empty or non-decimal first value
 func (ds *DataSet) GetSequence(t Tag) (*Sequence, bool)   // SQ
 func (ds *DataSet) GetPersonName(t Tag) (PersonName, bool)
 ```
@@ -434,6 +434,20 @@ func (d Decimal) BigFloat() *big.Float
 func (d Decimal) Int64() (n int64, ok bool)     // ok is false if d is not integral
 func (d Decimal) MarshalJSON() ([]byte, error)  // emits the preserved lexical form, unquoted for FHIR decimal
 func (d *Decimal) UnmarshalJSON(b []byte) error
+```
+
+The reader strips the leading and trailing spaces that PS3.5 Table 6.2-1 permits on a DS or IS value and accepts an
+empty value inside a multi-valued field (PS3.5 §6.4). A value outside the VR's lexical rules does not fail the read: it
+keeps its text, its numeric accessors report `ok == false`, and validation reports it. A value field that the unpadded
+values cannot reproduce is written back byte for byte.
+
+```go
+// Validate reports the first value that breaks the DS or IS lexical rules.
+func (v *Decimals) Validate() error
+
+// ValidateValues reports every DS and IS element with a non-conformant value, sequence items included.
+// Each *ValueError names the tag and VR and never carries the value.
+func (ds *DataSet) ValidateValues() []*ValueError
 ```
 
 ### PersonName
