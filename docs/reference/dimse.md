@@ -290,6 +290,46 @@ func WithRequireCalledAETitle(t AETitle) ServerOption
 func WithRequireCallingAETitles(t ...AETitle) ServerOption
 func WithAssociationAuthorizer(authorize func(callingAE string, peer net.Addr) error) ServerOption
 func WithAuthenticator(authenticate func(id *UserIdentity, peer net.Addr) ([]byte, error)) ServerOption // PS3.7 D.3.3.7
+func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption
+
+// ServerErrorInfo identifies where a Server fault happened. It holds no data set content and no SOP Instance UID.
+type ServerErrorInfo struct {
+	CallingAETitle AETitle
+	CalledAETitle  AETitle
+	SOPClassUID    dicom.SOPClassUID // zero when the command set was not readable
+	MessageID      uint16            // zero when the command set was not readable
+}
+```
+
+#### Faults on an established association
+
+The Server answers inbound faults on the wire as follows:
+
+- A C-STORE whose command set decodes but whose data set does not decode with the negotiated transfer syntax gets a
+  C-STORE-RSP with status `0xC000` ("Error: Cannot understand", PS3.4 Table B.2-1). The handler is not called. The
+  association stays open for further operations.
+- Any other message the Server cannot process gets an A-ABORT (PS3.8 §9.3.8, service-user source) before the transport
+  closes. This includes an undecodable data set on a command other than C-STORE. When the DUL layer detects the fault
+  (a malformed or unexpected PDU), it has already sent a provider A-ABORT, and the Server sends no second one.
+
+`WithErrorHandler` lets the embedding application see these faults:
+
+- For the C-STORE case, the handler receives a `*DataSetDecodeError` and the association continues.
+- For the A-ABORT case, the handler receives the fault and the association ends. The fault is typically a
+  `*ProtocolError`. It is a `*DataSetDecodeError` when the undecodable data set came with a command other than C-STORE.
+- A transport failure such as a peer reset also arrives as a `*ProtocolError`, because the DUL treats an unreadable PDU
+  as a protocol fault. Do not count every reported error as a refused instance.
+
+The handler does not receive negotiation failures, idle timeouts, a peer A-ABORT or release, an orderly close, or
+Shutdown. It runs on the association's goroutine and must be safe for concurrent use.
+
+```go
+srv := dimse.NewServer(ae, dimse.StorageContexts(), h,
+	dimse.WithErrorHandler(func(err error, info dimse.ServerErrorInfo) {
+		logger.Warn("dimse fault", "err", err, "calling", info.CallingAETitle,
+			"sop_class", info.SOPClassUID, "message_id", info.MessageID)
+	}),
+)
 ```
 
 ## Negotiation primitives
@@ -781,7 +821,7 @@ DIMSE-016).
 
 ## Error model
 
-Errors are values (PRD §8.2). Three typed error categories cover the protocol surface, all compatible with
+Errors are values (PRD §8.2). Four typed error categories cover the protocol surface, all compatible with
 `errors.Is` / `errors.As`:
 
 ```go
@@ -809,6 +849,14 @@ type ProtocolError struct {
 	Detail string
 }
 func (e *ProtocolError) Error() string
+
+// DataSetDecodeError reports an inbound message whose command set was readable but whose data set could not be
+// decoded with the negotiated transfer syntax. Unwrap returns the dicom decode error, which names structure only.
+type DataSetDecodeError struct {
+	Err error
+}
+func (e *DataSetDecodeError) Error() string
+func (e *DataSetDecodeError) Unwrap() error
 ```
 
 A DIMSE `Status` of `Failure` category is **not** an `error` by itself — it is data the caller inspects with
