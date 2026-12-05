@@ -2,7 +2,9 @@ package dicom
 
 import (
 	"bytes"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -194,5 +196,72 @@ func TestWindowingIgnoresWindowWithNonConformantValue(t *testing.T) {
 	}
 	if !slices.Equal(out, in) {
 		t.Errorf("ApplyWindowing = %v, want the input unchanged because the window is not usable", out)
+	}
+}
+
+// A value longer than the DS cap is kept as text and is never parsed, so the cost of
+// a hostile value field stays linear in its length.
+func TestOverLongNumericStringHasNoNumericValue(t *testing.T) {
+	sliceThickness := NewTag(0x0018, 0x0050)
+	long := strings.Repeat("0", 4095) + "1"
+	f, stream := readNumericString(t, sliceThickness, VRDS, long)
+
+	e, _ := f.DataSet.Get(sliceThickness)
+	d := e.Value.(*Decimals).Decimals()[0]
+	if d.String() != long {
+		t.Errorf("text of the over-long value was not kept")
+	}
+	if _, ok := d.Float64(); ok {
+		t.Errorf("Float64 reported a value for a DS longer than 16 bytes")
+	}
+	var out bytes.Buffer
+	if err := Write(&out, f); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), stream) {
+		t.Errorf("round trip is not byte-identical")
+	}
+}
+
+// PS3.5 6.4: delimiters alone, without any value, are an empty element value.
+func TestDelimiterOnlyNumericStringIsEmpty(t *testing.T) {
+	pixelSpacing := NewTag(0x0028, 0x0030)
+	for _, raw := range []string{`\\\\`, "  ", `\ \ `} {
+		f, stream := readNumericString(t, pixelSpacing, VRDS, raw)
+		if got := decimalStrings(t, f.DataSet, pixelSpacing); len(got) != 0 {
+			t.Errorf("value field %q decoded to %d values, want none", raw, len(got))
+		}
+		if issues := f.DataSet.ValidateValues(); len(issues) != 0 {
+			t.Errorf("value field %q reported %v", raw, issues)
+		}
+		var out bytes.Buffer
+		if err := Write(&out, f); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if !bytes.Equal(out.Bytes(), stream) {
+			t.Errorf("round trip is not byte-identical for value field %q", raw)
+		}
+	}
+}
+
+// A value that is not a decimal marshals as a JSON string, so text that happens to
+// be valid JSON can never become JSON structure.
+func TestNonDecimalMarshalsAsJSONString(t *testing.T) {
+	sliceThickness := NewTag(0x0018, 0x0050)
+	for raw, want := range map[string]string{
+		"null":      `"null"`,
+		"true":      `"true"`,
+		`{"a":1} `:  `"{\"a\":1}"`,
+		"[1]\\2.5 ": `"[1]"`,
+	} {
+		f, _ := readNumericString(t, sliceThickness, VRDS, raw)
+		e, _ := f.DataSet.Get(sliceThickness)
+		got, err := json.Marshal(e.Value.(*Decimals).Decimals()[0])
+		if err != nil {
+			t.Fatalf("json.Marshal of value field %q: %v", raw, err)
+		}
+		if string(got) != want {
+			t.Errorf("value field %q marshalled to %s, want %s", raw, got, want)
+		}
 	}
 }

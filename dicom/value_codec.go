@@ -113,6 +113,15 @@ func decodeDecimals(vr VR, raw []byte) (Value, error) {
 		return NewDecimals(vr), nil
 	}
 	field := string(raw)
+	if strings.Trim(field, ` \`) == "" {
+		// Delimiters and padding alone, without any value, are an empty element
+		// value (PS3.5 §6.4). The field is retained so the write is byte-exact.
+		dv := &Decimals{vr: vr}
+		if len(raw)%2 == 0 {
+			dv.raw = raw
+		}
+		return dv, nil
+	}
 	last := strings.Count(field, `\`)
 	vals := make([]Decimal, 0, last+1)
 	canonical := true

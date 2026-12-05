@@ -976,3 +976,31 @@ func TestMarshalNilDataSet(t *testing.T) {
 		t.Errorf("MarshalJSON(nil) = %s, want {}", b)
 	}
 }
+
+// A DS value read from a data set that is not a decimal, but is valid JSON, is emitted
+// as a JSON string (PS3.18 F.2.3.1 allows a string for DS) and never as JSON structure.
+func TestMarshalJSONQuotesNonDecimalDSText(t *testing.T) {
+	for _, text := range []string{"null", "true", `{"a":1} `} {
+		// One Explicit VR Little Endian element: (0018,0050) DS, 16-bit length, value.
+		raw := append([]byte{0x18, 0x00, 0x50, 0x00, 'D', 'S', byte(len(text)), 0x00}, text...)
+		ds, err := dicom.DecodeDataSet(bytes.NewReader(raw), dicom.ExplicitVRLittleEndian)
+		if err != nil {
+			t.Fatalf("DecodeDataSet(%q): %v", text, err)
+		}
+		out, err := MarshalJSON(ds)
+		if err != nil {
+			t.Fatalf("MarshalJSON(%q): %v", text, err)
+		}
+		var doc map[string]struct {
+			Value []any `json:"Value"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			t.Fatalf("output is not JSON: %v", err)
+		}
+		got := doc["00180050"].Value
+		want := strings.TrimSpace(text)
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("DS text %q marshalled to Value %v, want the one string %q", text, got, want)
+		}
+	}
+}

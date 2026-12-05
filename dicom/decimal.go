@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strings"
@@ -51,10 +52,14 @@ func ParseDecimalLexical(s string) (Decimal, error) {
 // decimalFromWire builds the Decimal for one unpadded DS/IS value read from a value
 // field. Text that is not a decimal keeps its lexical form and carries no numeric
 // value, so every numeric accessor reports ok == false for it. The empty string is
-// the zero Decimal.
+// the zero Decimal. A value longer than the DS cap is never parsed: the length of a
+// value field is untrusted, and parsing is not linear in it.
 func decimalFromWire(s string) Decimal {
 	if s == "" {
 		return Decimal{}
+	}
+	if len(s) > maxDSLen {
+		return Decimal{lexical: s}
 	}
 	bf, _, err := big.ParseFloat(s, 10, 256, big.ToNearestEven)
 	if err != nil {
@@ -112,10 +117,15 @@ func (d Decimal) Int64() (int64, bool) {
 	return n, true
 }
 
-// MarshalJSON emits the preserved lexical form, unquoted, for FHIR decimal.
+// MarshalJSON emits the preserved lexical form, unquoted, for FHIR decimal. Text
+// that is not a decimal is emitted as a JSON string, so it can never be read as JSON
+// structure.
 func (d Decimal) MarshalJSON() ([]byte, error) {
 	if d.lexical == "" {
 		return []byte("null"), nil
+	}
+	if d.val == nil {
+		return json.Marshal(d.lexical)
 	}
 	return []byte(d.lexical), nil
 }
