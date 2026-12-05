@@ -136,10 +136,22 @@ failure. The response is honest about partial failure (PRD §9.2): a transfer in
 some failed returns a non-nil `*StoreResponse` together with a `*StoreError` so neither success nor failure is silently
 dropped.
 
+`Store` encodes every data set as Explicit VR Little Endian and rejects encapsulated pixel data. To send an instance in
+another transfer syntax, use `StoreFiles` with the transfer syntax in `File.Meta`, or `StoreEncoded` with bytes you
+already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set.
+
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
 // or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document.
 func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*StoreResponse, error)
+
+// StoreFiles POSTs Part 10 files, each encoded in its own File Meta transfer syntax, so an instance
+// read in a compressed transfer syntax is stored as it was read. StoreFilesToStudy targets one study.
+func (c *Client) StoreFiles(ctx context.Context, files ...*dicom.File) (*StoreResponse, error)
+
+// StoreEncoded POSTs pre-encoded Part 10 objects byte for byte, without decoding them.
+// StoreEncodedToStudy targets one study.
+func (c *Client) StoreEncoded(ctx context.Context, objects ...[]byte) (*StoreResponse, error)
 
 // StoreResponse models the application/dicom+json store response (PS3.18 §10.5).
 type StoreResponse struct {
