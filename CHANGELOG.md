@@ -12,6 +12,11 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dimse.WithMaxElementLen` and `dimse.WithMaxMessageBytes` set the per-element and per-message receive
+  limits of an AE, for its server and its outbound associations alike; defaults are unchanged (256 MiB and
+  2 GiB), and `NewAE` rejects an invalid combination. `ProtocolError` now unwraps to its cause, so
+  `errors.As` reaches a `*dicom.LimitExceededError`. (#173)
+
 - `radx render` exports pixel frames to PNG or PPM through `dicom.RenderFrame` (dcm2pnm family):
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
   fail-closed on a pixel-less object, an unsupported photometric interpretation, or a codec this build
