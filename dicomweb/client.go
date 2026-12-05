@@ -307,52 +307,46 @@ func (c *Client) StoreEncodedToStudy(ctx context.Context, study dicom.UID, objec
 
 // store encodes each instance as Explicit VR Little Endian and POSTs the objects to path.
 func (c *Client) store(ctx context.Context, path string, instances ...*dicom.DataSet) (*StoreResponse, error) {
-	objects := make([][]byte, 0, len(instances))
-	for _, ds := range instances {
-		raw, err := encodeInstance(ds, defaultStorageTransferSyntax)
-		if err != nil {
-			return nil, err
-		}
-		objects = append(objects, raw)
-	}
-	return c.storeObjects(ctx, path, objects)
+	return c.storeObjects(ctx, path, len(instances), func(i int) ([]byte, error) {
+		return encodeInstance(instances[i], defaultStorageTransferSyntax)
+	})
 }
 
 // storeFiles encodes each file in its own transfer syntax and POSTs the objects to path.
 func (c *Client) storeFiles(ctx context.Context, path string, files []*dicom.File) (*StoreResponse, error) {
-	objects := make([][]byte, 0, len(files))
-	for _, f := range files {
-		raw, err := encodeFile(f)
-		if err != nil {
-			return nil, err
-		}
-		objects = append(objects, raw)
-	}
-	return c.storeObjects(ctx, path, objects)
+	return c.storeObjects(ctx, path, len(files), func(i int) ([]byte, error) {
+		return encodeFile(files[i])
+	})
 }
 
 // storeEncoded checks each pre-encoded object for the Part 10 prefix and POSTs the objects
 // to path unchanged.
 func (c *Client) storeEncoded(ctx context.Context, path string, objects [][]byte) (*StoreResponse, error) {
-	for _, object := range objects {
-		if err := requirePart10Prefix(object); err != nil {
-			return nil, err
-		}
-	}
-	return c.storeObjects(ctx, path, objects)
+	return c.storeObjects(ctx, path, len(objects), func(i int) ([]byte, error) {
+		return objects[i], requirePart10Prefix(objects[i])
+	})
 }
 
-// storeObjects builds the multipart/related STOW-RS body from complete Part 10 objects and
-// POSTs it to path (either the root /studies target or a study-scoped /studies/{study}
-// target), then parses and fail-closes on the application/dicom+json store response.
-func (c *Client) storeObjects(ctx context.Context, path string, objects [][]byte) (*StoreResponse, error) {
-	if len(objects) == 0 {
+// storeObjects builds the multipart/related STOW-RS body from count complete Part 10 objects
+// and POSTs it to path (either the root /studies target or a study-scoped /studies/{study}
+// target), then parses and fail-closes on the application/dicom+json store response. object
+// yields the i-th object when its part is written, so an object that is encoded on demand is
+// held only until it is copied into the body. An error from object stops before anything is
+// sent.
+func (c *Client) storeObjects(
+	ctx context.Context, path string, count int, object func(i int) ([]byte, error),
+) (*StoreResponse, error) {
+	if count == 0 {
 		return nil, fmt.Errorf("dicomweb: Store requires at least one instance")
 	}
 
 	var body bytes.Buffer
 	mw := NewMultipartWriter(&body, mediaTypeDICOM)
-	for _, raw := range objects {
+	for i := range count {
+		raw, err := object(i)
+		if err != nil {
+			return nil, err
+		}
 		if err := mw.AddPart(mediaTypeDICOM, bytes.NewReader(raw)); err != nil {
 			return nil, err
 		}
