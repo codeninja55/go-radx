@@ -97,6 +97,12 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
+  resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
+  been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
