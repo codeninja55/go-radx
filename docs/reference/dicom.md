@@ -327,6 +327,11 @@ parses defined and undefined-length items recursively, honouring both encodings,
 loss. Recursion is bounded: a configurable maximum nesting depth (default 64) guards against a maliciously deep
 sequence, returning a typed error rather than overflowing the stack.
 
+An explicit-VR element of VR `UN` with undefined length is a sequence whose value field is Implicit VR Little Endian,
+whatever the transfer syntax of the data set (PS3.5 §6.2.2). The reader parses its items in that encoding, so
+`GetSequence` reaches them, and the writer re-emits the `UN` header and the implicit-VR items byte for byte. A `UN`
+element with a defined length stays opaque bytes.
+
 ### UID
 
 A `UID` is a dotted-numeric ISO OID of at most 64 characters (VR `UI`). It identifies SOP Classes and Instances,
