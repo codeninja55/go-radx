@@ -46,6 +46,7 @@ func startFHIRDaemon(t *testing.T, release fhir.Release) (string, func()) {
 
 	base := "http://" + d.Addrs()["fhir@/fhir"].String() + "/fhir"
 	cleanup := func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
@@ -54,6 +55,15 @@ func startFHIRDaemon(t *testing.T, release fhir.Release) (string, func()) {
 		}
 	}
 	return base, cleanup
+}
+
+// releaseTestClientConnections closes the idle connections of http.DefaultClient, which
+// the role HTTP tests share. Its transport can hold a connection it dialled and never
+// used. net/http's graceful Shutdown waits 5s before it treats such a connection as
+// idle, which is the deadline every daemon cleanup in these tests allows, so a cleanup
+// calls this before it asks the daemon to drain.
+func releaseTestClientConnections() {
+	http.DefaultClient.CloseIdleConnections()
 }
 
 // httpDo issues a request and returns the status, body, and Location header, the small client the
@@ -250,6 +260,7 @@ func startFHIRDaemonAt(t *testing.T, release fhir.Release, basePath string) (str
 	waitForAddrs(t, d, roleName)
 	host := "http://" + d.Addrs()[roleName].String()
 	cleanup := func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
@@ -339,6 +350,7 @@ func TestDaemonExposesTwoFHIRRolesDistinctly(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- d.Run(runCtx) }()
 	defer func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
@@ -1102,6 +1114,7 @@ func TestFHIRRoleAuthRejectionIsOperationOutcome(t *testing.T) {
 	go func() { runErr <- d.Run(runCtx) }()
 	waitForAddrs(t, d, "fhir@/fhir")
 	defer func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
