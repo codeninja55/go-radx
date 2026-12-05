@@ -236,6 +236,8 @@ func WithMaxPDULength(n MaxPDULength) AEOption         // default 16382; 0 = unl
 func WithImplementationClassUID(uid dicom.UID) AEOption
 func WithImplementationVersionName(name string) AEOption
 func WithTLS(cfg *tls.Config) AEOption                // see "Transport security"
+func WithMaxElementLen(n uint32) AEOption             // default 256 MiB — see "Receive size limits"
+func WithMaxMessageBytes(n int) AEOption              // default 2 GiB — see "Receive size limits"
 
 // WithStoreHandler registers the sink for instances received as C-GET sub-operations (the requestor stores them
 // itself). Required before calling Association.Get.
@@ -243,6 +245,40 @@ func WithStoreHandler(h StoreHandler) AEOption
 
 // WithCommitmentHandler registers the sink for the Storage Commitment N-EVENT-REPORT result.
 func WithCommitmentHandler(h CommitmentHandler) AEOption
+```
+
+### Receive size limits
+
+Two limits bound every DIMSE message the AE receives. They apply to the `Server` built on the AE (an inbound
+C-STORE, C-FIND, C-GET, C-MOVE or N-service request) and to every association the AE opens (C-FIND, C-GET and C-MOVE
+responses, C-GET C-STORE sub-operations, N-service responses). NewAE resolves them once, so the receive path reads no
+option per PDU.
+
+| Option                   | Default | Bounds                                                              |
+|--------------------------|---------|---------------------------------------------------------------------|
+| `WithMaxElementLen(n)`   | 256 MiB | One data element value. For encapsulated pixel data, the whole fragment stream. |
+| `WithMaxMessageBytes(n)` | 2 GiB   | The reassembled command set plus data set.                          |
+
+A message over the message limit is refused before the extra bytes are stored. The element limit is checked when
+the data set is decoded, after the whole message has arrived, so it stops the decoded copy but does not bound the
+bytes held while the message arrives: only the message limit does. Either refusal ends the association. On the SCU
+side the error reaches the caller: `errors.As` finds a `*dicom.LimitExceededError` for the element limit (wrapped in a
+`*ProtocolError`), and the message limit is a `*ProtocolError`. On the SCP side the peer sees the association close.
+
+NewAE returns a `*ValidationError` when the element limit is zero, the message limit is zero or negative, or an
+element limit you set is larger than the message limit. A message limit below 256 MiB needs no element limit: the
+message limit then bounds every element too.
+
+Raising a limit is a memory decision. A received message is held in memory and decoded into a copy, so one in-flight
+message can use at least twice its size. Each concurrent association (see `WithMaxAssociations`) can hold one. To
+bound a small receiver, lower the message limit.
+
+```go
+// A receiver for large uncompressed instances.
+ae, err := dimse.NewAE("BIG-SCP", dimse.WithMaxElementLen(1<<30), dimse.WithMaxMessageBytes(1<<31))
+
+// A small receiver that accepts nothing over 1 MiB.
+ae, err = dimse.NewAE("SMALL-SCP", dimse.WithMaxMessageBytes(1<<20))
 ```
 
 ### Establishing an outbound association (SCU)
@@ -807,8 +843,11 @@ type ProtocolError struct {
 	State State
 	// Detail names the violated constraint (e.g. "PDV item length below header size") without PHI.
 	Detail string
+	// Err is the underlying cause when there is one, such as a *dicom.LimitExceededError from decoding a data set.
+	Err error
 }
 func (e *ProtocolError) Error() string
+func (e *ProtocolError) Unwrap() error
 ```
 
 A DIMSE `Status` of `Failure` category is **not** an `error` by itself — it is data the caller inspects with
