@@ -49,6 +49,9 @@ type serverConfig struct {
 	// identity DICOM itself negotiates. It is nil by default (no user-identity authentication: an
 	// identity a peer presents is accepted without challenge).
 	authenticator func(id *UserIdentity, peer net.Addr) ([]byte, error)
+	// handlerPanicHook receives each *HandlerPanicError the Server recovers. It is nil by default,
+	// in which case the panic is written to the standard library logger.
+	handlerPanicHook func(error)
 }
 
 // ServerOption configures a Server at construction.
@@ -153,6 +156,18 @@ func WithAssociationAuthorizer(authorize func(callingAE string, peer net.Addr) e
 // secrets that must never be logged (PRD §9.8).
 func WithAuthenticator(authenticate func(id *UserIdentity, peer net.Addr) ([]byte, error)) ServerOption {
 	return func(c *serverConfig) { c.authenticator = authenticate }
+}
+
+// WithHandlerPanicHook sets the function that receives each panic the Server recovers from a handler
+// or hook while it serves an association. The argument is always a *HandlerPanicError carrying the
+// panic value and stack. A panicking C-STORE handler is answered with a C-STORE-RSP of 0xC000
+// (Error: Cannot understand, PS3.4 Table B.2-1) and the association continues. A panic in any other
+// operation ends only that association with an A-ABORT (service-user source, PS3.8 Table 9-26). The
+// Server and its other associations keep running either way. hook runs on the association's goroutine
+// and must not block; a panic inside hook is recovered too. A nil hook restores the default, which
+// writes the panic and stack to the standard library logger.
+func WithHandlerPanicHook(hook func(error)) ServerOption {
+	return func(c *serverConfig) { c.handlerPanicHook = hook }
 }
 
 // Server is an embeddable DIMSE SCP. It hosts a Handler, accepts inbound associations, negotiates
@@ -428,6 +443,7 @@ func (s *Server) serveConn(ctx context.Context, conn *dul.Conn) {
 		Authenticate: s.authenticate(conn.RemoteAddr()),
 	}
 	move := moveSupport{ae: s.ae, destinations: s.cfg.moveDestinations}
+	ctx = withHandlerPanicHook(ctx, s.cfg.handlerPanicHook)
 	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.handler, move); err != nil {
 		// The association ended on a fault (rejection, abort, protocol error, or a connection the
 		// peer or Shutdown closed under us); the connection is closed below regardless. The error

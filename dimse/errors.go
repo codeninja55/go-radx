@@ -58,6 +58,20 @@ func (e *AssociationError) Error() string {
 	return fmt.Sprintf("dimse: association %s (source %d, reason %d)", e.Kind, e.Source, e.Reason)
 }
 
+// HandlerPanicError reports a panic the Server recovered from an application handler (or a hook such
+// as an association authorizer) while serving one association. The Server passes it to the hook set
+// with WithHandlerPanicHook. It carries the recovered panic value and the stack of the goroutine that
+// panicked, and never a data set. The panic value is whatever the handler passed to panic, so a
+// handler must not panic with patient data.
+type HandlerPanicError struct {
+	Value any
+	Stack []byte
+}
+
+func (e *HandlerPanicError) Error() string {
+	return fmt.Sprintf("dimse: recovered handler panic: %v", e.Value)
+}
+
 // AbortError reports an A-ABORT (user) or A-P-ABORT (provider) on an established association.
 type AbortError struct {
 	Provider bool // true => A-P-ABORT (provider-initiated)

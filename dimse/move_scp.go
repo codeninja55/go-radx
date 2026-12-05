@@ -157,6 +157,9 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 			matches.stop()
 			return sendMoveResponse(ctx, acc, cmd, pcID, StatusMoveCancel, counts)
 		case match := <-matches.ch:
+			if match.panicked != nil {
+				panic(match.panicked)
+			}
 			if !match.ok {
 				// All matches exhausted: send the terminal C-MOVE-RSP carrying the final counts. The
 				// status is faithful — Success only when nothing failed, the all-failed 0xA702 when

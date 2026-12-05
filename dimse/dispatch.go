@@ -38,14 +38,28 @@ import (
 // when it is positive: a peer that completes negotiation then sends nothing must not hold a capacity
 // slot and a goroutine forever (a slot-exhaustion DoS — Codex/concurrency review). On the timeout
 // the read returns context.DeadlineExceeded, the association ends, and the Server releases the slot.
-func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, h any, move moveSupport) error {
+//
+// A panic in a handler or negotiation hook on this goroutine (or relayed to it by the match pump) is
+// recovered here, once per association: it is reported, the peer receives an A-ABORT, and only this
+// association ends. The deferred recover is set up once per association, not per message.
+func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, h any, move moveSupport) (err error) {
+	var acc *acse.Acceptor
+	defer func() {
+		if r := recover(); r != nil {
+			hp := newHandlerPanicError(r)
+			reportHandlerPanic(ctx, hp)
+			abortAfterPanic(ctx, conn, acc, acseTimeout)
+			err = hp
+		}
+	}()
+
 	negotiateCtx := ctx
 	if acseTimeout > 0 {
 		var cancel context.CancelFunc
 		negotiateCtx, cancel = context.WithTimeout(ctx, acseTimeout)
 		defer cancel()
 	}
-	acc, err := acse.Accept(negotiateCtx, conn, params)
+	acc, err = acse.Accept(negotiateCtx, conn, params)
 	if err != nil {
 		return err
 	}
@@ -85,6 +99,24 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			}
 		}
 	}
+}
+
+// abortAfterPanic sends a service-user A-ABORT (PS3.8 Table 9-26: source 0, reason 0) after a
+// recovered panic. Once negotiation has completed it goes through the acceptor so the state machine
+// records the abort. A panic during negotiation (an authorizer or authenticator hook) happens after
+// the A-ASSOCIATE-RQ was read and before any reply, where an A-ABORT is also valid (PS3.8 AA-1), so
+// the PDU is written directly. The write is bounded by acseTimeout; the caller closes the connection.
+func abortAfterPanic(ctx context.Context, conn *dul.Conn, acc *acse.Acceptor, acseTimeout time.Duration) {
+	if acseTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, acseTimeout)
+		defer cancel()
+	}
+	if acc != nil {
+		_ = acc.Abort(ctx)
+		return
+	}
+	_ = conn.WritePDU(ctx, &pdu.Abort{Source: pdu.AbortSourceServiceUser, Reason: pdu.AbortReasonNotSpecified})
 }
 
 // inboundKind classifies what readInbound observed on the association.
