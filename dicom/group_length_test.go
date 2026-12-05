@@ -1,0 +1,139 @@
+package dicom
+
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+	"testing"
+)
+
+// The helpers below assemble element bytes by hand, so an input never comes from the
+// writer under test.
+
+func groupLenExplicit(group, element uint16, vr string, value []byte) []byte {
+	bo := binary.LittleEndian
+	b := bo.AppendUint16(nil, group)
+	b = bo.AppendUint16(b, element)
+	b = append(b, vr...)
+	b = bo.AppendUint16(b, uint16(len(value)))
+	return append(b, value...)
+}
+
+func groupLenImplicit(group, element uint16, value []byte) []byte {
+	bo := binary.LittleEndian
+	b := bo.AppendUint16(nil, group)
+	b = bo.AppendUint16(b, element)
+	b = bo.AppendUint32(b, uint32(len(value)))
+	return append(b, value...)
+}
+
+func groupLenUL(n int) []byte { return binary.LittleEndian.AppendUint32(nil, uint32(n)) }
+
+// groupLenExplicitDataSet is a data set with a retired Group Length element
+// (gggg,0000) at the head of groups 0008 and 0020. study is the Study Instance UID.
+func groupLenExplicitDataSet(study string) []byte {
+	group8 := slices.Concat(
+		groupLenExplicit(0x0008, 0x0016, "UI", []byte("1.2.840.10008.5.1.4.1.1.2\x00")),
+		groupLenExplicit(0x0008, 0x0018, "UI", []byte("1.2.3.4.5.6\x00")),
+	)
+	group20 := slices.Concat(
+		groupLenExplicit(0x0020, 0x000D, "UI", []byte(study)),
+		groupLenExplicit(0x0020, 0x000E, "UI", []byte("1.2.3.4.5\x00")),
+	)
+	return slices.Concat(
+		groupLenExplicit(0x0008, 0x0000, "UL", groupLenUL(len(group8))), group8,
+		groupLenExplicit(0x0020, 0x0000, "UL", groupLenUL(len(group20))), group20,
+	)
+}
+
+func groupLenImplicitDataSet(study string) []byte {
+	group20 := slices.Concat(
+		groupLenImplicit(0x0020, 0x000D, []byte(study)),
+		groupLenImplicit(0x0020, 0x000E, []byte("1.2.3.4.5\x00")),
+	)
+	return slices.Concat(groupLenImplicit(0x0020, 0x0000, groupLenUL(len(group20))), group20)
+}
+
+// PS3.5 7.2: Group Length elements are retired, but "if present they shall be
+// consistent with the encoding of the Data Set". A data set that is read and written
+// without a change keeps them byte for byte.
+func TestGroupLengthRoundTripsUnchanged(t *testing.T) {
+	cases := map[string]struct {
+		ts TransferSyntax
+		in []byte
+	}{
+		"Explicit VR Little Endian": {ExplicitVRLittleEndian, groupLenExplicitDataSet("1.2.3.4\x00")},
+		"Implicit VR Little Endian": {ImplicitVRLittleEndian, groupLenImplicitDataSet("1.2.3.4\x00")},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ds, err := DecodeDataSet(bytes.NewReader(tc.in), tc.ts)
+			if err != nil {
+				t.Fatalf("DecodeDataSet: %v", err)
+			}
+			var out bytes.Buffer
+			if err := EncodeDataSet(&out, ds, tc.ts); err != nil {
+				t.Fatalf("EncodeDataSet: %v", err)
+			}
+			if !bytes.Equal(out.Bytes(), tc.in) {
+				t.Errorf("round trip is not byte-identical\n in: % x\nout: % x", tc.in, out.Bytes())
+			}
+		})
+	}
+}
+
+// After a value in the group changes length, the Group Length element is written
+// with the new byte count of the group. The expected bytes are the hand-built data
+// set for the new value.
+func TestGroupLengthIsRecomputedOnWrite(t *testing.T) {
+	const longer = "1.2.3.4.5.6.7.8.9.10.11\x00"
+	cases := map[string]struct {
+		ts   TransferSyntax
+		in   []byte
+		want []byte
+	}{
+		"Explicit VR Little Endian": {
+			ExplicitVRLittleEndian, groupLenExplicitDataSet("1.2.3.4\x00"), groupLenExplicitDataSet(longer),
+		},
+		"Implicit VR Little Endian": {
+			ImplicitVRLittleEndian, groupLenImplicitDataSet("1.2.3.4\x00"), groupLenImplicitDataSet(longer),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ds, err := DecodeDataSet(bytes.NewReader(tc.in), tc.ts)
+			if err != nil {
+				t.Fatalf("DecodeDataSet: %v", err)
+			}
+			ds.Set(Element{Tag: TagStudyInstanceUID, VR: VRUI, Value: NewStrings(VRUI, "1.2.3.4.5.6.7.8.9.10.11")})
+
+			var out bytes.Buffer
+			if err := EncodeDataSet(&out, ds, tc.ts); err != nil {
+				t.Fatalf("EncodeDataSet: %v", err)
+			}
+			if !bytes.Equal(out.Bytes(), tc.want) {
+				t.Errorf("group length was not recomputed\nwant: % x\n got: % x", tc.want, out.Bytes())
+			}
+		})
+	}
+}
+
+// A Group Length element inside a sequence item counts the elements of its group in
+// that item only.
+func TestGroupLengthInsideSequenceItemIsRecomputed(t *testing.T) {
+	ds, err := DecodeDataSet(bytes.NewReader(groupLenExplicitDataSet("1.2.3.4\x00")), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	outer := NewDataSet()
+	outer.Set(Element{Tag: NewTag(0x0008, 0x1140), VR: VRSQ, Value: NewSequenceValue(NewSequence(ds))})
+	ds.Set(Element{Tag: TagStudyInstanceUID, VR: VRUI, Value: NewStrings(VRUI, "1.2.3.4.5.6.7.8.9.10.11")})
+
+	var out bytes.Buffer
+	if err := EncodeDataSet(&out, outer, ExplicitVRLittleEndian); err != nil {
+		t.Fatalf("EncodeDataSet: %v", err)
+	}
+	if !bytes.Contains(out.Bytes(), groupLenExplicitDataSet("1.2.3.4.5.6.7.8.9.10.11\x00")) {
+		t.Errorf("item does not hold the data set with recomputed group lengths\n got: % x", out.Bytes())
+	}
+}

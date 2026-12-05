@@ -108,55 +108,117 @@ func charsetFromElement(v Value) (*SpecificCharacterSet, error) {
 // element is header-then-value with the value length taken from the encoder so a
 // padded character field is counted correctly.
 func writeDataSet(w io.Writer, ds *DataSet, ts TransferSyntax) error {
-	enc := encodingFor(ts)
 	// Pixel Representation (0028,0103) disambiguates the "US or SS" placeholder on an
 	// explicit-VR write (PS3.5 §8.1.1). Each dataset, including a nested SQ item, reads
 	// its own value; absent the element the standard's default is unsigned.
 	pr, _ := ds.GetInt(TagPixelRepresentation)
 	signed := pr == 1
 	for e := range ds.All() {
-		if e.Value == nil {
-			return &ValueError{Tag: e.Tag, VR: e.VR, Msg: "element has no value"}
-		}
-
-		if dv, ok := e.Value.(*DeferredValue); ok {
-			// A still-deferred value is loaded before encoding so the emitted header
-			// length always agrees with the bytes that follow it; a load failure fails
-			// the write with the typed error, never a wrong length.
-			loaded, err := dv.Load()
+		if isRetiredGroupLength(e.Tag) {
+			recomputed, err := recomputedGroupLength(ds, e, ts, signed)
 			if err != nil {
 				return err
 			}
-			e.Value = loaded
+			e.Value = recomputed
 		}
-
-		if sv, ok := e.Value.(*sequenceValue); ok {
-			if err := writeSequenceElement(w, e.Tag, sv.seq, ts); err != nil {
-				return err
-			}
-			continue
-		}
-
-		if ev, ok := e.Value.(*encapsulatedValue); ok {
-			if err := writeEncapsulatedElement(w, e, ev, ts); err != nil {
-				return err
-			}
-			continue
-		}
-
-		n := e.Value.EncodedLen(enc.byteOrder)
-		if err := writeElementHeader(w, elementHeader{tag: e.Tag, vr: e.VR, length: n}, ts, signed); err != nil {
+		if err := writeElement(w, e, ts, signed); err != nil {
 			return err
-		}
-		written, err := encodeValue(w, e.Value, enc)
-		if err != nil {
-			return err
-		}
-		if written != n {
-			return &ValueError{Tag: e.Tag, VR: e.VR, Msg: "encoded value length disagrees with EncodedLen"}
 		}
 	}
 	return nil
+}
+
+// writeElement writes one element, header then value, in ts's encoding. signed is the
+// enclosing dataset's Pixel Representation being two's-complement.
+func writeElement(w io.Writer, e Element, ts TransferSyntax, signed bool) error {
+	if e.Value == nil {
+		return &ValueError{Tag: e.Tag, VR: e.VR, Msg: "element has no value"}
+	}
+
+	if dv, ok := e.Value.(*DeferredValue); ok {
+		// A still-deferred value is loaded before encoding so the emitted header
+		// length always agrees with the bytes that follow it; a load failure fails
+		// the write with the typed error, never a wrong length.
+		loaded, err := dv.Load()
+		if err != nil {
+			return err
+		}
+		e.Value = loaded
+	}
+
+	if sv, ok := e.Value.(*sequenceValue); ok {
+		return writeSequenceElement(w, e.Tag, sv.seq, ts)
+	}
+
+	if ev, ok := e.Value.(*encapsulatedValue); ok {
+		return writeEncapsulatedElement(w, e, ev, ts)
+	}
+
+	enc := encodingFor(ts)
+	n := e.Value.EncodedLen(enc.byteOrder)
+	if err := writeElementHeader(w, elementHeader{tag: e.Tag, vr: e.VR, length: n}, ts, signed); err != nil {
+		return err
+	}
+	written, err := encodeValue(w, e.Value, enc)
+	if err != nil {
+		return err
+	}
+	if written != n {
+		return &ValueError{Tag: e.Tag, VR: e.VR, Msg: "encoded value length disagrees with EncodedLen"}
+	}
+	return nil
+}
+
+// firstStandardGroup is the lowest group whose Group Length element (gggg,0000) is
+// the retired form of PS3.5 §7.2. The groups below it are not Standard Data
+// Elements: the Command Set and File Meta group lengths are mandatory and their own
+// writers compute them.
+const firstStandardGroup = 0x0008
+
+func isRetiredGroupLength(t Tag) bool {
+	return t.IsGroupLength() && t.Group() >= firstStandardGroup
+}
+
+// recomputedGroupLength returns the value a retired Group Length element must carry
+// when ds is written in ts: the encoded byte count of the other elements of its
+// group in ds. PS3.5 §7.2 lets a writer keep such an element only if it is
+// consistent with the encoding of the Data Set, and it goes stale as soon as a value
+// in its group changes length or the transfer syntax changes. The value keeps the
+// form it was read in. A value that is not a 4-byte count is returned unchanged.
+func recomputedGroupLength(ds *DataSet, e Element, ts TransferSyntax, signed bool) (Value, error) {
+	var counter byteCounter
+	for other := range ds.All() {
+		if other.Tag.Group() != e.Tag.Group() || other.Tag.IsGroupLength() {
+			continue
+		}
+		if err := writeElement(&counter, other, ts, signed); err != nil {
+			return nil, err
+		}
+	}
+	if counter.n > uint64(maxValueFieldLen) {
+		return nil, &ValueError{Tag: e.Tag, VR: e.VR, Msg: "group exceeds the 32-bit group length"}
+	}
+	switch v := e.Value.(type) {
+	case *Ints:
+		if len(v.vals) == 1 {
+			return NewInts(v.vr, int64(counter.n)), nil // #nosec G115 -- bounded by the maxValueFieldLen check above
+		}
+	case *Bytes:
+		if len(v.b) == 4 {
+			b := make([]byte, 4)
+			encodingFor(ts).byteOrder.PutUint32(b, uint32(counter.n)) // #nosec G115 -- bounded by the maxValueFieldLen check above
+			return newBytesOwned(v.vr, b), nil
+		}
+	}
+	return e.Value, nil
+}
+
+// byteCounter is an io.Writer that only counts the bytes written to it.
+type byteCounter struct{ n uint64 }
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	c.n += uint64(len(p))
+	return len(p), nil
 }
 
 // writeEncapsulatedElement writes an encapsulated (7FE0,0010) element: the
