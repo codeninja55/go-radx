@@ -82,16 +82,28 @@ func requireSOPIdentity(ds *dicom.DataSet) error {
 	return nil
 }
 
-// decodeInstance parses a complete Part 10 application/dicom object from r into its main
-// dataset. A body that ends mid-object surfaces as the dicom reader's error; the
-// multipart layer has already converted a short part into a typed TruncatedError before
-// these bytes are read.
-func decodeInstance(r io.Reader) (*dicom.DataSet, error) {
-	f, err := dicom.Read(r)
-	if err != nil {
-		return nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+// decodePostedInstance parses a complete Part 10 application/dicom object from r into a
+// PostedInstance. When captureBytes is true the reader is teed into a buffer so Encoded
+// holds the byte-exact object; when false no buffer is allocated and Encoded stays nil, so a
+// backend that takes data sets only does not pay for bytes it never sees.
+func decodePostedInstance(r io.Reader, captureBytes bool) (PostedInstance, error) {
+	src := r
+	var raw bytes.Buffer
+	if captureBytes {
+		src = io.TeeReader(r, &raw)
 	}
-	return f.DataSet, nil
+	f, err := dicom.Read(src)
+	if err != nil {
+		return PostedInstance{}, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+	}
+	inst := PostedInstance{File: f}
+	if captureBytes {
+		inst.Encoded = raw.Bytes()
+	}
+	if f.Meta != nil {
+		inst.TransferSyntax = f.Meta.TransferSyntaxUID
+	}
+	return inst, nil
 }
 
 // decodeRetrievedInstance parses a Part 10 application/dicom object into a RetrievedInstance.

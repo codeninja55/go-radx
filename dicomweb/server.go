@@ -363,6 +363,7 @@ func storeBodyType(contentType string) string {
 // clean success (PRD §9.2).
 func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *MultipartReader, targetStudy string) {
 	b := newStoreResponseBuilder(s.storeRetrieveURLBase(r))
+	objects, wantsObject := s.store.(InstanceStoreBackend)
 	for {
 		ct, part, perr := mr.NextPart()
 		if errors.Is(perr, io.EOF) {
@@ -380,13 +381,14 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			return
 		}
 
-		ds, derr := decodeInstance(part)
+		inst, derr := decodePostedInstance(part, wantsObject)
 		if derr != nil {
 			// A part that does not parse is a malformed instance; fail the whole request
 			// rather than store a partial object (truncation is failure, PRD §9.2).
 			s.writeProblem(w, r, statusForError(derr), derr, "a STOW-RS part is not a valid DICOM instance")
 			return
 		}
+		ds := inst.File.DataSet
 		if err := requireSOPIdentity(ds); err != nil {
 			// An instance with no SOP Class/Instance UID cannot be referenced in the store
 			// response at all; reject the request rather than store an unreferenceable object
@@ -394,7 +396,13 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			s.writeProblem(w, r, http.StatusBadRequest, err, "a STOW-RS part has no SOP identity")
 			return
 		}
-		s.storeOne(r, b, ds, targetStudy)
+		store := s.storeInstance
+		if wantsObject {
+			store = func(ctx context.Context, _ *dicom.DataSet) (StoreResult, error) {
+				return objects.StoreInstance(ctx, inst)
+			}
+		}
+		s.storeOne(r, b, ds, targetStudy, store)
 	}
 	s.writeStoreResponse(w, r, b)
 }
@@ -403,7 +411,10 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 // does not belong to a constrained target study, then stores the rest through the backend,
 // recording an accept (with any Warning Reason) or a failure. The caller has already rejected
 // an instance with no SOP identity.
-func (s *Server) storeOne(r *http.Request, b *storeResponseBuilder, ds *dicom.DataSet, targetStudy string) {
+func (s *Server) storeOne(
+	r *http.Request, b *storeResponseBuilder, ds *dicom.DataSet, targetStudy string,
+	store func(context.Context, *dicom.DataSet) (StoreResult, error),
+) {
 	if targetStudy != "" {
 		if study, _ := ds.GetString(dicom.TagStudyInstanceUID); study != targetStudy {
 			// The instance belongs to a different study than the URL targets; reject it rather
@@ -412,7 +423,7 @@ func (s *Server) storeOne(r *http.Request, b *storeResponseBuilder, ds *dicom.Da
 			return
 		}
 	}
-	res, serr := s.storeInstance(r.Context(), ds)
+	res, serr := store(r.Context(), ds)
 	if serr != nil {
 		b.reject(ds, storeFailureReason(serr))
 		return
@@ -468,7 +479,7 @@ func (s *Server) storeMetadataBulkData(w http.ResponseWriter, r *http.Request, m
 			b.otherFailure(0x0110)
 			continue
 		}
-		s.storeOne(r, b, ds, targetStudy)
+		s.storeOne(r, b, ds, targetStudy, s.storeInstance)
 	}
 	s.writeStoreResponse(w, r, b)
 }
