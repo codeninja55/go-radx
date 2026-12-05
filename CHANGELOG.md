@@ -12,6 +12,11 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dicomweb.InstanceStoreBackend` is an optional STOW-RS server backend interface that receives each posted
+  `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
+  the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
+  only `StoreBackend` are unaffected. (#164)
+
 - `radx render` exports pixel frames to PNG or PPM through `dicom.RenderFrame` (dcm2pnm family):
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
   fail-closed on a pixel-less object, an unsupported photometric interpretation, or a codec this build
