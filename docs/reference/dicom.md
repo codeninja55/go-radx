@@ -354,6 +354,50 @@ The single validation path is `ParseUID`/`Validate`. The prototype's writer used
 consecutive dots and leading zeros, diverging from the package validator (Codex DCM-009); here the writer rejects an
 invalid UID through the same path before emitting any bytes.
 
+#### Replacing UIDs and recording the originals
+
+`ReplaceUIDs` replaces UIDs from a map you supply, at every nesting level. Apply the same map to every instance of a
+study to keep the references between instances intact. It differs from de-identification: it changes UIDs only, and it
+never changes the Original Attributes Sequence.
+
+```go
+// ReplaceUIDs replaces every UI value that is a key of uids, in the data set and in every sequence item.
+// It returns the previous values in the form of the single Modified Attributes Sequence item (PS3.3
+// C.12.1.1.9). Every replacement is validated first; on an error the data set is unmodified.
+func (ds *DataSet) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
+
+// ReplaceUIDs on a File also applies the map to the File Meta SOP Class and SOP Instance UIDs.
+func (f *File) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
+
+// AppendOriginalAttributes adds one item to the Original Attributes Sequence (0400,0561), creating the
+// sequence when absent and preserving existing items.
+func (ds *DataSet) AppendOriginalAttributes(m OriginalAttributes) error
+
+type OriginalAttributes struct {
+    ModifiedAt             time.Time // (0400,0562), required
+    ModifyingSystem        string    // (0400,0563), required
+    Reason                 string    // (0400,0565), required: ReasonCoerce, ReasonCorrect or ReasonConvert
+    SourceOfPreviousValues string    // (0400,0564), written empty when ""
+    Previous               *DataSet  // the single Modified Attributes Sequence (0400,0550) item, required
+}
+```
+
+```go
+previous, err := f.ReplaceUIDs(map[dicom.UID]dicom.UID{oldStudyUID: newStudyUID, oldSOPUID: newSOPUID})
+if err != nil {
+    return err
+}
+err = f.DataSet.AppendOriginalAttributes(dicom.OriginalAttributes{
+    ModifiedAt:      time.Now(),
+    ModifyingSystem: "MY_GATEWAY",
+    Reason:          dicom.ReasonCoerce,
+    Previous:        previous,
+})
+```
+
+`ReplaceUIDs` reaches an element only when its VR is `UI`. A private UID element read under an implicit-VR transfer
+syntax has an unknown VR and is not reached.
+
 UID generation mints a new UID under a configured organisation root. This is a deliberate fail-closed design: the
 prototype generated under PixelMed's registered root `1.2.826.0.1.3680043.10`, which mislabels go-radx output as another
 organisation's (Codex DCM-008, PS3.5 §9.1/§9.2). go-radx ships **no** default registered root.
