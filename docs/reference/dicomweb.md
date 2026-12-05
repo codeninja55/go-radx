@@ -259,6 +259,18 @@ type StoreBackend interface {
     Store(ctx context.Context, ds *dicom.DataSet) error
 }
 
+// InstanceStoreBackend is optional. A StoreBackend that also implements it receives each posted
+// application/dicom part as it arrived, so it can store a compressed instance unchanged.
+type InstanceStoreBackend interface {
+    StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
+}
+
+type PostedInstance struct {
+    File           *dicom.File          // File Meta and data set
+    TransferSyntax dicom.TransferSyntax // File Meta (0002,0010)
+    Encoded        []byte               // the Part 10 object, byte for byte
+}
+
 // Retrieve resolves a ResourcePath to instances, metadata, frames, and bulk data (used by WADO-RS). The method set
 // mirrors the client retrieval surface so the embeddable server can answer every WADO-RS resource the client requests
 // and the conformance statement claims: /instances, /metadata, /frames, and /bulkdata.
