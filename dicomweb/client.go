@@ -312,6 +312,12 @@ func (c *Client) store(ctx context.Context, path string, instances ...*dicom.Dat
 
 	store, err := c.parseStoreResponseBody(resp)
 	if err != nil {
+		if resp.StatusCode != http.StatusOK && errors.Is(err, errNotStoreResponse) {
+			// A 202/409 whose body is not a store response (a JSON error object, plain
+			// text, nothing) still reports a failed store. The status is then the only
+			// signal, and a generic parse error would drop it.
+			return nil, &StoreError{Status: resp.StatusCode}
+		}
 		return nil, err
 	}
 	// Fail closed on the HTTP status, not only on the parsed body: a 202/409 means the
@@ -407,10 +413,14 @@ func (c *Client) parseStoreResponseBody(resp *http.Response) (*StoreResponse, er
 	}
 	ds, err := UnmarshalJSON(raw)
 	if err != nil {
-		return nil, fmt.Errorf("dicomweb: parse STOW-RS store response: %w", err)
+		return nil, fmt.Errorf("%w: %w", errNotStoreResponse, err)
 	}
 	return parseStoreResponse(ds), nil
 }
+
+// errNotStoreResponse marks a response body that was read in full but is not a PS3.18
+// store response document, as distinct from a body that could not be read.
+var errNotStoreResponse = errors.New("dicomweb: parse STOW-RS store response")
 
 // newRequest builds a request against the origin. Authentication is a transport concern: the
 // configured credential scheme attaches its header in the http.Client transport (see

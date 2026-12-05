@@ -1,0 +1,81 @@
+package dicomweb
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// storeAgainst stores one synthetic instance on an origin that answers every request
+// with status and body, and returns what Client.Store returned.
+func storeAgainst(t *testing.T, status int, body string) (*StoreResponse, error) {
+	t.Helper()
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/dicom+json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(hs.Close)
+	c, err := NewClient(hs.URL, WithHTTPClient(hs.Client()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return c.Store(t.Context(), sampleInstance("1.2.3", "1.2.3.4", "1.2.3.4.5"))
+}
+
+// An origin can answer 409 or 202 with a body that is not a PS3.18 store response, for
+// example a JSON error object or nothing. The HTTP status is the only signal then, and
+// the caller must still get it through the typed store error.
+func TestStoreKeepsStatusWhenFailureBodyIsNotAStoreResponse(t *testing.T) {
+	bodies := map[string]string{
+		"JSON error object": `{"error":{"code":409,"message":"already exists","status":"ALREADY_EXISTS"}}`,
+		"empty body":        ``,
+		"plain text":        `conflict`,
+	}
+	for _, status := range []int{http.StatusConflict, http.StatusAccepted} {
+		for name, body := range bodies {
+			resp, err := storeAgainst(t, status, body)
+			se, ok := errors.AsType[*StoreError](err)
+			if !ok {
+				t.Errorf("HTTP %d, %s: error = %v, want a *StoreError", status, name, err)
+				continue
+			}
+			if se.Status != status || se.Accepted != 0 || len(se.Failed) != 0 {
+				t.Errorf("HTTP %d, %s: StoreError = %+v, want only Status %d", status, name, se, status)
+			}
+			if resp != nil {
+				t.Errorf("HTTP %d, %s: got a store response from a body that is not one", status, name)
+			}
+		}
+	}
+}
+
+// A store response that names the failed instance still yields the response and the
+// per-instance reason.
+func TestStoreConflictWithStoreResponseKeepsFailedInstances(t *testing.T) {
+	body := `{"00081198":{"vr":"SQ","Value":[{"00081150":{"vr":"UI","Value":["1.2.840.10008.5.1.4.1.1.4"]},` +
+		`"00081155":{"vr":"UI","Value":["1.2.3.4.5"]},"00081197":{"vr":"US","Value":[272]}}]}}`
+	resp, err := storeAgainst(t, http.StatusConflict, body)
+	se, ok := errors.AsType[*StoreError](err)
+	if !ok || resp == nil {
+		t.Fatalf("resp = %v, error = %v; want a response and a *StoreError", resp, err)
+	}
+	if se.Status != http.StatusConflict || len(se.Failed) != 1 || se.Failed[0].FailureReason != 272 {
+		t.Errorf("StoreError = %+v, want Status 409 and one failed instance with reason 272", se)
+	}
+}
+
+// A 200 says every instance was stored. A body that cannot confirm it is not a
+// success, and it is not a store failure reported by the origin either.
+func TestStoreSuccessStatusWithUnreadableBodyIsNotAStoreError(t *testing.T) {
+	resp, err := storeAgainst(t, http.StatusOK, `not a store response`)
+	if err == nil || resp != nil {
+		t.Fatalf("resp = %v, error = %v; want no response and an error", resp, err)
+	}
+	if _, ok := errors.AsType[*StoreError](err); ok {
+		t.Errorf("error is a *StoreError for a 200 response: %v", err)
+	}
+}
