@@ -12,6 +12,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dicom.DataSet.ReplaceUIDs` and `dicom.File.ReplaceUIDs` replace UIDs from a caller-supplied map at every
+  nesting level, validate each replacement before any change, keep the File Meta SOP identity in step, and return
+  the previous values as PS3.3 C.12.1.1.9 defines the Modified Attributes Sequence item.
+  `dicom.DataSet.AppendOriginalAttributes` records them as a new Original Attributes Sequence (0400,0561) item
+  and preserves existing items. (#162)
+
 - `radx render` exports pixel frames to PNG or PPM through `dicom.RenderFrame` (dcm2pnm family):
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
   fail-closed on a pixel-less object, an unsupported photometric interpretation, or a codec this build
