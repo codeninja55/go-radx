@@ -3,6 +3,7 @@ package dicom
 import (
 	"bytes"
 	"io"
+	"slices"
 )
 
 // readDataSet reads elements in ts's encoding until a clean EOF at a top-level tag
@@ -111,38 +112,47 @@ func charsetFromElement(v Value) (*SpecificCharacterSet, error) {
 // element is header-then-value with the value length taken from the encoder so a
 // padded character field is counted correctly.
 func writeDataSet(w io.Writer, ds *DataSet, ts TransferSyntax) error {
+	enc := encodingFor(ts)
 	// Pixel Representation (0028,0103) disambiguates the "US or SS" placeholder on an
 	// explicit-VR write (PS3.5 §8.1.1). Each dataset, including a nested SQ item, reads
 	// its own value; absent the element the standard's default is unsigned.
 	pr, _ := ds.GetInt(TagPixelRepresentation)
 	signed := pr == 1
-	plan, err := planGroupLengths(ds, ts, signed)
-	if err != nil {
-		return err
-	}
+	// plan is the Group Length plan of the group being written, or nil. A Group Length
+	// element is the first element of its group in tag order, so a group is planned
+	// only when the walk meets one; a data set without one pays a tag test per element.
+	var plan *groupLengthPlan
 	for e := range ds.All() {
-		if isRetiredGroupLength(e.Tag) {
-			e.Value = groupLengthValue(e, plan.total[e.Tag.Group()], ts)
-		}
-		if encoded, ok := plan.encoded[e.Tag]; ok {
-			if _, err := w.Write(encoded); err != nil {
+		switch {
+		case isRetiredGroupLength(e.Tag):
+			p, err := planGroupLength(ds, e.Tag.Group(), ts, enc, signed)
+			if err != nil {
 				return err
 			}
-			continue
+			plan = p
+			e.Value = groupLengthValue(e, p.total, enc)
+		case plan != nil && plan.group == e.Tag.Group():
+			if encoded, ok := plan.encoded[e.Tag]; ok {
+				if _, err := w.Write(encoded); err != nil {
+					return err
+				}
+				continue
+			}
+			if loaded, ok := plan.loaded[e.Tag]; ok {
+				e.Value = loaded
+			}
 		}
-		if loaded, ok := plan.loaded[e.Tag]; ok {
-			e.Value = loaded
-		}
-		if err := writeElement(w, e, ts, signed); err != nil {
+		if err := writeElement(w, e, ts, enc, signed); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// writeElement writes one element, header then value, in ts's encoding. signed is the
-// enclosing dataset's Pixel Representation being two's-complement.
-func writeElement(w io.Writer, e Element, ts TransferSyntax, signed bool) error {
+// writeElement writes one element, header then value, in ts's encoding. enc is
+// encodingFor(ts), resolved once per dataset by the caller. signed is the enclosing
+// dataset's Pixel Representation being two's-complement.
+func writeElement(w io.Writer, e Element, ts TransferSyntax, enc encoding, signed bool) error {
 	if e.Value == nil {
 		return &ValueError{Tag: e.Tag, VR: e.VR, Msg: "element has no value"}
 	}
@@ -166,7 +176,6 @@ func writeElement(w io.Writer, e Element, ts TransferSyntax, signed bool) error 
 		return writeEncapsulatedElement(w, e, ev, ts)
 	}
 
-	enc := encodingFor(ts)
 	n := e.Value.EncodedLen(enc.byteOrder)
 	if err := writeElementHeader(w, elementHeader{tag: e.Tag, vr: e.VR, length: n}, ts, signed); err != nil {
 		return err
@@ -191,93 +200,86 @@ func isRetiredGroupLength(t Tag) bool {
 	return t.IsGroupLength() && t.Group() >= firstStandardGroup
 }
 
-// groupLengthPlan holds what a write needs to emit consistent retired Group Length
-// elements for one data set. It is empty when the data set has none.
+// groupLengthPlan holds what a write needs to emit a consistent retired Group Length
+// element for one group of a data set.
 type groupLengthPlan struct {
-	// total is the encoded byte count of the other elements of each group that
-	// carries a Group Length element.
-	total map[uint16]uint64
-	// encoded is the complete encoding of each sequence element in such a group.
-	// A sequence is encoded once here and these bytes are written, so a sequence is
+	group uint16
+	// total is the encoded byte count of the other elements of the group.
+	total uint64
+	// encoded is the complete encoding of each sequence element in the group. A
+	// sequence is encoded once here and these bytes are written, so a sequence is
 	// never encoded a second time to be counted: with a Group Length element at
 	// every nesting level that would double the work per level.
 	encoded map[Tag][]byte
-	// loaded is each deferred value in such a group, loaded once for both the count
+	// loaded is each deferred value in the group, loaded once for both the count
 	// and the write.
 	loaded map[Tag]Value
 }
 
-// planGroupLengths computes the value each retired Group Length element of ds must
+// planGroupLength computes the value the retired Group Length element of group must
 // carry when ds is written in ts: the encoded byte count of the other elements of
-// its group. PS3.5 §7.2 lets a writer keep such an element only if it is consistent
+// the group. PS3.5 §7.2 lets a writer keep such an element only if it is consistent
 // with the encoding of the Data Set, and it goes stale as soon as a value in its
-// group changes length or the transfer syntax changes. The work is one pass over the
-// groups that carry a Group Length element; a data set without one pays one scan of
-// its tags.
-func planGroupLengths(ds *DataSet, ts TransferSyntax, signed bool) (groupLengthPlan, error) {
-	var plan groupLengthPlan
-	for e := range ds.All() {
-		if isRetiredGroupLength(e.Tag) {
-			if plan.total == nil {
-				plan.total = make(map[uint16]uint64)
-			}
-			plan.total[e.Tag.Group()] = 0
+// group changes length or the transfer syntax changes. It visits the elements of
+// that one group only.
+func planGroupLength(ds *DataSet, group uint16, ts TransferSyntax, enc encoding, signed bool) (*groupLengthPlan, error) {
+	plan := &groupLengthPlan{group: group}
+	first, _ := slices.BinarySearch(ds.order, NewTag(group, 0x0000))
+	for _, tag := range ds.order[first:] {
+		if tag.Group() != group {
+			break
 		}
-	}
-	if plan.total == nil {
-		return plan, nil
-	}
-	plan.encoded = make(map[Tag][]byte)
-	plan.loaded = make(map[Tag]Value)
-
-	for e := range ds.All() {
-		group := e.Tag.Group()
-		if _, counted := plan.total[group]; !counted || e.Tag.IsGroupLength() {
+		if tag.IsGroupLength() {
 			continue
 		}
+		e := ds.elems[tag]
 		if dv, ok := e.Value.(*DeferredValue); ok {
 			loaded, err := dv.Load()
 			if err != nil {
-				return plan, err
+				return nil, err
 			}
-			plan.loaded[e.Tag] = loaded
+			if plan.loaded == nil {
+				plan.loaded = make(map[Tag]Value)
+			}
+			plan.loaded[tag] = loaded
 			e.Value = loaded
 		}
 		if _, ok := e.Value.(*sequenceValue); ok {
 			var buf bytes.Buffer
-			if err := writeElement(&buf, e, ts, signed); err != nil {
-				return plan, err
+			if err := writeElement(&buf, e, ts, enc, signed); err != nil {
+				return nil, err
 			}
-			plan.encoded[e.Tag] = buf.Bytes()
-			plan.total[group] += uint64(buf.Len()) // #nosec G115 -- a buffer length is never negative
+			if plan.encoded == nil {
+				plan.encoded = make(map[Tag][]byte)
+			}
+			plan.encoded[tag] = buf.Bytes()
+			plan.total += uint64(buf.Len()) // #nosec G115 -- a buffer length is never negative
 			continue
 		}
 		var counter byteCounter
-		if err := writeElement(&counter, e, ts, signed); err != nil {
-			return plan, err
+		if err := writeElement(&counter, e, ts, enc, signed); err != nil {
+			return nil, err
 		}
-		plan.total[group] += counter.n
+		plan.total += counter.n
 	}
-	for group, n := range plan.total {
-		if n > uint64(maxValueFieldLen) {
-			return plan, &ValueError{Tag: NewTag(group, 0x0000), VR: VRUL, Msg: "group exceeds the 32-bit group length"}
-		}
+	if plan.total > uint64(maxValueFieldLen) {
+		return nil, &ValueError{Tag: NewTag(group, 0x0000), VR: VRUL, Msg: "group exceeds the 32-bit group length"}
 	}
 	return plan, nil
 }
 
 // groupLengthValue returns the Group Length value for n bytes in the form e was read
 // in. A value that is not a single 4-byte count is returned unchanged.
-func groupLengthValue(e Element, n uint64, ts TransferSyntax) Value {
+func groupLengthValue(e Element, n uint64, enc encoding) Value {
 	switch v := e.Value.(type) {
 	case *Ints:
 		if len(v.vals) == 1 {
-			return NewInts(v.vr, int64(n)) // #nosec G115 -- planGroupLengths bounds n to the 32-bit length
+			return NewInts(v.vr, int64(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
 		}
 	case *Bytes:
 		if len(v.b) == 4 {
 			b := make([]byte, 4)
-			encodingFor(ts).byteOrder.PutUint32(b, uint32(n)) // #nosec G115 -- planGroupLengths bounds n to the 32-bit length
+			enc.byteOrder.PutUint32(b, uint32(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
 			return newBytesOwned(v.vr, b)
 		}
 	}
