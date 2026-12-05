@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -184,5 +186,52 @@ func TestGroupLengthNestedValuesAreConsistent(t *testing.T) {
 	got, _ := ds.GetInt(NewTag(0x0008, 0x0000))
 	if want := int64(out.Len() - 12); got != want {
 		t.Errorf("top-level group length = %d, want %d", got, want)
+	}
+}
+
+// A Group Length element that was read as a deferred value is recomputed like one
+// that was read in line.
+func TestDeferredGroupLengthIsRecomputedOnWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deferred.dcm")
+	if err := os.WriteFile(path, part10WithRawMain(t, groupLenExplicitDataSet("1.2.3.4\x00")), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	f, err := ReadFile(path, WithDeferredValues(0))
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if e, _ := f.DataSet.Get(NewTag(0x0020, 0x0000)); e.Value != nil {
+		if _, deferred := e.Value.(*DeferredValue); !deferred {
+			t.Fatalf("group length was not deferred (%T); the test does not cover the deferred path", e.Value)
+		}
+	}
+	f.DataSet.Set(Element{Tag: TagStudyInstanceUID, VR: VRUI, Value: NewStrings(VRUI, "1.2.3.4.5.6.7.8.9.10.11")})
+
+	var out bytes.Buffer
+	if err := Write(&out, f); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if want := groupLenExplicitDataSet("1.2.3.4.5.6.7.8.9.10.11\x00"); !bytes.HasSuffix(out.Bytes(), want) {
+		t.Errorf("deferred group length was not recomputed\nwant suffix: % x\n        got: % x", want, out.Bytes())
+	}
+}
+
+// An element at (gggg,0000) that is not a single 4-byte UL count is not a Group
+// Length the writer understands. It is written as it was read.
+func TestMalformedGroupLengthIsWrittenAsRead(t *testing.T) {
+	in := slices.Concat(
+		groupLenExplicit(0x0020, 0x0000, "US", []byte{0x07, 0x00}),
+		groupLenExplicit(0x0020, 0x000D, "UI", []byte("1.2.3.4\x00")),
+	)
+	ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	var out bytes.Buffer
+	if err := EncodeDataSet(&out, ds, ExplicitVRLittleEndian); err != nil {
+		t.Fatalf("EncodeDataSet: %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), in) {
+		t.Errorf("malformed group length element was changed\n in: % x\nout: % x", in, out.Bytes())
 	}
 }

@@ -269,12 +269,19 @@ func planGroupLength(ds *DataSet, group uint16, ts TransferSyntax, enc encoding,
 }
 
 // groupLengthValue returns the Group Length value for n bytes in the form e was read
-// in. A value that is not a single 4-byte count is returned unchanged.
+// in: a single UL value, or the four bytes an unknown VR holds. A deferred value is
+// loaded first so it is recomputed like any other. A value in any other form (another
+// VR, another length, a deferred value that cannot be loaded) is not a Group Length
+// this writer understands and is returned unchanged.
 func groupLengthValue(e Element, n uint64, enc encoding) Value {
-	switch v := e.Value.(type) {
+	value, ok := materialise(e.Value)
+	if !ok {
+		return e.Value
+	}
+	switch v := value.(type) {
 	case *Ints:
-		if len(v.vals) == 1 {
-			return NewInts(v.vr, int64(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
+		if v.vr == VRUL && len(v.vals) == 1 {
+			return NewInts(VRUL, int64(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
 		}
 	case *Bytes:
 		if len(v.b) == 4 {
