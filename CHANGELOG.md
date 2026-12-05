@@ -103,7 +103,8 @@ legacy codebase (`legacy-main`) and are not continued here.
   in a multi-valued field, as PS3.5 Table 6.2-1 and §6.4 permit, and writes the value field back byte for byte.
   A value outside the lexical rules no longer fails the read: it keeps its text, `GetDecimal` and the numeric
   accessors report no value, and the new `Decimals.Validate` and `DataSet.ValidateValues` report it by tag and
-  VR. Such text marshals to DICOM JSON as a string, and a value over the 16-byte cap is never parsed. (#159)
+  VR. `Decimal.IsValid` reports whether a value carries a number; the DICOM JSON and XML encoders reject a DS or
+  IS value that does not, and a value over the 16-byte cap or outside the DS repertoire is never parsed. (#159)
 
 ## [0.11.0] - 2026-06-21
 

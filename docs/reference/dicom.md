@@ -438,8 +438,15 @@ func (d *Decimal) UnmarshalJSON(b []byte) error
 
 The reader strips the leading and trailing spaces that PS3.5 Table 6.2-1 permits on a DS or IS value and accepts an
 empty value inside a multi-valued field (PS3.5 §6.4). A value outside the VR's lexical rules does not fail the read: it
-keeps its text, its numeric accessors report `ok == false`, and validation reports it. A value field that the unpadded
-values cannot reproduce is written back byte for byte.
+keeps its text and validation reports it.
+
+Two questions are separate. `Decimal.IsValid` and the numeric accessors answer "does this value have a number": false
+for an empty value, for text outside the DS repertoire, and for a value over 16 bytes. `Validate` answers "does this
+value conform to its VR": an IS such as `1.5` has a number and still does not conform. The DICOM JSON and XML encoders
+reject a DS or IS value that has no number.
+
+An even-length value field that the unpadded values cannot reproduce is written back byte for byte. An odd-length
+value field is not valid DICOM and is not kept: the writer re-encodes it from its values and pads it to even length.
 
 ```go
 // Validate reports the first value that breaks the DS or IS lexical rules.
@@ -448,6 +455,9 @@ func (v *Decimals) Validate() error
 // ValidateValues reports every DS and IS element with a non-conformant value, sequence items included.
 // Each *ValueError names the tag and VR and never carries the value.
 func (ds *DataSet) ValidateValues() []*ValueError
+
+// IsValid reports whether d carries a numeric value.
+func (d Decimal) IsValid() bool
 ```
 
 ### PersonName
