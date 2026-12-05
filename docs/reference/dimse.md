@@ -305,9 +305,10 @@ A panic in a handler does not stop the server. A panicking `StoreHandler` is ans
 (Error: Cannot understand, PS3.4 Table B.2-1) and the association continues. A panic in any other handler, in a
 C-FIND or C-MOVE match iterator, or in an authorizer or authenticator hook ends only that association with an
 A-ABORT (service-user source, PS3.8 Table 9-26). Every recovered panic is passed to the `WithHandlerPanicHook`
-function as a `*HandlerPanicError` that carries the panic value and stack, never a data set. With no hook set, the
-server writes the panic and stack to the standard library logger. A handler must not panic with patient data,
-because the panic value is reported as is.
+function as a `*HandlerPanicError` that carries the panic value and stack, never a data set. The panic value may
+hold patient data, so `Error()` names only its Go type, and an application reads `Value` only by deliberate choice.
+With no hook set, the server writes the value's type and the stack to the standard library logger, never the value.
+The stack shows function arguments only as raw machine words, not string contents.
 
 ## Negotiation primitives
 
@@ -813,10 +814,11 @@ type AssociationError struct {
 func (e *AssociationError) Error() string
 
 // HandlerPanicError reports a panic the Server recovered from a handler or hook. It is passed to the
-// WithHandlerPanicHook function and carries the panic value and stack, never a data set.
+// WithHandlerPanicHook function and carries the panic value and stack, never a data set. Error() names
+// only the value's Go type.
 type HandlerPanicError struct {
-	Value any
-	Stack []byte
+	Value any    // may hold patient data: do not log it without deciding that is acceptable
+	Stack []byte // arguments appear as raw machine words, never string contents
 }
 func (e *HandlerPanicError) Error() string
 
