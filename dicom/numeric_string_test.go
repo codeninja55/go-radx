@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -320,5 +321,39 @@ func TestValidateValuesChecksDeferredValues(t *testing.T) {
 	issues := f.DataSet.ValidateValues()
 	if len(issues) != 1 || issues[0].Tag != sliceThickness {
 		t.Fatalf("ValidateValues = %v, want one issue at %s", issues, sliceThickness)
+	}
+}
+
+// ValidateValues loads a deferred value only when it has to check it. A deferred
+// value of any other VR, such as pixel data, stays deferred: loading it would read the
+// whole value into memory, which is what deferral exists to avoid.
+func TestValidateValuesDoesNotLoadOtherDeferredValues(t *testing.T) {
+	const size = 4 << 20
+	// One Explicit VR Little Endian OB element in the long form: tag, VR, two reserved
+	// bytes, 32-bit length, value.
+	element := append([]byte{0x29, 0x00, 0x01, 0x10, 'O', 'B', 0, 0, 0, 0, 0x40, 0}, make([]byte, size)...)
+	path := filepath.Join(t.TempDir(), "deferred.dcm")
+	if err := os.WriteFile(path, part10WithRawMain(t, element), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	f, err := ReadFile(path, WithDeferredValues(1024))
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if e, _ := f.DataSet.Get(NewTag(0x0029, 0x1001)); e.Value != nil {
+		if _, deferred := e.Value.(*DeferredValue); !deferred {
+			t.Fatalf("value was not deferred (%T); the test does not cover the deferred path", e.Value)
+		}
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	issues := f.DataSet.ValidateValues()
+	runtime.ReadMemStats(&after)
+	if len(issues) != 0 {
+		t.Errorf("ValidateValues reported %v for a data set with no DS or IS value", issues)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > size/4 {
+		t.Errorf("ValidateValues allocated %d bytes; it loaded a deferred value it does not check", allocated)
 	}
 }

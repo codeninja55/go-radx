@@ -39,23 +39,29 @@ func (v *Decimals) fault() *ValueError {
 func (ds *DataSet) ValidateValues() []*ValueError {
 	var out []*ValueError
 	for e := range ds.All() {
-		value, ok := materialise(e.Value)
-		if !ok {
-			if e.VR == VRDS || e.VR == VRIS {
-				out = append(out, &ValueError{Tag: e.Tag, VR: e.VR, Msg: "deferred value cannot be loaded"})
+		if sv, ok := e.Value.(*sequenceValue); ok {
+			for it := range sv.seq.Items() {
+				out = append(out, it.DataSet.ValidateValues()...)
 			}
 			continue
 		}
-		switch v := value.(type) {
-		case *Decimals:
-			if ve := v.fault(); ve != nil {
-				ve.Tag = e.Tag
-				out = append(out, ve)
-			}
-		case *sequenceValue:
-			for it := range v.seq.Items() {
-				out = append(out, it.DataSet.ValidateValues()...)
-			}
+		if e.VR != VRDS && e.VR != VRIS {
+			// A deferred value of any other VR stays deferred: loading it would read
+			// the whole value, which can be pixel data, into memory.
+			continue
+		}
+		value, ok := materialise(e.Value)
+		if !ok {
+			out = append(out, &ValueError{Tag: e.Tag, VR: e.VR, Msg: "deferred value cannot be loaded"})
+			continue
+		}
+		dv, ok := value.(*Decimals)
+		if !ok {
+			continue
+		}
+		if ve := dv.fault(); ve != nil {
+			ve.Tag = e.Tag
+			out = append(out, ve)
 		}
 	}
 	return out
