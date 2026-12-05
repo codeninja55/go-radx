@@ -40,7 +40,11 @@ func (k AssociationErrorKind) String() string {
 // unestablished/released association (Codex DIMSE-017). It names the kind, source, and reason
 // without PHI; it never carries a patient value.
 type AssociationError struct {
-	Kind   AssociationErrorKind
+	Kind AssociationErrorKind
+	// Result is the A-ASSOCIATE-RJ result (PS3.8 Table 9-21): 1 rejected-permanent, 2
+	// rejected-transient. It is 0 for kinds other than AssociationRejected. A transient rejection
+	// (for example local-limit-exceeded) may succeed if retried later.
+	Result uint8
 	Source uint8 // PS3.8 rejection/abort source (0 when not applicable)
 	Reason uint8 // PS3.8 reason (0 when not applicable)
 	// Detail names the violated constraint for kinds without a wire source/reason.

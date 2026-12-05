@@ -129,6 +129,11 @@ type AcceptParams struct {
 	// AuthorizeCalling uses, extended to the identity DICOM itself negotiates. The identity fields it
 	// receives are never logged (PRD §9.8).
 	Authenticate func(identity *pdu.UserIdentityRQ) ([]byte, error)
+
+	// Reject, when non-nil, answers the A-ASSOCIATE-RQ with exactly this A-ASSOCIATE-RJ before any
+	// other check. The RQ is still read first: PS3.8 AE-6 allows an RJ only in reply to a received
+	// RQ. The Server uses it to refuse an association over its limit (local-limit-exceeded).
+	Reject *pdu.AssociateRJ
 }
 
 // Requestor is an established outbound association from the requestor's perspective. It
@@ -252,12 +257,16 @@ func Accept(ctx context.Context, conn *dul.Conn, params AcceptParams) (*Acceptor
 		return nil, wrapUnexpected(m, resp.Type(), nil)
 	}
 
+	if params.Reject != nil {
+		return nil, rejectAssociationFrom(ctx, conn, m, params.Reject.Result, params.Reject.Source, params.Reject.Reason)
+	}
+
 	// Negotiation hardening runs first: an unsupported protocol version or an over-limit
 	// presentation-context count is a malformed proposal the acceptor rejects deterministically with
 	// a service-provider-ACSE-sourced A-ASSOCIATE-RJ, BEFORE any policy or context matching, so a
 	// hostile or non-conformant requestor never reaches the service phase (PS3.8 §7.1.1.7, Table 9-21).
 	if reason, reject := protocolHardeningRejection(rq); reject {
-		return nil, rejectAssociationFrom(ctx, conn, m, pdu.AssociateRJSourceServiceProviderACSE, reason)
+		return nil, rejectAssociationFrom(ctx, conn, m, pdu.AssociateRJResultPermanent, pdu.AssociateRJSourceServiceProviderACSE, reason)
 	}
 
 	// Validate the AE-title charset/length at the boundary: a Called or Calling AE Title carrying a
@@ -429,16 +438,16 @@ func aeTitleRejection(params AcceptParams, rq *pdu.AssociateRQ) (uint8, bool) {
 // rejectAssociation performs the AE-8 reject from the service-user source (the AE-title and
 // authorization rejections, PS3.8 Table 9-21). It delegates to rejectAssociationFrom.
 func rejectAssociation(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, reason uint8) error {
-	return rejectAssociationFrom(ctx, conn, m, pdu.AssociateRJSourceServiceUser, reason)
+	return rejectAssociationFrom(ctx, conn, m, pdu.AssociateRJResultPermanent, pdu.AssociateRJSourceServiceUser, reason)
 }
 
-// rejectAssociationFrom performs the AE-8 reject: send an A-ASSOCIATE-RJ (permanent) carrying source
-// and reason, advance to Sta13, and return the typed *RejectedError. The source distinguishes a
+// rejectAssociationFrom performs the AE-8 reject: send an A-ASSOCIATE-RJ carrying result, source and
+// reason, advance to Sta13, and return the typed *RejectedError. The source distinguishes a
 // service-user rejection (an AE-title/authorization refusal) from a service-provider-ACSE rejection
 // (a protocol-level fault like an unsupported version), as PS3.8 Table 9-21/9-22 require.
-func rejectAssociationFrom(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, source, reason uint8) error {
+func rejectAssociationFrom(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, result, source, reason uint8) error {
 	rj := &pdu.AssociateRJ{
-		Result: pdu.AssociateRJResultPermanent,
+		Result: result,
 		Source: source,
 		Reason: reason,
 	}

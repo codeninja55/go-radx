@@ -55,9 +55,14 @@ type serverConfig struct {
 type ServerOption func(*serverConfig)
 
 // WithMaxAssociations bounds the number of concurrently served inbound associations. A further
-// inbound connection is refused (its transport closed) before any handler goroutine is spawned for
-// it, so capacity is enforced ahead of work, never after N+1 goroutines already exist (Codex
-// DIMSE-013). A value <= 0 restores the default.
+// inbound association is refused before any handler goroutine is spawned for it, so capacity is
+// enforced ahead of work, never after N+1 handlers already exist (Codex DIMSE-013). The refusal is an
+// A-ASSOCIATE-RJ with result rejected-transient, source service-provider (presentation related
+// function) and reason local-limit-exceeded (PS3.8 Table 9-21), sent once the peer's
+// A-ASSOCIATE-RQ is read. Reading that RQ is bounded by the AE's ACSE timeout and uses a separate
+// pool of at most n rejection slots; when that pool is full too, the connection is closed with no
+// reply. A rejected association never holds or releases an association slot. A value <= 0 restores
+// the default.
 func WithMaxAssociations(n int) ServerOption {
 	return func(c *serverConfig) {
 		if n <= 0 {
@@ -172,6 +177,10 @@ type Server struct {
 	// spawned and released when it returns, so WithMaxAssociations bounds concurrency ahead of
 	// work (Codex DIMSE-013).
 	sem chan struct{}
+	// rejectSem bounds the goroutines that read an over-limit peer's A-ASSOCIATE-RQ to answer it
+	// with an A-ASSOCIATE-RJ, so a connection flood past the limit cannot spawn unbounded
+	// goroutines either. It is separate from sem so a rejection never occupies an association slot.
+	rejectSem chan struct{}
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -214,6 +223,7 @@ func NewServer(ae *AE, supported []PresentationContext, h any, opts ...ServerOpt
 		handler:   h,
 		cfg:       cfg,
 		sem:       make(chan struct{}, cfg.maxAssociations),
+		rejectSem: make(chan struct{}, cfg.maxAssociations),
 		conns:     make(map[*dul.Conn]struct{}),
 		joined:    make(chan struct{}),
 	}
@@ -264,8 +274,8 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 // acceptLoop accepts connections until the listener is closed (Shutdown) or ctx is cancelled. For
 // each accepted connection it acquires a capacity slot BEFORE spawning the per-association
-// goroutine (Codex DIMSE-013): if no slot is available the connection is refused (closed) without a
-// goroutine ever being created for it. Every spawned goroutine is tracked on the WaitGroup so
+// goroutine (Codex DIMSE-013): if no slot is available the connection is handed to rejectOverLimit,
+// which answers it with an A-ASSOCIATE-RJ and never runs a handler for it. Every spawned goroutine is tracked on the WaitGroup so
 // Shutdown joins it. A tracked watcher closes the listener on ctx cancellation so the documented
 // "serves until ctx is cancelled" contract is honoured promptly, not only on the next accept.
 func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
@@ -291,11 +301,11 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
 		}
 
 		// Acquire capacity before spawning. A full semaphore means every slot is in use, so the
-		// connection is refused (closed) here — no per-association goroutine is created for it.
+		// connection is refused here — no per-association handler goroutine is created for it.
 		select {
 		case s.sem <- struct{}{}:
 		default:
-			_ = nc.Close()
+			s.rejectOverLimit(ctx, nc)
 			continue
 		}
 
@@ -327,6 +337,48 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
 			s.serveConn(ctx, conn)
 		}()
 	}
+}
+
+// rejectOverLimit refuses a connection that arrived while every association slot is in use. PS3.8
+// AE-6 allows an A-ASSOCIATE-RJ only in reply to a received A-ASSOCIATE-RQ, so a tracked goroutine
+// reads the RQ (after any TLS handshake), bounded by the ACSE timeout so a silent peer cannot hold it,
+// and answers with rejected-transient / service-provider (presentation) / local-limit-exceeded
+// (PS3.8 Table 9-21). Those goroutines are bounded by rejectSem; when it is full the connection is
+// closed with no reply, as before. The rejection never touches sem, so it neither consumes nor
+// releases an association slot.
+func (s *Server) rejectOverLimit(ctx context.Context, nc net.Conn) {
+	select {
+	case s.rejectSem <- struct{}{}:
+	default:
+		_ = nc.Close()
+		return
+	}
+	conn := dul.NewConn(nc, s.ae.config().acseTimeout)
+	if !s.trackConn(conn) {
+		_ = conn.Close()
+		<-s.rejectSem
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		defer func() { <-s.rejectSem }()
+		defer s.untrackConn(conn)
+		defer func() { _ = conn.Close() }()
+		if err := s.ae.handshakeAccepted(ctx, nc); err != nil {
+			return
+		}
+		rejectCtx := ctx
+		if timeout := s.ae.config().acseTimeout; timeout > 0 {
+			var cancel context.CancelFunc
+			rejectCtx, cancel = context.WithTimeout(ctx, timeout)
+			defer cancel()
+		}
+		_, _ = acse.Accept(rejectCtx, conn, acse.AcceptParams{Reject: &pdu.AssociateRJ{
+			Result: pdu.AssociateRJResultTransient,
+			Source: pdu.AssociateRJSourceServiceProviderPresentation,
+			Reason: pdu.AssociateRJReasonLocalLimitExceeded,
+		}})
+	}()
 }
 
 // handshakeAccepted completes the TLS handshake on an accepted connection before it reaches the

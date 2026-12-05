@@ -527,7 +527,7 @@ func translateAssociateError(err error) error {
 	}
 
 	if rej, ok := errors.AsType[*acse.RejectedError](err); ok {
-		return &AssociationError{Kind: AssociationRejected, Source: rej.Source, Reason: rej.Reason}
+		return &AssociationError{Kind: AssociationRejected, Result: rej.Result, Source: rej.Source, Reason: rej.Reason}
 	}
 	if ab, ok := errors.AsType[*acse.AbortedError](err); ok {
 		kind := AssociationAborted
