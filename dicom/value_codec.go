@@ -101,23 +101,44 @@ func decodeStrings(vr VR, raw []byte, charset *SpecificCharacterSet) (Value, err
 	return newStringsRaw(vr, raw, strings.Split(decoded, `\`)...), nil
 }
 
-// decodeDecimals trims the SPACE pad and splits DS/IS values, preserving each
-// lexical form.
+// decodeDecimals splits a DS/IS value field on the backslash delimiter and strips the
+// SPACE padding that PS3.5 Table 6.2-1 permits before and after each value. A value
+// of a multi-valued field may be empty (PS3.5 §6.4); it decodes to the zero Decimal.
+// A value outside the VR's lexical rules does not fail the read: it keeps its text,
+// carries no numeric value, and is reported by Decimals.Validate. When re-encoding
+// the unpadded values would not reproduce the field, the field is retained so the
+// write path is byte-exact. It takes ownership of raw.
 func decodeDecimals(vr VR, raw []byte) (Value, error) {
-	s := trimPad(vr, raw)
-	if s == "" {
+	if len(raw) == 0 {
 		return NewDecimals(vr), nil
 	}
-	parts := strings.Split(s, `\`)
-	ds := make([]Decimal, len(parts))
-	for i, p := range parts {
-		d, err := ParseDecimal(p)
-		if err != nil {
-			return nil, err
+	field := string(raw)
+	last := strings.Count(field, `\`)
+	vals := make([]Decimal, 0, last+1)
+	canonical := true
+	i := 0
+	for part := range strings.SplitSeq(field, `\`) {
+		value := strings.Trim(part, " ")
+		if value != part && (i != last || !isWriterPad(raw, part, value)) {
+			canonical = false
 		}
-		ds[i] = d
+		i++
+		vals = append(vals, decimalFromWire(value))
 	}
-	return NewDecimals(vr, ds...), nil
+	dv := &Decimals{vr: vr, vals: vals}
+	// An odd-length field is not retained: the writer pads it to the even length
+	// PS3.5 §7.1.1 requires.
+	if !canonical && len(raw)%2 == 0 {
+		dv.raw = raw
+	}
+	return dv, nil
+}
+
+// isWriterPad reports whether the padding on the last value of an even-length field
+// is exactly the single trailing SPACE the writer adds to reach even length, so the
+// field re-encodes to the same bytes without being retained.
+func isWriterPad(raw []byte, part, value string) bool {
+	return len(raw)%2 == 0 && len(part) == len(value)+1 && strings.HasSuffix(part, " ")
 }
 
 // trimPad removes a single trailing VR pad byte from a value field. PS3.5 §6.2
@@ -212,6 +233,12 @@ func encodeValue(w io.Writer, v Value, enc encoding) (uint32, error) {
 		return encodePadded(w, strings.Join(t.vals, `\`), t.VR())
 
 	case *Decimals:
+		if t.raw != nil {
+			// A value field whose padding the unpadded values cannot reproduce
+			// re-emits its verbatim bytes so the round-trip is byte-exact.
+			written, err := w.Write(t.raw)
+			return uint32(written), err // #nosec G115 -- raw is only set on the read path from a 32-bit length field
+		}
 		ds := t.vals
 		parts := make([]string, len(ds))
 		for i, d := range ds {

@@ -447,9 +447,10 @@ func decimalFloat(ds *DataSet, t Tag) (float64, bool) {
 }
 
 // decimalFloats reads all values of a 1-n DS element as float64. ok is false if the
-// element is absent or carries no decimal values; individual unrepresentable values
-// are dropped (pydicom reads these through numpy, which would likewise not round-trip
-// a non-finite DS).
+// element is absent, carries no decimal values, or holds a value with no finite
+// float64 form. One unrepresentable value makes the whole element unusable: callers
+// pair the values of two elements by index, so dropping a value would shift the
+// values after it into the wrong pair.
 func decimalFloats(ds *DataSet, t Tag) ([]float64, bool) {
 	e, ok := ds.Get(t)
 	if !ok {
@@ -466,9 +467,11 @@ func decimalFloats(ds *DataSet, t Tag) ([]float64, bool) {
 	decimals := dv.Decimals()
 	out := make([]float64, 0, len(decimals))
 	for _, d := range decimals {
-		if f, ok := d.Float64(); ok {
-			out = append(out, f)
+		f, ok := d.Float64()
+		if !ok {
+			return nil, false
 		}
+		out = append(out, f)
 	}
 	return out, len(out) > 0
 }

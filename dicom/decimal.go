@@ -48,6 +48,21 @@ func ParseDecimalLexical(s string) (Decimal, error) {
 	return Decimal{lexical: s, val: bf}, nil
 }
 
+// decimalFromWire builds the Decimal for one unpadded DS/IS value read from a value
+// field. Text that is not a decimal keeps its lexical form and carries no numeric
+// value, so every numeric accessor reports ok == false for it. The empty string is
+// the zero Decimal.
+func decimalFromWire(s string) Decimal {
+	if s == "" {
+		return Decimal{}
+	}
+	bf, _, err := big.ParseFloat(s, 10, 256, big.ToNearestEven)
+	if err != nil {
+		return Decimal{lexical: s}
+	}
+	return Decimal{lexical: s, val: bf}
+}
+
 // String returns the preserved lexical form.
 func (d Decimal) String() string { return d.lexical }
 
