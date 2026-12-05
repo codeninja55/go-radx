@@ -97,6 +97,14 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- The DICOM reader accepts a DS or IS value with leading spaces, more than one trailing space, or an empty value
+  in a multi-valued field, as PS3.5 Table 6.2-1 and §6.4 permit, and writes the value field back byte for byte.
+  A value outside the lexical rules no longer fails the read: it keeps its text, `GetDecimal` and the numeric
+  accessors report no value, and the new `Decimals.Validate` and `DataSet.ValidateValues` report it by tag and
+  VR. Such text marshals to DICOM JSON as a string, and a value over the 16-byte cap is never parsed. (#159)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
