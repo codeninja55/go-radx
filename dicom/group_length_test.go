@@ -3,6 +3,7 @@ package dicom
 import (
 	"bytes"
 	"encoding/binary"
+	"io"
 	"slices"
 	"testing"
 )
@@ -135,5 +136,53 @@ func TestGroupLengthInsideSequenceItemIsRecomputed(t *testing.T) {
 	}
 	if !bytes.Contains(out.Bytes(), groupLenExplicitDataSet("1.2.3.4.5.6.7.8.9.10.11\x00")) {
 		t.Errorf("item does not hold the data set with recomputed group lengths\n got: % x", out.Bytes())
+	}
+}
+
+// groupLenNested builds depth levels of nesting. Each level is an item data set that
+// holds a Group Length element and, in the same group, a sequence with the next level.
+func groupLenNested(depth int) *DataSet {
+	ds := NewDataSet()
+	ds.Set(Element{Tag: NewTag(0x0008, 0x0000), VR: VRUL, Value: NewInts(VRUL, 0)})
+	if depth == 0 {
+		ds.Set(Element{Tag: NewTag(0x0008, 0x1155), VR: VRUI, Value: NewStrings(VRUI, "1.2.3")})
+		return ds
+	}
+	ds.Set(Element{Tag: NewTag(0x0008, 0x1140), VR: VRSQ, Value: NewSequenceValue(NewSequence(groupLenNested(depth - 1)))})
+	return ds
+}
+
+// Recomputing a group length must not encode a nested sequence once to count it and
+// again to write it: with a Group Length element at every level that doubles the work
+// per level. The work of a write, measured in allocations, has to grow in step with
+// the depth.
+func TestGroupLengthRecomputeCostGrowsLinearlyWithDepth(t *testing.T) {
+	cost := func(depth int) float64 {
+		ds := groupLenNested(depth)
+		return testing.AllocsPerRun(1, func() {
+			if err := EncodeDataSet(io.Discard, ds, ExplicitVRLittleEndian); err != nil {
+				t.Fatalf("EncodeDataSet at depth %d: %v", depth, err)
+			}
+		})
+	}
+	shallow, deep := cost(4), cost(16)
+	if deep > shallow*8 {
+		t.Errorf("allocations at depth 16 = %.0f, at depth 4 = %.0f: the cost is not linear in the depth", deep, shallow)
+	}
+}
+
+func TestGroupLengthNestedValuesAreConsistent(t *testing.T) {
+	var out bytes.Buffer
+	if err := EncodeDataSet(&out, groupLenNested(3), ExplicitVRLittleEndian); err != nil {
+		t.Fatalf("EncodeDataSet: %v", err)
+	}
+	ds, err := DecodeDataSet(bytes.NewReader(out.Bytes()), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	// The top-level Group Length counts everything after its own 12-byte element.
+	got, _ := ds.GetInt(NewTag(0x0008, 0x0000))
+	if want := int64(out.Len() - 12); got != want {
+		t.Errorf("top-level group length = %d, want %d", got, want)
 	}
 }
