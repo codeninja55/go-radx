@@ -398,6 +398,13 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 		}
 		store := s.storeInstance
 		if wantsObject {
+			if err := requireFileMetaMatchesDataSet(inst.File); err != nil {
+				// The backend is about to receive the posted bytes. An object whose File
+				// Meta names a different instance than its data set reads two ways, and
+				// the checks here ran on the data set only.
+				s.writeProblem(w, r, http.StatusBadRequest, err, "a STOW-RS part has a File Meta that contradicts its data set")
+				return
+			}
 			store = func(ctx context.Context, _ *dicom.DataSet) (StoreResult, error) {
 				return objects.StoreInstance(ctx, inst)
 			}

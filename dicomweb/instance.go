@@ -82,6 +82,25 @@ func requireSOPIdentity(ds *dicom.DataSet) error {
 	return nil
 }
 
+// requireFileMetaMatchesDataSet rejects a file whose File Meta SOP Class or SOP Instance UID
+// is present and differs from the data set's (0008,0016) or (0008,0018). A File Meta that
+// omits either UID contradicts nothing and is accepted. The error names the elements, never
+// a UID.
+func requireFileMetaMatchesDataSet(f *dicom.File) error {
+	if f == nil || f.Meta == nil || f.DataSet == nil {
+		return nil
+	}
+	sopClass, _ := f.DataSet.GetString(dicom.TagSOPClassUID)
+	sopInstance, _ := f.DataSet.GetString(dicom.TagSOPInstanceUID)
+	if got := string(f.Meta.MediaStorageSOPClassUID); got != "" && got != sopClass {
+		return fmt.Errorf("%w: File Meta SOP Class UID (0002,0002) differs from the data set's (0008,0016)", ErrInvalidResource)
+	}
+	if got := string(f.Meta.MediaStorageSOPInstanceUID); got != "" && got != sopInstance {
+		return fmt.Errorf("%w: File Meta SOP Instance UID (0002,0003) differs from the data set's (0008,0018)", ErrInvalidResource)
+	}
+	return nil
+}
+
 // decodePostedInstance parses a complete Part 10 application/dicom object from r into a
 // PostedInstance. When captureBytes is true the reader is teed into a buffer so Encoded
 // holds the byte-exact object; when false no buffer is allocated and Encoded stays nil, so a

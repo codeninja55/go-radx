@@ -51,7 +51,9 @@ type PostedInstance struct {
 //
 // The server uses StoreInstance in place of Store and StoreWithResult for every
 // application/dicom part, and keeps the posted bytes only when the backend implements this
-// interface. The metadata-plus-bulkdata variant has no Part 10 object, so its instances
+// interface. Because the backend may persist the posted bytes, the server first rejects the
+// request with 400 when the File Meta SOP Class or SOP Instance UID differs from the data
+// set's. The metadata-plus-bulkdata variant has no Part 10 object, so its instances
 // still arrive through StoreBackend. The returned StoreResult is meaningful only when the
 // error is nil.
 type InstanceStoreBackend interface {

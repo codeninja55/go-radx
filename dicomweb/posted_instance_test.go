@@ -194,3 +194,26 @@ func TestServerDoesNotHandOverAnInstanceOutsideTheTargetStudy(t *testing.T) {
 		t.Errorf("backend got %d instances for a study the request did not target", len(backend.posted))
 	}
 }
+
+// A backend that stores the posted bytes indexes the object by what a reader finds in
+// it. An object whose File Meta names a different instance than its data set can be
+// read two ways, so the server refuses it before the backend sees it.
+func TestServerRefusesPostedObjectWhoseFileMetaDisagreesWithDataSet(t *testing.T) {
+	object := postedFixCompressedFile()
+	// The SOP Instance UID appears first in the File Meta (0002,0003) and then in the
+	// data set (0008,0018). Change one digit of the first occurrence only.
+	i := bytes.Index(object, []byte(postedFixSOPInstance))
+	if i < 0 || bytes.Count(object, []byte(postedFixSOPInstance)) != 2 {
+		t.Fatalf("fixture does not hold the SOP Instance UID exactly twice")
+	}
+	object[i+len(postedFixSOPInstance)-1] = '9'
+
+	backend := &postedBackend{}
+	status, body := postObjects(t, backend, "/studies", object)
+	if status != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400: %s", status, body)
+	}
+	if len(backend.posted) != 0 {
+		t.Errorf("backend got %d instances from an object with a contradictory File Meta", len(backend.posted))
+	}
+}
