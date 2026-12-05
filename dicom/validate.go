@@ -33,12 +33,20 @@ func (v *Decimals) fault() *ValueError {
 // ValidateValues reports every element whose value breaks the lexical rules of its
 // VR, in tag order, descending into sequence items. It checks the VRs the reader
 // accepts without failing the read on a non-conformant value: DS and IS. It returns
-// nil when every checked value conforms. Each *ValueError names the element's tag
-// and VR and never carries the value.
+// nil when every checked value conforms. A deferred DS or IS value is loaded to be
+// checked, and one that cannot be loaded is reported. Each *ValueError names the
+// element's tag and VR and never carries the value.
 func (ds *DataSet) ValidateValues() []*ValueError {
 	var out []*ValueError
 	for e := range ds.All() {
-		switch v := e.Value.(type) {
+		value, ok := materialise(e.Value)
+		if !ok {
+			if e.VR == VRDS || e.VR == VRIS {
+				out = append(out, &ValueError{Tag: e.Tag, VR: e.VR, Msg: "deferred value cannot be loaded"})
+			}
+			continue
+		}
+		switch v := value.(type) {
 		case *Decimals:
 			if ve := v.fault(); ve != nil {
 				ve.Tag = e.Tag
@@ -66,7 +74,7 @@ func numericStringFault(vr VR, d Decimal) string {
 	switch {
 	case len(s) > maxDSLen:
 		return fmt.Sprintf("exceeds %d bytes", maxDSLen)
-	case strings.Trim(s, "0123456789+-Ee.") != "":
+	case strings.Trim(s, dsRepertoire) != "":
 		return "has a character outside the DS repertoire"
 	case d.val == nil || d.val.IsInf():
 		return "is not a decimal string"

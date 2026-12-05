@@ -3,6 +3,8 @@ package dicom
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -263,5 +265,60 @@ func TestNonDecimalMarshalsAsJSONString(t *testing.T) {
 		if string(got) != want {
 			t.Errorf("value field %q marshalled to %s, want %s", raw, got, want)
 		}
+	}
+}
+
+// Text outside the DS repertoire has no numeric value, even where a general number
+// parser would accept it: a binary exponent, or an infinity.
+func TestTextOutsideDSRepertoireHasNoNumericValue(t *testing.T) {
+	sliceThickness := NewTag(0x0018, 0x0050)
+	for _, raw := range []string{"1p3 ", "Inf ", "+inf"} {
+		f, _ := readNumericString(t, sliceThickness, VRDS, raw)
+		if d, ok := f.DataSet.GetDecimal(sliceThickness); ok {
+			t.Errorf("GetDecimal returned %q for value field %q", d.String(), raw)
+		}
+		e, _ := f.DataSet.Get(sliceThickness)
+		d := e.Value.(*Decimals).Decimals()[0]
+		if d.IsValid() {
+			t.Errorf("IsValid is true for value field %q", raw)
+		}
+		if _, ok := d.Float64(); ok {
+			t.Errorf("Float64 reported a value for value field %q", raw)
+		}
+	}
+}
+
+func TestDecimalIsValid(t *testing.T) {
+	good, err := ParseDecimal("2.50")
+	if err != nil {
+		t.Fatalf("ParseDecimal: %v", err)
+	}
+	if !good.IsValid() {
+		t.Error("IsValid is false for a parsed decimal")
+	}
+	if (Decimal{}).IsValid() {
+		t.Error("IsValid is true for the zero Decimal")
+	}
+}
+
+// A DS value read as a deferred value is validated like any other.
+func TestValidateValuesChecksDeferredValues(t *testing.T) {
+	sliceThickness := NewTag(0x0018, 0x0050)
+	path := filepath.Join(t.TempDir(), "deferred.dcm")
+	if err := os.WriteFile(path, part10WithRawMain(t, rawElement(sliceThickness, VRDS, []byte("N/A "))), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	f, err := ReadFile(path, WithDeferredValues(0))
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if e, _ := f.DataSet.Get(sliceThickness); e.Value != nil {
+		if _, deferred := e.Value.(*DeferredValue); !deferred {
+			t.Fatalf("value was not deferred (%T); the test does not cover the deferred path", e.Value)
+		}
+	}
+	issues := f.DataSet.ValidateValues()
+	if len(issues) != 1 || issues[0].Tag != sliceThickness {
+		t.Fatalf("ValidateValues = %v, want one issue at %s", issues, sliceThickness)
 	}
 }

@@ -53,12 +53,14 @@ func ParseDecimalLexical(s string) (Decimal, error) {
 // field. Text that is not a decimal keeps its lexical form and carries no numeric
 // value, so every numeric accessor reports ok == false for it. The empty string is
 // the zero Decimal. A value longer than the DS cap is never parsed: the length of a
-// value field is untrusted, and parsing is not linear in it.
+// value field is untrusted, and parsing is not linear in it. Text with a character
+// outside the DS repertoire is never parsed either: the number parser accepts forms
+// PS3.5 does not, such as a binary exponent or an infinity.
 func decimalFromWire(s string) Decimal {
 	if s == "" {
 		return Decimal{}
 	}
-	if len(s) > maxDSLen {
+	if len(s) > maxDSLen || strings.Trim(s, dsRepertoire) != "" {
 		return Decimal{lexical: s}
 	}
 	bf, _, err := big.ParseFloat(s, 10, 256, big.ToNearestEven)
@@ -67,6 +69,14 @@ func decimalFromWire(s string) Decimal {
 	}
 	return Decimal{lexical: s, val: bf}
 }
+
+// dsRepertoire is the character repertoire of one unpadded DS value (PS3.5 Table
+// 6.2-1). The IS repertoire is a subset of it.
+const dsRepertoire = "0123456789+-Ee."
+
+// IsValid reports whether d carries a numeric value. It is false for the zero
+// Decimal and for text read from a DS or IS value field that is not a decimal.
+func (d Decimal) IsValid() bool { return d.val != nil }
 
 // String returns the preserved lexical form.
 func (d Decimal) String() string { return d.lexical }
