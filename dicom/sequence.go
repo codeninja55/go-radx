@@ -42,6 +42,12 @@ type Sequence struct {
 	// with the 0xFFFFFFFF length sentinel terminated by a Sequence Delimitation Item
 	// (FFFE,E0DD).
 	undefinedLength bool
+
+	// unknownVR is true when the sequence was read from an explicit-VR element of VR
+	// UN with undefined length. The value field of such an element is Implicit VR
+	// Little Endian whatever the transfer syntax of the data set (PS3.5 §6.2.2), so
+	// the writer re-emits the UN header and encodes the items in that form.
+	unknownVR bool
 }
 
 // NewSequence builds a sequence from the given item datasets. Programmatically
@@ -110,7 +116,7 @@ func (v *sequenceValue) EncodedLen(bo binary.ByteOrder) uint32 {
 // mutation of the copy never reaches the source (Codex DCM-016). Length-form flags
 // are preserved so a clone re-encodes byte-identically.
 func cloneSequence(s *Sequence) *Sequence {
-	out := &Sequence{undefinedLength: s.undefinedLength}
+	out := &Sequence{undefinedLength: s.undefinedLength, unknownVR: s.unknownVR}
 	out.items = make([]Item, len(s.items))
 	for i, it := range s.items {
 		out.items[i] = Item{DataSet: it.DataSet.Clone(), undefinedLength: it.undefinedLength}

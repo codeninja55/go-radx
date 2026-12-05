@@ -32,6 +32,24 @@ func decodeSequence(br *boundedReader, h elementHeader, ts TransferSyntax, cfg r
 	return decodeDefinedLengthSequence(br, h, ts, cfg, depth)
 }
 
+// decodeSequenceElement parses the value field of an element that holds a sequence:
+// an SQ (by VR) or any other undefined-length value. An explicit-VR element of VR UN
+// with undefined length is a sequence whose value field is Implicit VR Little Endian
+// whatever ts is (PS3.5 §6.2.2), so its items are parsed in that encoding and the
+// sequence records where it came from for the writer.
+func decodeSequenceElement(br *boundedReader, h elementHeader, ts TransferSyntax, cfg readConfig, depth int) (*Sequence, error) {
+	unknownVR := h.vr == VRUN && h.length == undefinedLength && !encodingFor(ts).implicitVR
+	if unknownVR {
+		ts = ImplicitVRLittleEndian
+	}
+	seq, err := decodeSequence(br, elementHeader{tag: h.tag, vr: VRSQ, length: h.length}, ts, cfg, depth)
+	if err != nil {
+		return nil, err
+	}
+	seq.unknownVR = unknownVR
+	return seq, nil
+}
+
 // decodeUndefinedLengthSequence reads items until the Sequence Delimitation Item
 // (FFFE,E0DD). A stream that ends before the delimiter is a truncation
 // (io.ErrUnexpectedEOF), never a graceful end (Codex DCM-003).
@@ -167,7 +185,7 @@ func decodeItemElements(br *boundedReader, ts TransferSyntax, cfg readConfig, de
 // cfg's active character set.
 func decodeElementValue(br *boundedReader, h elementHeader, ts TransferSyntax, cfg readConfig, depth int) (Value, error) {
 	if h.vr == VRSQ || h.length == undefinedLength {
-		seq, err := decodeSequence(br, elementHeader{tag: h.tag, vr: VRSQ, length: h.length}, ts, cfg, depth+1)
+		seq, err := decodeSequenceElement(br, h, ts, cfg, depth+1)
 		if err != nil {
 			return nil, err
 		}
