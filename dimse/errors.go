@@ -76,11 +76,17 @@ type ProtocolError struct {
 	State State
 	// Detail names the violated constraint without any patient value.
 	Detail string
+	// Err is the underlying cause when there is one (for example a *dicom.LimitExceededError from
+	// decoding a received data set), so errors.As can reach it. It is nil otherwise.
+	Err error
 }
 
 func (e *ProtocolError) Error() string {
 	return fmt.Sprintf("dimse: protocol error in %s: %s", e.State, e.Detail)
 }
+
+// Unwrap returns the underlying cause, or nil.
+func (e *ProtocolError) Unwrap() error { return e.Err }
 
 // ValidationError reports an invalid value-type construction at the API boundary: an
 // AE Title outside the 1..16 length or default character repertoire, a max-PDU length

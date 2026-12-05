@@ -404,7 +404,7 @@ func TestNServiceMismatchedSOPClassRefused(t *testing.T) {
 
 			// The SCP must fault the association rather than answer: the SCU's read returns a transport/
 			// protocol error, never a Success RSP.
-			rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine())
+			rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine(), defaultReceiveLimits())
 			if err == nil && rsp.HasStatus && rsp.Status == StatusNSuccess.Code {
 				t.Fatalf("%s on a mismatched context returned a Success RSP, want a fault", tc.name)
 			}

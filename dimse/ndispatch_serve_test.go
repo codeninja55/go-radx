@@ -448,7 +448,7 @@ func startMalformedNAcceptor(t *testing.T, rsp CommandSet) string {
 		if perr != nil {
 			return
 		}
-		cmd, pcID, rerr := receiveCommand(ctx, acc.Conn(), acc.Machine())
+		cmd, pcID, rerr := receiveCommand(ctx, acc.Conn(), acc.Machine(), defaultReceiveLimits())
 		if rerr != nil {
 			return
 		}

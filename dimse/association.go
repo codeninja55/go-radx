@@ -47,6 +47,8 @@ type Association struct {
 	// local cap rather than a zero or negative bound (Codex DIMSE-005).
 	localMaxPDULength MaxPDULength
 	peerMaxPDULength  MaxPDULength
+	// limits bounds every message this association receives, copied from the AE at Associate.
+	limits receiveLimits
 
 	mu       sync.Mutex
 	released bool
@@ -282,6 +284,7 @@ func (ae *AE) Associate(
 		dimseTimeout:               ae.cfg.dimseTimeout,
 		localMaxPDULength:          ae.cfg.maxPDULength,
 		peerMaxPDULength:           MaxPDULength(requestor.PeerMaxPDULength()),
+		limits:                     ae.cfg.limits,
 	}, nil
 }
 

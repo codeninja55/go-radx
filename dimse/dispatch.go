@@ -38,7 +38,7 @@ import (
 // when it is positive: a peer that completes negotiation then sends nothing must not hold a capacity
 // slot and a goroutine forever (a slot-exhaustion DoS — Codex/concurrency review). On the timeout
 // the read returns context.DeadlineExceeded, the association ends, and the Server releases the slot.
-func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, h any, move moveSupport) error {
+func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, limits receiveLimits, h any, move moveSupport) error {
 	negotiateCtx := ctx
 	if acseTimeout > 0 {
 		var cancel context.CancelFunc
@@ -57,7 +57,7 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS)
+		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS, limits)
 		if err != nil {
 			return err
 		}
@@ -80,7 +80,7 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			// The peer aborted or closed the transport in an orderly way; the association is over.
 			return conn.Close()
 		case inboundMessage:
-			if derr := dispatchMessage(ctx, acc, h, move, cmd, ds, pcID, calling, called); derr != nil {
+			if derr := dispatchMessage(ctx, acc, h, move, limits, cmd, ds, pcID, calling, called); derr != nil {
 				return derr
 			}
 		}
@@ -115,10 +115,11 @@ func readInbound(
 	acc *acse.Acceptor,
 	networkTimeout time.Duration,
 	resolveTS func(pcID uint8) (dicom.TransferSyntax, error),
+	limits receiveLimits,
 ) (CommandSet, *dicom.DataSet, uint8, inboundKind, error) {
 	conn := acc.Conn()
 	m := acc.Machine()
-	r := newMessageReassemblerFunc(resolveTS)
+	r := newMessageReassemblerFunc(resolveTS).withLimits(limits)
 	for {
 		// Bound this single read by the idle timeout. The context is derived fresh per read and
 		// cancelled explicitly the moment DriveInbound returns (NOT deferred, which would accumulate
@@ -178,6 +179,7 @@ func dispatchMessage(
 	acc *acse.Acceptor,
 	h any,
 	move moveSupport,
+	limits receiveLimits,
 	cmd CommandSet,
 	ds *dicom.DataSet,
 	pcID uint8,
@@ -213,19 +215,19 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedFind(ctx, acc, cmd, pcID)
 		}
-		return serveFindMessage(ctx, acc, fh, cmd, ds, pcID, base)
+		return serveFindMessage(ctx, acc, fh, limits, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, mh, move, limits, cmd, ds, pcID, base)
 	case CommandCGetRQ:
 		gh, ok := h.(GetHandler)
 		if !ok {
 			return refuseUnsupportedGet(ctx, acc, cmd, pcID)
 		}
-		return serveGetMessage(ctx, acc, gh, cmd, ds, pcID, base)
+		return serveGetMessage(ctx, acc, gh, limits, cmd, ds, pcID, base)
 	case CommandCCancelRQ:
 		// A C-CANCEL-RQ that reaches the top-level dispatch refers to no in-flight operation: the
 		// query it would cancel either already terminated, or its terminal RSP raced ahead of the
@@ -282,7 +284,7 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedN(ctx, acc, CommandNActionRSP, cmd, pcID)
 		}
-		return serveNActionMessage(ctx, acc, nh, cmd, ds, pcID, base)
+		return serveNActionMessage(ctx, acc, nh, limits, cmd, ds, pcID, base)
 	case CommandNEventReportRQ:
 		if err := validateNContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), acc.Machine().CurrentState()); err != nil {
 			return err

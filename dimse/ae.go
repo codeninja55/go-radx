@@ -2,6 +2,7 @@ package dimse
 
 import (
 	"crypto/tls"
+	"fmt"
 	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
@@ -33,6 +34,16 @@ type aeConfig struct {
 	// with no WithTLS runs over plaintext TCP, unchanged. The config is never mutated in place;
 	// each transport clones it before adjusting per-connection fields.
 	tlsConfig *tls.Config
+
+	// maxElementLen and maxMessageBytes hold the receive limits a caller set; the matching *Set flag
+	// is false when the option was not given, so NewAE validates only what the caller asked for.
+	maxElementLen      uint32
+	maxElementLenSet   bool
+	maxMessageBytes    int
+	maxMessageBytesSet bool
+	// limits is the resolved form NewAE builds once from the fields above. Every association the AE
+	// opens or accepts copies it, so no receive path re-derives it per PDU or per message.
+	limits receiveLimits
 }
 
 // AEOption configures an AE at construction.
@@ -100,6 +111,71 @@ func WithTLS(cfg *tls.Config) AEOption {
 	}
 }
 
+// WithMaxElementLen sets the largest single data element value, in bytes, that this AE decodes from
+// an inbound DIMSE data set (default 256 MiB, the dicom package default). It applies to every data
+// set the AE receives: a C-STORE on its Server, and the C-FIND, C-GET and C-MOVE responses and
+// C-STORE sub-operations its associations receive. A longer element fails the message before its
+// value is allocated, and the association ends. For encapsulated pixel data the limit applies to the
+// whole fragment stream, not to each fragment.
+//
+// The check runs when the data set is decoded, after the whole message has been received, so this
+// limit does not bound the memory a message holds while it arrives: WithMaxMessageBytes does. Set
+// both to bound a small receiver. Raising this limit lets the decoder copy a larger value out of
+// the reassembled message, so one in-flight message uses at least twice its size (the reassembled
+// bytes plus the decoded values), plus buffer-growth slack. Each concurrent association can hold
+// one such message. n must be greater than zero and no greater than the message limit (see
+// WithMaxMessageBytes); NewAE returns a *ValidationError otherwise.
+func WithMaxElementLen(n uint32) AEOption {
+	return func(c *aeConfig) {
+		c.maxElementLen = n
+		c.maxElementLenSet = true
+	}
+}
+
+// WithMaxMessageBytes sets the largest reassembled DIMSE message, command set plus data set in bytes,
+// that this AE accepts (default 2 GiB). It applies to every message the AE receives, on its Server
+// and on its outbound associations. A peer that sends more is refused before the extra bytes are
+// stored, and the association ends. This is the limit that bounds received memory.
+//
+// Lower it to bound a small receiver. Raising it is a memory decision: a message up to n bytes is held
+// in memory and then decoded into a copy, so one in-flight message can use at least twice n, plus
+// buffer-growth slack. Each concurrent association can hold one such message. n must be greater than
+// zero, and no smaller than an element limit set with WithMaxElementLen; NewAE returns a
+// *ValidationError otherwise. A message limit set below the default element limit needs no
+// WithMaxElementLen: the message limit then bounds every element too.
+func WithMaxMessageBytes(n int) AEOption {
+	return func(c *aeConfig) {
+		c.maxMessageBytes = n
+		c.maxMessageBytesSet = true
+	}
+}
+
+// resolveLimits validates the receive limits a caller set and builds the receiveLimits every
+// association of the AE copies. It checks after all options are applied, so option order does not
+// matter.
+func (c *aeConfig) resolveLimits() error {
+	if c.maxElementLenSet && c.maxElementLen == 0 {
+		return &ValidationError{Detail: "maximum element length must be greater than zero"}
+	}
+	if c.maxMessageBytesSet && c.maxMessageBytes <= 0 {
+		return &ValidationError{Detail: "maximum message size must be greater than zero"}
+	}
+	limits := defaultReceiveLimits()
+	if c.maxMessageBytesSet {
+		limits.maxMessageBytes = c.maxMessageBytes
+	}
+	if c.maxElementLenSet {
+		if int64(c.maxElementLen) > int64(limits.maxMessageBytes) {
+			return &ValidationError{Detail: fmt.Sprintf(
+				"maximum element length %d exceeds the maximum message size %d",
+				c.maxElementLen, limits.maxMessageBytes)}
+		}
+		limits.readOpts = []dicom.ReadOption{dicom.WithMaxElementLen(c.maxElementLen)}
+	}
+	c.limits = limits
+	return nil
+}
+
 // AE is a local DICOM Application Entity: the factory for outbound associations (SCU) and
 // inbound listeners (SCP). It carries no global mutable state; every knob is per-AE and set
 // with functional options. Safe for concurrent use (the config is immutable after NewAE).
@@ -123,6 +199,9 @@ func NewAE(title AETitle, opts ...AEOption) (*AE, error) {
 	}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if err := cfg.resolveLimits(); err != nil {
+		return nil, err
 	}
 	return &AE{title: title, cfg: cfg}, nil
 }
