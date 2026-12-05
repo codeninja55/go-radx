@@ -136,6 +136,9 @@ failure. The response is honest about partial failure (PRD §9.2): a transfer in
 some failed returns a non-nil `*StoreResponse` together with a `*StoreError` so neither success nor failure is silently
 dropped.
 
+A 202 or 409 whose body is not a store response (a JSON error object, plain text, or nothing) returns a nil response
+and a `*StoreError` that carries only the HTTP status, so the caller can still tell a conflict from a transport fault.
+
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
 // or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document.
