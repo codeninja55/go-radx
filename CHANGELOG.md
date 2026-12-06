@@ -99,10 +99,11 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
-- The DIMSE server answers a C-STORE whose data set cannot be decoded with a 0xC000 "Cannot understand"
-  C-STORE-RSP and keeps the association open, and sends an A-ABORT before it closes on any other message it
-  cannot process, instead of closing the socket with no reply. `dimse.WithErrorHandler` reports these faults
-  to the application with the AE titles, SOP Class UID and Message ID only. (#172)
+- The DIMSE server answers a C-STORE whose data set cannot be decoded with a 0xC210 C-STORE-RSP (in the "Cannot
+  understand" range; `dimse.StatusStoreDecodeFailure`) and keeps the association open, and sends an A-ABORT before it
+  closes on any other message it cannot process, instead of closing the socket with no reply. `dimse.WithErrorHandler`
+  reports these faults to the application with the AE titles, SOP Class UID and Message ID only; a panic in the
+  handler is recovered, and no call is admitted after `Shutdown` has returned. (#172)
 
 ## [0.11.0] - 2026-06-21
 
