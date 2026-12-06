@@ -289,6 +289,48 @@ func TestTextOutsideDSRepertoireHasNoNumericValue(t *testing.T) {
 	}
 }
 
+// A DS value within the repertoire and the 16-byte cap whose exponent is too large
+// for any finite number carries no number. Every accessor agrees on that: the value
+// is not valid, has no float64, is not returned by GetDecimal, marshals as a JSON
+// string, and is reported by validation. The text and the value field are kept.
+func TestOverflowingExponentHasNoNumericValue(t *testing.T) {
+	sliceThickness := NewTag(0x0018, 0x0050)
+	for _, raw := range []string{"1e999999999 ", "-1E999999999", "1e2147483647"} {
+		f, stream := readNumericString(t, sliceThickness, VRDS, raw)
+		want := strings.TrimSpace(raw)
+
+		e, _ := f.DataSet.Get(sliceThickness)
+		dv := e.Value.(*Decimals)
+		d := dv.Decimals()[0]
+		if d.String() != want {
+			t.Errorf("value field %q kept text %q, want %q", raw, d.String(), want)
+		}
+		if d.IsValid() {
+			t.Errorf("IsValid is true for value field %q", raw)
+		}
+		if _, ok := d.Float64(); ok {
+			t.Errorf("Float64 reported a value for value field %q", raw)
+		}
+		if got, ok := f.DataSet.GetDecimal(sliceThickness); ok {
+			t.Errorf("GetDecimal returned %q for value field %q", got.String(), raw)
+		}
+		if got, err := json.Marshal(d); err != nil || string(got) != `"`+want+`"` {
+			t.Errorf("json.Marshal of value field %q = %s, %v; want a JSON string", raw, got, err)
+		}
+		if err := dv.Validate(); err == nil {
+			t.Errorf("Validate accepted value field %q", raw)
+		}
+
+		var out bytes.Buffer
+		if err := Write(&out, f); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+		if !bytes.Equal(out.Bytes(), stream) {
+			t.Errorf("round trip is not byte-identical for value field %q", raw)
+		}
+	}
+}
+
 func TestDecimalIsValid(t *testing.T) {
 	good, err := ParseDecimal("2.50")
 	if err != nil {

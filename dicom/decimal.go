@@ -55,7 +55,9 @@ func ParseDecimalLexical(s string) (Decimal, error) {
 // the zero Decimal. A value longer than the DS cap is never parsed: the length of a
 // value field is untrusted, and parsing is not linear in it. Text with a character
 // outside the DS repertoire is never parsed either: the number parser accepts forms
-// PS3.5 does not, such as a binary exponent or an infinity.
+// PS3.5 does not, such as a binary exponent or an infinity. An exponent too large for
+// the number parser yields an infinity rather than an error; such a value carries no
+// number either.
 func decimalFromWire(s string) Decimal {
 	if s == "" {
 		return Decimal{}
@@ -64,7 +66,7 @@ func decimalFromWire(s string) Decimal {
 		return Decimal{lexical: s}
 	}
 	bf, _, err := big.ParseFloat(s, 10, 256, big.ToNearestEven)
-	if err != nil {
+	if err != nil || bf.IsInf() {
 		return Decimal{lexical: s}
 	}
 	return Decimal{lexical: s, val: bf}
@@ -75,7 +77,8 @@ func decimalFromWire(s string) Decimal {
 const dsRepertoire = "0123456789+-Ee."
 
 // IsValid reports whether d carries a numeric value. It is false for the zero
-// Decimal and for text read from a DS or IS value field that is not a decimal.
+// Decimal and for text read from a DS or IS value field that is not a decimal or
+// whose exponent is too large for a finite number.
 func (d Decimal) IsValid() bool { return d.val != nil }
 
 // String returns the preserved lexical form.

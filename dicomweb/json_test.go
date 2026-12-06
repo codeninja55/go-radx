@@ -981,7 +981,7 @@ func TestMarshalNilDataSet(t *testing.T) {
 // set that is not a decimal is an encode error in DICOM JSON and in Native DICOM XML,
 // whether or not the text happens to be valid JSON.
 func TestEncodersRejectNonDecimalDSText(t *testing.T) {
-	for _, text := range []string{"null", "true", `{"a":1} `, "N/A ", "1p3 "} {
+	for _, text := range []string{"null", "true", `{"a":1} `, "N/A ", "1p3 ", "1e999999999 "} {
 		// One Explicit VR Little Endian element: (0018,0050) DS, 16-bit length, value.
 		raw := append([]byte{0x18, 0x00, 0x50, 0x00, 'D', 'S', byte(len(text)), 0x00}, text...)
 		ds, err := dicom.DecodeDataSet(bytes.NewReader(raw), dicom.ExplicitVRLittleEndian)
