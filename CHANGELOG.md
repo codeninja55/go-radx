@@ -114,6 +114,13 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
   deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
   differs from the uncompressed encoding and inflates to exactly it. (#166)
+- A FHIR resource marshalled by value (`json.Marshal(patient)`), or held by value in a map or an interface, now
+  carries `resourceType` and its primitive `_field` siblings, the same as one marshalled by pointer: the
+  generator emits `MarshalJSON` on the value receiver for every R4 and R5 resource. The allocation count of a
+  marshal is unchanged; the bytes allocated grow by one copy of each resource. A direct call to `MarshalJSON` on a
+  nil resource pointer now panics for every resource type, as for any value-receiver method; before, a resource
+  type with no primitive `_field` sibling, such as `OperationOutcome`, returned an object that held only
+  `resourceType`. `json.Marshal` of a nil pointer still writes `null`. (#167)
 - The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
   Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
   header and the implicit-VR items byte for byte, including inside a defined-length item. A value field that
