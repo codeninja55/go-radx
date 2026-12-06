@@ -497,10 +497,22 @@ guarantees are:
 - **Truncation is failure.** A Part 10 reader distinguishes a clean dataset-boundary EOF from a short read mid-value
   and propagates `io.ErrUnexpectedEOF`; a truncated file is never accepted as complete (PRD §9.2). Missing file-meta,
   absent `DICM` magic, or a truncated preamble is an error.
-- **Bounds-checked length math.** Every value, sequence, PDU, and pixel-frame length is validated against the bytes
-  actually remaining in a bounded reader before allocation; attacker-controlled lengths never reach
-  `make([]byte, n)` unchecked (PRD §9.3). Undefined length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation
-  size.
+- **Bounds-checked length math.** Every value, sequence, PDU, and pixel-frame length is checked before it sizes an
+  allocation; attacker-controlled lengths never reach `make([]byte, n)` unchecked (PRD §9.3). Where the reader knows
+  the bytes remaining (a bounded reader, or `ReadFile` against the file size), it checks a declared length against
+  them before allocation. Where it cannot know them (a Deflated data set, or a stream without a known size), it
+  allocates a value only as the value's bytes arrive, so a declared length alone never sizes an allocation. Undefined
+  length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation size.
+- **Numeric strings are read tolerantly.** The reader accepts a DS or IS value with the leading and trailing spaces
+  PS3.5 Table 6.2-1 permits and an empty value in a multi-valued field (PS3.5 Section 6.4), and writes an even-length
+  value field back byte for byte. A value that breaks the DS or IS lexical rules does not fail the read: it keeps its
+  text, `GetDecimal` and the other numeric accessors report no value, and `Decimals.Validate` and
+  `DataSet.ValidateValues` report it. `ValidateValues` names the tag and VR of each such element, never its value.
+  The DICOM JSON and Native DICOM XML encoders return an error for a DS or IS value that carries no number.
+- **A UN element of undefined length is parsed as a sequence.** An explicit-VR element of VR UN with undefined length
+  is read as a sequence whose items are Implicit VR Little Endian (PS3.5 Section 6.2.2). It is held as VR SQ in
+  memory, and the Part 10 writer re-emits its UN header and its implicit-VR items byte for byte. A value field that
+  cannot be read in that encoding returns a `*ValueError` that names the element.
 - **Codec-unavailable is typed, not fatal.** Compressed pixel decode/encode without a built-in codec returns
   `dicom.ErrCodecUnavailable` naming the transfer syntax; the rest of the dataset and the wire transport are
   unaffected (PRD §7.3).
@@ -679,7 +691,10 @@ consumer owns the sink and retention.
 - **UID remap is per-call and structural.** Each `Deidentify` call mints replacements through a fresh map keyed by
   source UID, preserving the reference graph within one dataset; UIDs are not correlated across separate calls unless
   the caller reuses identifiers. UID remapping requires a `UIDGenerator`; without one the call fails closed
-  (`errNoUIDGenerator`) unless `WithRetainUIDs` is set.
+  (`errNoUIDGenerator`) unless `WithRetainUIDs` is set. `DataSet.ReplaceUIDs` and `File.ReplaceUIDs` are separate
+  from the profile: they replace UIDs from a map the caller supplies, at every nesting level, so one map applied to
+  every instance of a study keeps the references between them. `DataSet.AppendOriginalAttributes` records the
+  previous values as an Original Attributes Sequence item (PS3.3 C.12.1.1.9).
 - **Date shifting preserves precision, not absolute dates.** Under `DateModeShift` the per-study offset is derived from
   `StudyInstanceUID`, so intervals within a study are preserved while absolute dates are obscured; time-only (TM) values
   are left unchanged because they have no date to anchor a day-granular shift.

@@ -60,7 +60,11 @@ baselines.
 
 go-radx extras with no pydicom equivalent: bounded hostile-input reading (`WithMaxElementLen`,
 `WithMaxSequenceDepth`, `WithMaxInflatedBytes` in dicom/file.go) and the truncation-is-failure contract
-(dicom/element_header.go:86 midElementEOF).
+(dicom/element_header.go:86 midElementEOF). A value whose declared length cannot be checked against the bytes
+remaining (a Deflated data set, or a stream without a known size) is allocated only as its bytes arrive, and
+`ReadFile` checks a declared length against the file size (declared_length_alloc_test.go
+TestDecodeDataSetDeflatedDeclaredLengthBoundsAllocation, TestReadStreamDeclaredLengthBoundsAllocation,
+TestReadFileDeclaredLengthBoundsAllocation).
 
 ## Dataset and element API
 
@@ -71,7 +75,7 @@ go-radx extras with no pydicom equivalent: bounded hostile-input reading (`WithM
 | Typed value accessors | `DataElement.value` typing | MET | dicom/dataset.go:96-196 GetString/GetInt/GetDecimal/GetUID/GetSequence/GetPersonName | - | |
 | Top-level iteration in tag order | `iter(Dataset)` | MET | dicom/dataset.go:63 All | - | |
 | Recursive iteration into sequences | `Dataset.iterall` | NOT-MET | only the internal walker dicom/deidentify_walk.go:52 | S | Export a recursive walk |
-| Sequences (defined/undefined length, nesting, depth cap) | `Sequence` | MET | dicom/sequence.go, sequence_codec.go; sequence_test.go, sequence_regression_test.go | - | Original defined/undefined-length form preserved on write |
+| Sequences (defined/undefined length, nesting, depth cap) | `Sequence` | MET | dicom/sequence.go, sequence_codec.go; sequence_test.go, sequence_regression_test.go; un_sequence_test.go TestUNUndefinedLengthIsImplicitVRSequence, TestUNUndefinedLengthInsideDefinedLengthItem, TestUNUndefinedLengthWithExplicitVRItemsNamesElement | - | Original defined/undefined-length form preserved on write. A VR UN element of undefined length is parsed as an Implicit VR LE sequence (PS3.5 §6.2.2) and written back with its UN header; a value field not readable that way is a typed `*ValueError` |
 | Private element parse and round-trip | private elements | MET | dicom/tag.go:26 IsPrivate, :29 IsPrivateCreator; generic element path; tag_test.go | - | Parsed and written generically, no semantic claim |
 | Private block API | `private_block`, `add_new_private`, `get_private_item` | MET | dicom/private_block.go:DataSet.PrivateBlock, DataSet.PrivateCreators, DataSet.GetPrivateItem, PrivateBlock.{Get,Set,Tag,Lookup}; private_block_test.go | - | Block = low byte of creator element (PS3.5 §7.8.1); create=true reserves the lowest free block; resolves real blocks in parsed datasets incl. UN-encoded creators |
 | Private-creator dictionaries | pydicom private dicts | PARTIAL | dicom/private_dict.go:PrivateTagInfo, LookupPrivate, PrivateBlock.Lookup; private_block_test.go:TestPrivateDictLookup | M | Lookup mechanism complete; seed minimal and attributed (pydicom "ACME 3.1" illustrative creator). Vendor catalogues deferred to a gdcmPrivateDict.xml generator (TODO in private_dict.go); no such source vendored, so vendor tag meanings are not invented |
@@ -88,8 +92,8 @@ go-radx extras with no pydicom equivalent: bounded hostile-input reading (`WithM
 | All PS3.5 VRs including OV/SV/UV | VR support | MET | dicom/vr.go:7-40; vr_test.go | - | 34 VRs incl. Other Very Long, Signed/Unsigned Very Long |
 | PersonName three-group, five-component model | `valuerep.PersonName` | MET | dicom/person_name.go:12-58 ParsePersonName; person_name_test.go | - | Alphabetic/ideographic/phonetic groups modelled |
 | DA/TM/DT typed parsing incl. timezone offsets | `valuerep.DA/TM/DT` | MET | dicom/date.go:38 ParseDA, time.go:50 ParseTM, datetime_dt.go:50 ParseDT; tests per file | - | Strict by default; `WithLenientDates` opts into partial DA forms |
-| Decimal String handling | `valuerep.DS`, `use_DS_decimal` | MET | dicom/decimal.go:25 ParseDecimal, :39 ParseDecimalLexical; decimal_test.go | - | Always lossless; no float/decimal mode switch needed |
-| Integer String values | `valuerep.IS` | MET | dicom/dataset.go:127 GetInt; value.go:85 NewInts | - | |
+| Decimal String handling | `valuerep.DS`, `use_DS_decimal` | MET | dicom/decimal.go:26 ParseDecimal, :40 ParseDecimalLexical, :82 Decimal.IsValid; validate.go Decimals.Validate, DataSet.ValidateValues; decimal_test.go; numeric_string_test.go TestReadAcceptsPaddedNumericStrings, TestReadKeepsNonConformantNumericStrings, TestNonConformantNumericStringHasNoTypedValue, TestValidateValuesReachesSequenceItems | - | Always lossless; no float/decimal mode switch needed. Leading and trailing spaces (PS3.5 Table 6.2-1) and an empty value in a multi-valued field (PS3.5 §6.4) are accepted; a value that breaks the lexical rules is kept as text, has no numeric value, and is reported by `ValidateValues` instead of failing the read |
+| Integer String values | `valuerep.IS` | MET | dicom/dataset.go:148 GetInt; value.go:86 NewInts; numeric_string_test.go TestReadAcceptsPaddedNumericStrings, TestReadKeepsNonConformantNumericStrings (IS cases) | - | Same read and validation rules as DS |
 | Attribute Tag (AT) values | AT VR | MET | dicom/value.go:193 NewTags; value_test.go | - | |
 | Bulk byte values (OB/OW/OD/OF/OL/OV) | bytes values | MET | dicom/value.go:217 NewBytes; value_codec_test.go | - | |
 
@@ -176,11 +180,17 @@ so this area exceeds the pydicom reference surface.
 | Transfer syntax introspection | `is_implicit_VR`, `is_compressed`, etc. | MET | dicom/transfer_syntax.go:32-67 IsImplicitVR/IsBigEndian/IsDeflated/IsEncapsulated/Name | - | |
 | Private transfer syntax registration | `UID.set_private_encoding` | NOT-MET | dicom/reader_writer.go supportedEncapsulated allowlist rejects unrecognised syntaxes | S | `RegisterCodec` (codec.go:90) covers pixel codecs only |
 
+go-radx extras with no pydicom equivalent: caller-mapped UID replacement at every nesting level
+(dicom/uid_replace.go DataSet.ReplaceUIDs; File.ReplaceUIDs also updates the File Meta SOP identity) and the
+PS3.3 C.12.1.1.9 Original Attributes Sequence record of the previous values (dicom/original_attributes.go
+DataSet.AppendOriginalAttributes); uid_replace_test.go TestFileReplaceUIDsAtEveryNestingLevel,
+TestReplaceUIDsRejectsInvalidReplacementBeforeAnyChange, TestAppendOriginalAttributesRecordsPreviousValues.
+
 ## Configuration and utilities
 
 | Feature | pydicom anchor | Status | go-radx evidence | Size | Notes |
 |---------|---------------|--------|------------------|------|-------|
-| Read/write validation modes | `settings.reading_validation_mode` (RAISE/WARN/IGNORE) | PARTIAL | strict by default; per-call opt-outs dicom/file.go:106 WithLenientDates, :114 WithDefaultCharacterSet | S | Deliberate fail-closed posture; no general warn-and-continue mode. DS/IS lexical faults are the exception: the value is kept and reported by `DataSet.ValidateValues` |
+| Read/write validation modes | `settings.reading_validation_mode` (RAISE/WARN/IGNORE) | PARTIAL | strict by default; per-call opt-outs dicom/file.go:215 WithLenientDates, :223 WithDefaultCharacterSet; report-only dicom/file.go:244 WithTagOrderViolations (tag_order_test.go TestWithTagOrderViolationsDoesNotChangeTheRead) | S | Deliberate fail-closed posture; no general warn-and-continue mode. DS/IS lexical faults are the exception: the value is kept and reported by `DataSet.ValidateValues`. `WithTagOrderViolations` reports repeated, out-of-order and misplaced File Meta or top-level tags without changing what the read returns |
 | Global debug logging | `config.debug` | N-A | structured logging is the caller's concern (zap upstream) | - | |
 | Raw-element conversion hooks | `pydicom.hooks` | N-A | typed errors and functional options replace callback hooks | - | |
 | Future-behaviour switch | `config._use_future` | N-A | versioned Go module API | - | |
