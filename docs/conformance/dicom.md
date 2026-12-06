@@ -296,7 +296,8 @@ divides transfer syntaxes into three tiers, and this distinction is the heart of
 These are pure Go, require no build tags, and are always available. The dataset codec reads and writes all four.
 The recognised encapsulated syntaxes in Tiers 2 and 3 are also readable and writable at the dataset level — their
 main dataset is Explicit VR LE (PS3.5 A.4) and the `(7FE0,0010)` fragment stream is retained verbatim, undecoded —
-so `dicom.Read`/`Write` round-trip a compressed file byte-identically regardless of which pixel codecs are built in.
+so `dicom.Read`/`Write` round-trip a compressed file byte-identically regardless of which pixel codecs are built in,
+unless a retired Group Length element in the file disagrees with its group (see the Behaviour and error model below).
 The retained stream is structurally validated on read (item tags only, defined even item lengths, a zero-length
 Sequence Delimitation Item) and its accumulated size is bounded by the same `WithMaxElementLen` cap that bounds a
 native pixel value, so many small fragments cannot grow memory without limit. `dicom.ReadPixelData` and
@@ -537,6 +538,11 @@ guarantees are:
   is read as a sequence whose items are Implicit VR Little Endian (PS3.5 Section 6.2.2). It is held as VR SQ in
   memory, and the Part 10 writer re-emits its UN header and its implicit-VR items byte for byte. A value field that
   cannot be read in that encoding returns a `*ValueError` that names the element.
+- **Retired Group Length elements are recomputed on write.** The writer recomputes a retired Group Length element
+  (gggg,0000) in group 0008 or above from the elements of its group as they are encoded, including inside a sequence
+  item, so it stays consistent with the data set (PS3.5 Section 7.2). A stored value that disagrees with its group is
+  replaced with the correct count, so such a data set is not written back byte for byte. An element at (gggg,0000)
+  that is not a single 4-byte UL count is written as it was read.
 - **Codec-unavailable is typed, not fatal.** Compressed pixel decode/encode without a built-in codec returns
   `dicom.ErrCodecUnavailable` naming the transfer syntax; the rest of the dataset and the wire transport are
   unaffected (PRD §7.3).
