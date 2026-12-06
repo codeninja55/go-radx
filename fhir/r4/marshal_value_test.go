@@ -39,15 +39,18 @@ func TestMarshalByValueWithoutPrimitiveSiblings(t *testing.T) {
 	}
 }
 
-// The same holds for a resource held by value inside a map, a slice or an interface,
-// where encoding/json cannot take its address.
+// The same holds for a resource held by value where encoding/json cannot take its
+// address: a map value, an interface value, and an array held in an interface. A slice
+// element is addressable, so the slice case passed before the value receiver existed;
+// it stays as a guard.
 func TestMarshalByValueInsideContainers(t *testing.T) {
 	var patient Patient
 	patient.ID = new("p-1")
 	for name, v := range map[string]any{
-		"map":       map[string]Patient{"k": patient},
-		"slice":     []Patient{patient},
-		"interface": struct{ R any }{R: patient},
+		"map":                map[string]Patient{"k": patient},
+		"slice":              []Patient{patient},
+		"interface":          struct{ R any }{R: patient},
+		"array in interface": [1]Patient{patient},
 	} {
 		out, err := json.Marshal(v)
 		if err != nil {
@@ -59,6 +62,9 @@ func TestMarshalByValueInsideContainers(t *testing.T) {
 	}
 }
 
+// json.Marshal writes null for a nil resource pointer without calling MarshalJSON. This
+// passed before the value receiver existed; it stays as a guard. A direct call to
+// MarshalJSON on a nil pointer panics, as it does for any value-receiver method.
 func TestMarshalNilResourcePointerIsNull(t *testing.T) {
 	var patient *Patient
 	out, err := json.Marshal(patient)
