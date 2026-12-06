@@ -2,6 +2,7 @@ package dicom
 
 import (
 	"bytes"
+	"encoding/binary"
 	"io"
 	"slices"
 )
@@ -285,8 +286,15 @@ func groupLengthValue(e Element, n uint64, enc encoding) Value {
 		}
 	case *Bytes:
 		if len(v.b) == 4 {
+			bo := enc.byteOrder
+			if v.vr == VRUN {
+				// The value field of UN is not byte-swapped: it stays in the little-endian
+				// order of the encoding it came from (PS3.5 §6.2.2). Under Implicit VR
+				// every Group Length is read as UN, since the dictionary has none.
+				bo = binary.LittleEndian
+			}
 			b := make([]byte, 4)
-			enc.byteOrder.PutUint32(b, uint32(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
+			bo.PutUint32(b, uint32(n)) // #nosec G115 -- planGroupLength bounds n to the 32-bit length
 			return newBytesOwned(v.vr, b)
 		}
 	}

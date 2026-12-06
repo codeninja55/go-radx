@@ -216,6 +216,67 @@ func TestDeferredGroupLengthIsRecomputedOnWrite(t *testing.T) {
 	}
 }
 
+// groupLenExplicitBE encodes one Explicit VR Big Endian element in the short header
+// form (2-byte length).
+func groupLenExplicitBE(group, element uint16, vr string, value []byte) []byte {
+	bo := binary.BigEndian
+	b := bo.AppendUint16(nil, group)
+	b = bo.AppendUint16(b, element)
+	b = append(b, vr...)
+	b = bo.AppendUint16(b, uint16(len(value)))
+	return append(b, value...)
+}
+
+// groupLenUNBE encodes one Explicit VR Big Endian element of VR UN, which takes the
+// long header form (2 reserved bytes, 4-byte length).
+func groupLenUNBE(group, element uint16, value []byte) []byte {
+	bo := binary.BigEndian
+	b := bo.AppendUint16(nil, group)
+	b = bo.AppendUint16(b, element)
+	b = append(b, "UN"...)
+	b = append(b, 0, 0)
+	b = bo.AppendUint32(b, uint32(len(value)))
+	return append(b, value...)
+}
+
+// The value field of a UN element is not byte-swapped: it keeps the little-endian
+// order of the encoding it came from (PS3.5 6.2.2). A Group Length element read as
+// UN is rewritten as a little-endian count under Explicit VR Big Endian too. Under
+// Implicit VR the dictionary has no Group Length entries, so every one is read as UN.
+func TestUNGroupLengthStaysLittleEndianUnderBigEndian(t *testing.T) {
+	group20BE := slices.Concat(
+		groupLenExplicitBE(0x0020, 0x000D, "UI", []byte("1.2.3.4\x00")),
+		groupLenExplicitBE(0x0020, 0x000E, "UI", []byte("1.2.3.4.5\x00")),
+	)
+	want := slices.Concat(groupLenUNBE(0x0020, 0x0000, groupLenUL(len(group20BE))), group20BE)
+
+	cases := map[string]struct {
+		ts TransferSyntax
+		in []byte
+	}{
+		"read as Explicit VR Big Endian with VR UN on the wire": {ExplicitVRBigEndian, want},
+		"read as Implicit VR Little Endian":                     {ImplicitVRLittleEndian, groupLenImplicitDataSet("1.2.3.4\x00")},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ds, err := DecodeDataSet(bytes.NewReader(tc.in), tc.ts)
+			if err != nil {
+				t.Fatalf("DecodeDataSet: %v", err)
+			}
+			if e, _ := ds.Get(NewTag(0x0020, 0x0000)); e.VR != VRUN {
+				t.Fatalf("group length was read as %s, want UN; the test does not cover the UN path", e.VR)
+			}
+			var out bytes.Buffer
+			if err := EncodeDataSet(&out, ds, ExplicitVRBigEndian); err != nil {
+				t.Fatalf("EncodeDataSet: %v", err)
+			}
+			if !bytes.Equal(out.Bytes(), want) {
+				t.Errorf("UN group length is not a little-endian count\nwant: % x\n got: % x", want, out.Bytes())
+			}
+		})
+	}
+}
+
 // An element at (gggg,0000) that is not a single 4-byte UL count is not a Group
 // Length the writer understands. It is written as it was read.
 func TestMalformedGroupLengthIsWrittenAsRead(t *testing.T) {
