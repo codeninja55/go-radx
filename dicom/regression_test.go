@@ -76,9 +76,14 @@ func TestRegressionDCM002Deflated(t *testing.T) {
 	}
 	raw := buf.Bytes()
 
-	// The plaintext "Doe^Jane" must NOT appear uncompressed in the output.
-	if bytes.Contains(raw, []byte("Doe^Jane")) {
-		t.Error("Deflated output contains uncompressed plaintext; the dataset was not deflated (DCM-002)")
+	// The uncompressed encoding of the dataset is the reference. A DEFLATE stream may
+	// carry its input in a stored block (RFC 1951 §3.2.4), so the plaintext can be
+	// visible in a conformant stream: which block type an encoder picks for an input
+	// this small is its own choice. The proof that the dataset was deflated is that the
+	// main dataset bytes differ from the reference and inflate to exactly the reference.
+	var plain bytes.Buffer
+	if err := EncodeDataSet(&plain, ds, ExplicitVRLittleEndian); err != nil {
+		t.Fatalf("EncodeDataSet: %v", err)
 	}
 
 	// Skip preamble+DICM+file-meta group, then inflate the remainder and confirm it
@@ -92,14 +97,18 @@ func TestRegressionDCM002Deflated(t *testing.T) {
 	groupLen := gv.(*Ints).Ints()[0]
 	mainStart := br.offset() + groupLen
 
+	if bytes.Equal(raw[mainStart:], plain.Bytes()) {
+		t.Error("main dataset is the uncompressed encoding; the dataset was not deflated (DCM-002)")
+	}
+
 	fr := flate.NewReader(bytes.NewReader(raw[mainStart:]))
 	defer fr.Close()
 	inflated, err := io.ReadAll(fr)
 	if err != nil {
 		t.Fatalf("inflate: %v", err)
 	}
-	if !bytes.Contains(inflated, []byte("Doe^Jane")) {
-		t.Error("inflated deflate stream does not contain the dataset; not a valid DEFLATE main dataset (DCM-002)")
+	if !bytes.Equal(inflated, plain.Bytes()) {
+		t.Error("inflated deflate stream is not the dataset; not a valid DEFLATE main dataset (DCM-002)")
 	}
 }
 
