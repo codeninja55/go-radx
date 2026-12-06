@@ -131,7 +131,7 @@ func serveEcho(ctx context.Context, acc *acse.Acceptor, calling, called AETitle,
 	conn := acc.Conn()
 	m := acc.Machine()
 
-	cmd, pcID, err := receiveCommand(ctx, conn, m)
+	cmd, pcID, err := receiveCommand(ctx, conn, m, defaultReceiveLimits())
 	if err != nil {
 		return Status{}, err
 	}
@@ -500,9 +500,9 @@ func nSOPClassUID(cmd CommandSet) (sopClass dicom.UID, service, field string) {
 func validateStoreInstance(cmd CommandSet, ds *dicom.DataSet, state State) error {
 	dsInstance, _ := ds.GetString(tagSOPInstanceUID)
 	if cmd.AffectedSOPInstanceUID == "" || string(cmd.AffectedSOPInstanceUID) != dsInstance {
-		return &ProtocolError{State: state, Detail: fmt.Sprintf(
-			"C-STORE Affected SOP Instance UID %q does not match the dataset SOP Instance UID %q",
-			cmd.AffectedSOPInstanceUID, dsInstance)}
+		// The UIDs stay out of the detail: this error reaches the WithErrorHandler hook, which must
+		// not receive instance identifiers.
+		return &ProtocolError{State: state, Detail: "C-STORE Affected SOP Instance UID is empty or does not match the dataset SOP Instance UID"}
 	}
 	return nil
 }

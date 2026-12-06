@@ -323,6 +323,7 @@ func tagSubsetted(filtered []byte) ([]byte, error) {
 		}
 	}
 
+	buf.WriteByte('}')
 	if !hasMeta {
 		// No meta was emitted, so insert one carrying only the SUBSETTED tag. Re-walk and
 		// splice it after the canonical anchor key recorded above; if there was no anchor
@@ -330,7 +331,6 @@ func tagSubsetted(filtered []byte) ([]byte, error) {
 		// produces) it is appended last.
 		return spliceMeta(buf.Bytes(), lastKey)
 	}
-	buf.WriteByte('}')
 	return buf.Bytes(), nil
 }
 

@@ -790,7 +790,7 @@ func TestServeFindReturnsOnContextCancelWhileHandlerBlocked(t *testing.T) {
 		}
 		// Serve under the cancellable parent context; this is the call under test.
 		info := OpInfo{CallingAETitle: AETitle("FINDSCU"), CalledAETitle: AETitle("RADX-SCP")}
-		scpDone <- serveFindMessage(parentCtx, acc, handler, cmd, identifier, pcID, info)
+		scpDone <- serveFindMessage(parentCtx, acc, handler, defaultReceiveLimits(), cmd, identifier, pcID, info)
 	}()
 
 	// SCU side: associate and send a C-FIND-RQ, read the first Pending, then HOLD the connection open.
@@ -917,7 +917,7 @@ func TestFindCancelWatcherQueuesResultBeforeOnCancel(t *testing.T) {
 	var w *findCancelWatcher
 	ready := make(chan struct{})
 	queuedAtCancel := make(chan int, 1)
-	w = newFindCancelWatcher(context.Background(), acc.Conn(), acc.Machine(), msgID, func() {
+	w = newFindCancelWatcher(context.Background(), acc.Conn(), acc.Machine(), defaultReceiveLimits(), msgID, func() {
 		// ready orders the test goroutine's write of w before this read; the watcher goroutine
 		// blocks here until the constructor's return value has been assigned.
 		<-ready

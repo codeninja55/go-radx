@@ -976,3 +976,27 @@ func TestMarshalNilDataSet(t *testing.T) {
 		t.Errorf("MarshalJSON(nil) = %s, want {}", b)
 	}
 }
+
+// The encoders never emit a DS value their own decoders reject. DS text read from a data
+// set that is not a decimal is an encode error in DICOM JSON and in Native DICOM XML,
+// whether or not the text happens to be valid JSON.
+func TestEncodersRejectNonDecimalDSText(t *testing.T) {
+	for _, text := range []string{"null", "true", `{"a":1} `, "N/A ", "1p3 ", "1e999999999 "} {
+		// One Explicit VR Little Endian element: (0018,0050) DS, 16-bit length, value.
+		raw := append([]byte{0x18, 0x00, 0x50, 0x00, 'D', 'S', byte(len(text)), 0x00}, text...)
+		ds, err := dicom.DecodeDataSet(bytes.NewReader(raw), dicom.ExplicitVRLittleEndian)
+		if err != nil {
+			t.Fatalf("DecodeDataSet(%q): %v", text, err)
+		}
+		if out, err := MarshalJSON(ds); err == nil {
+			t.Errorf("MarshalJSON(%q) = %s, want an encode error", text, out)
+		} else if _, ok := errors.AsType[*EncodeError](err); !ok {
+			t.Errorf("MarshalJSON(%q) error = %v, want an *EncodeError", text, err)
+		}
+		if out, err := MarshalXML(ds); err == nil {
+			t.Errorf("MarshalXML(%q) = %s, want an encode error", text, out)
+		} else if _, ok := errors.AsType[*EncodeError](err); !ok {
+			t.Errorf("MarshalXML(%q) error = %v, want an *EncodeError", text, err)
+		}
+	}
+}
