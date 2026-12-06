@@ -40,6 +40,10 @@ type ValueError struct {
 	Tag Tag
 	VR  VR
 	Msg string
+	// Err is the underlying cause, if any, reachable through errors.Is and
+	// errors.As. Error does not include its text: a cause raised while parsing a
+	// value field can report tags and lengths built from the value's own bytes.
+	Err error
 }
 
 func (e *ValueError) Error() string {
@@ -48,6 +52,8 @@ func (e *ValueError) Error() string {
 	}
 	return fmt.Sprintf("dicom: invalid %s: %s", e.VR, e.Msg)
 }
+
+func (e *ValueError) Unwrap() error { return e.Err }
 
 // keywordFor renders a tag's keyword for diagnostics; falls back to "" if unknown.
 func keywordFor(t Tag) string {

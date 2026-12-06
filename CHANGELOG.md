@@ -106,6 +106,12 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
+  Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
+  header and the implicit-VR items byte for byte, including inside a defined-length item. (#160)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
