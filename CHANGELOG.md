@@ -102,7 +102,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 - A FHIR resource marshalled by value (`json.Marshal(patient)`), or held by value in a map or an interface, now
   carries `resourceType` and its primitive `_field` siblings, the same as one marshalled by pointer: the
   generator emits `MarshalJSON` on the value receiver for every R4 and R5 resource. The allocation count of a
-  marshal is unchanged; the bytes allocated grow by one copy of each resource. (#167)
+  marshal is unchanged; the bytes allocated grow by one copy of each resource. A direct call to `MarshalJSON` on a
+  nil resource pointer now panics for every resource type, as for any value-receiver method; before, a resource
+  type with no primitive `_field` sibling, such as `OperationOutcome`, returned an object that held only
+  `resourceType`. `json.Marshal` of a nil pointer still writes `null`. (#167)
 
 ## [0.11.0] - 2026-06-21
 
