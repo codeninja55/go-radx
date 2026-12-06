@@ -221,8 +221,10 @@ type groupLengthPlan struct {
 // carry when ds is written in ts: the encoded byte count of the other elements of
 // the group. PS3.5 §7.2 lets a writer keep such an element only if it is consistent
 // with the encoding of the Data Set, and it goes stale as soon as a value in its
-// group changes length or the transfer syntax changes. It visits the elements of
-// that one group only.
+// group changes length or the transfer syntax changes. A stored value that already
+// disagrees with its group is replaced with this count too, so a data set that holds
+// one is not written back byte for byte. It visits the elements of that one group
+// only.
 func planGroupLength(ds *DataSet, group uint16, ts TransferSyntax, enc encoding, signed bool) (*groupLengthPlan, error) {
 	plan := &groupLengthPlan{group: group}
 	first, _ := slices.BinarySearch(ds.order, NewTag(group, 0x0000))

@@ -58,8 +58,10 @@ func groupLenImplicitDataSet(study string) []byte {
 }
 
 // PS3.5 7.2: Group Length elements are retired, but "if present they shall be
-// consistent with the encoding of the Data Set". A data set that is read and written
-// without a change keeps them byte for byte.
+// consistent with the encoding of the Data Set". A data set whose Group Length values
+// already match their groups, read and written without a change, keeps them byte for
+// byte. A value that does not match is replaced: see
+// TestStaleGroupLengthIsReplacedWithTheCorrectCount.
 func TestGroupLengthRoundTripsUnchanged(t *testing.T) {
 	cases := map[string]struct {
 		ts TransferSyntax
@@ -213,6 +215,31 @@ func TestDeferredGroupLengthIsRecomputedOnWrite(t *testing.T) {
 	}
 	if want := groupLenExplicitDataSet("1.2.3.4.5.6.7.8.9.10.11\x00"); !bytes.HasSuffix(out.Bytes(), want) {
 		t.Errorf("deferred group length was not recomputed\nwant suffix: % x\n        got: % x", want, out.Bytes())
+	}
+}
+
+// A Group Length value that disagrees with its group is not kept. A data set that is
+// read and written without a change is written with the correct count, as PS3.5 7.2
+// requires of a Group Length element that is present, so the round trip is not
+// byte-identical. Every other byte is unchanged.
+func TestStaleGroupLengthIsReplacedWithTheCorrectCount(t *testing.T) {
+	group20 := groupLenExplicit(0x0020, 0x000D, "UI", []byte("1.2.3.4\x00"))
+	if len(group20) != 16 {
+		t.Fatalf("group 0020 is %d bytes, want 16", len(group20))
+	}
+	in := slices.Concat(groupLenExplicit(0x0020, 0x0000, "UL", groupLenUL(999)), group20)
+	want := slices.Concat(groupLenExplicit(0x0020, 0x0000, "UL", groupLenUL(16)), group20)
+
+	ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	var out bytes.Buffer
+	if err := EncodeDataSet(&out, ds, ExplicitVRLittleEndian); err != nil {
+		t.Fatalf("EncodeDataSet: %v", err)
+	}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Errorf("stale group length was not replaced with the count of its group\nwant: % x\n got: % x", want, out.Bytes())
 	}
 }
 
