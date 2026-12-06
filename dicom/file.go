@@ -212,8 +212,9 @@ func WithDefaultCharacterSet(cs ...string) ReadOption {
 // live; elements inside sequence items are not checked. It also reports what would move
 // the end of the File Meta group for a parser that does not trust the first (0002,0000)
 // Group Length: an element of another group inside the declared group, a second
-// (0002,0000), and a group 0002 element in the main data set. At most 64 tags are
-// recorded.
+// (0002,0000), and raw bytes after the declared group that start 02 00, checked before
+// any inflate and reported as the group 0002 tag a Little Endian parser would read there.
+// At most 64 tags are recorded per read, in addition to what *dst already holds.
 //
 // The read itself is unchanged: such a file is accepted, and for a repeated tag the
 // data set keeps the last value read. A caller that hands the original bytes onward

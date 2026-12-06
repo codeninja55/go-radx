@@ -280,8 +280,10 @@ type StoreBackend interface {
 // Meta names another SOP Class or Instance than the data set; the File Meta group or the
 // top-level data set repeats a tag or has one out of ascending order; or the File Meta group
 // boundary differs for a parser that does not trust (0002,0000) (another group inside the
-// declared group, a second (0002,0000), or a group 0002 element after it). Other parts of the
-// request are still stored.
+// declared group, a second (0002,0000), or raw bytes after it, deflated or not, that start
+// 02 00). Other parts of the request are still stored. For every backend, an instance whose
+// (0008,0016), (0008,0018) or (0020,000D) is present but does not hold exactly one value is
+// refused the same way.
 type InstanceStoreBackend interface {
     StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
 }
