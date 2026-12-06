@@ -2,6 +2,7 @@ package dicomweb
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -166,6 +167,9 @@ func TestServerHandsBackendThePostedObject(t *testing.T) {
 	if !bytes.Equal(got.Encoded, object) {
 		t.Errorf("Encoded differs from the posted object (%d bytes, want %d)", len(got.Encoded), len(object))
 	}
+	if cap(got.Encoded) != len(got.Encoded) {
+		t.Errorf("Encoded capacity %d, want its length %d", cap(got.Encoded), len(got.Encoded))
+	}
 	if got.File == nil || got.File.Meta == nil || got.File.DataSet == nil {
 		t.Fatalf("File is incomplete: %+v", got.File)
 	}
@@ -329,5 +333,60 @@ func TestServerAcceptsPostedObjectWithDifferentUIDPadding(t *testing.T) {
 				t.Errorf("backend did not receive the posted bytes unchanged")
 			}
 		})
+	}
+}
+
+// The deflate decoder stops at the end of the compressed stream, so bytes after it are
+// never read by the decoder. Encoded must still be every byte of the part.
+func TestServerHandsBackendEveryByteOfADeflatedPart(t *testing.T) {
+	var main bytes.Buffer
+	for i := range 400 {
+		main.Write(postedFixElement(0x0009, uint16(0x1000+i), "LO", 16, []byte("SYNTHETIC VALUE ")))
+	}
+	var deflated bytes.Buffer
+	fw, err := flate.NewWriter(&deflated, flate.BestCompression)
+	if err != nil {
+		t.Fatalf("flate: %v", err)
+	}
+	header := slices.Concat(
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+	)
+	_, _ = fw.Write(header)
+	_, _ = fw.Write(main.Bytes())
+	if err := fw.Close(); err != nil {
+		t.Fatalf("flate close: %v", err)
+	}
+	trailing := bytes.Repeat([]byte{0xA5}, 20000)
+	object := slices.Concat(postedFixPart10(string(dicom.DeflatedExplicitVRLittleEndian), deflated.Bytes()), trailing)
+
+	backend := &postedBackend{}
+	status, body := postObjects(t, backend, "/studies", object)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", status, body)
+	}
+	if len(backend.posted) != 1 {
+		t.Fatalf("backend got %d instances, want 1", len(backend.posted))
+	}
+	got := backend.posted[0].Encoded
+	if !bytes.Equal(got, object) {
+		t.Errorf("Encoded is %d bytes, want the %d posted bytes", len(got), len(object))
+	}
+	if cap(got) != len(got) {
+		t.Errorf("Encoded capacity %d, want its length %d", cap(got), len(got))
+	}
+}
+
+// Outside a deflate stream the reader parses bytes after the object as elements, so
+// trailing bytes in a non-deflated part still fail the request.
+func TestServerRefusesNonDeflatedPartWithTrailingBytes(t *testing.T) {
+	object := slices.Concat(postedFixCompressedFile(), bytes.Repeat([]byte{0xA5}, 64))
+	backend := &postedBackend{}
+	status, body := postObjects(t, backend, "/studies", object)
+	if status < 400 || status >= 500 {
+		t.Errorf("status = %d, want a 4xx: %s", status, body)
+	}
+	if len(backend.posted) != 0 {
+		t.Errorf("backend got %d instances from a part with trailing bytes", len(backend.posted))
 	}
 }
