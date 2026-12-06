@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -220,7 +221,16 @@ func TestParseEncapsulatedBOTOffsetOutOfRangeIsError(t *testing.T) {
 }
 
 func TestIsEncapsulatedValue(t *testing.T) {
-	rle := filepath.Join("..", "testdata", "dicom", "liver_rle.dcm")
+	rle := filepath.Join(t.TempDir(), "encapsulated.dcm")
+	frag := []byte{0x01, 0x02, 0x03, 0x04}
+	object := buildEncapsulatedPart10(RLELossless, func(out *bytes.Buffer) {
+		out.Write(seedItemHeader(uint32(len(frag))))
+		out.Write(frag)
+		out.Write(seedSequenceDelimiter())
+	})
+	if err := os.WriteFile(rle, object, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	deferredEncaps, err := ReadFile(rle, WithDeferredValues(1<<20))
 	if err != nil {
 		t.Fatalf("deferred ReadFile: %v", err)
