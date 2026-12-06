@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/codeninja55/go-radx/dicom"
@@ -108,6 +109,31 @@ func requireFileMetaMatchesDataSet(f *dicom.File) error {
 	return nil
 }
 
+// singleValued reports whether each of tags that is present in ds holds exactly one
+// value. These UIDs have VM 1 (PS3.6): a reader that takes the first value of a
+// multi-valued one and a reader that takes another see different objects. An absent
+// tag is left to the caller's other checks.
+func singleValued(ds *dicom.DataSet, tags ...dicom.Tag) bool {
+	for _, t := range tags {
+		if _, present := ds.Get(t); !present {
+			continue
+		}
+		if vals, ok := ds.GetStrings(t); !ok || len(vals) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// fileMetaUIDsSingleValued reports whether the File Meta SOP Class UID (0002,0002) and
+// SOP Instance UID (0002,0003), where present, each hold exactly one value.
+func fileMetaUIDsSingleValued(f *dicom.File) bool {
+	if f == nil || f.Meta == nil || f.Meta.Elements == nil {
+		return true
+	}
+	return singleValued(f.Meta.Elements, dicom.TagMediaStorageSOPClassUID, dicom.TagMediaStorageSOPInstanceUID)
+}
+
 func uidContradicts(metaUID string, ds *dicom.DataSet, t dicom.Tag) bool {
 	m := strings.TrimRight(metaUID, " \x00")
 	if m == "" {
@@ -184,16 +210,43 @@ func requireSOPIdentity(ds *dicom.DataSet) error {
 	return nil
 }
 
-// decodeInstance parses a complete Part 10 application/dicom object from r into its main
-// dataset. A body that ends mid-object surfaces as the dicom reader's error; the
-// multipart layer has already converted a short part into a typed TruncatedError before
-// these bytes are read.
-func decodeInstance(r io.Reader) (*dicom.DataSet, error) {
-	f, err := dicom.Read(r)
-	if err != nil {
-		return nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+// decodePostedInstance parses a complete Part 10 application/dicom object from r into a
+// PostedInstance. When captureBytes is true the reader is teed into a buffer so Encoded
+// holds every byte of the part, and the tags of any repeated or out-of-order top-level
+// element are returned; when false no buffer is allocated and Encoded stays nil, so a
+// backend that takes data sets only does not pay for bytes it never sees.
+func decodePostedInstance(r io.Reader, captureBytes bool) (PostedInstance, []dicom.Tag, error) {
+	if !captureBytes {
+		f, err := dicom.Read(r)
+		if err != nil {
+			return PostedInstance{}, nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+		}
+		return postedInstance(f, nil), nil, nil
 	}
-	return f.DataSet, nil
+
+	var raw bytes.Buffer
+	src := io.TeeReader(r, &raw)
+	var violations []dicom.Tag
+	f, err := dicom.Read(src, dicom.WithTagOrderViolations(&violations))
+	if err != nil {
+		return PostedInstance{}, nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+	}
+	// A deflate stream ends before any bytes that follow it in the part, so the decoder
+	// may stop short. The part reader bounds this drain by the per-part size cap.
+	if _, err := io.Copy(io.Discard, src); err != nil {
+		return PostedInstance{}, nil, fmt.Errorf("dicomweb: read application/dicom part: %w", err)
+	}
+	// The buffer grew by doubling. Copy to the exact length so a backend that keeps
+	// Encoded does not also keep the unused half.
+	return postedInstance(f, slices.Clip(bytes.Clone(raw.Bytes()))), violations, nil
+}
+
+func postedInstance(f *dicom.File, encoded []byte) PostedInstance {
+	inst := PostedInstance{File: f, Encoded: encoded}
+	if f.Meta != nil {
+		inst.TransferSyntax = f.Meta.TransferSyntaxUID
+	}
+	return inst
 }
 
 // decodeRetrievedInstance parses a Part 10 application/dicom object into a RetrievedInstance.

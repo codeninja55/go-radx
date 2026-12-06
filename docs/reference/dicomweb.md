@@ -280,6 +280,28 @@ type StoreBackend interface {
     Store(ctx context.Context, ds *dicom.DataSet) error
 }
 
+// InstanceStoreBackend is optional. A StoreBackend that also implements it receives each posted
+// application/dicom part as it arrived, so it can store a compressed instance unchanged.
+// The server refuses one instance with Failure Reason 0xC000 (Cannot understand), and does not
+// call StoreInstance for it, when a reader could take the bytes for another instance: the File
+// Meta names another SOP Class or Instance than the data set; the File Meta group or the
+// top-level data set repeats a tag or has one out of ascending order; or the File Meta group
+// boundary differs for a parser that does not trust (0002,0000) (another group inside the
+// declared group, a second (0002,0000), raw bytes after it, deflated or not, that start
+// 02 00, or a main data set that holds a group 0002 element). Other parts of the request are
+// still stored. For every backend, an instance whose
+// (0008,0016), (0008,0018) or (0020,000D) is present but does not hold exactly one value is
+// refused the same way.
+type InstanceStoreBackend interface {
+    StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
+}
+
+type PostedInstance struct {
+    File           *dicom.File          // File Meta and data set
+    TransferSyntax dicom.TransferSyntax // File Meta (0002,0010)
+    Encoded        []byte               // the Part 10 object, byte for byte
+}
+
 // Retrieve resolves a ResourcePath to instances, metadata, frames, and bulk data (used by WADO-RS). The method set
 // mirrors the client retrieval surface so the embeddable server can answer every WADO-RS resource the client requests
 // and the conformance statement claims: /instances, /metadata, /frames, and /bulkdata.

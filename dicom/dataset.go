@@ -45,6 +45,21 @@ func (ds *DataSet) Set(e Element) {
 	ds.elems[e.Tag] = e
 }
 
+// setAppending is Set reporting whether e's tag is greater than every tag already
+// present, which the reader needs to detect a repeated or out-of-order element
+// (PS3.5 §7.1) from the lookup and search Set does anyway.
+func (ds *DataSet) setAppending(e Element) bool {
+	_, exists := ds.elems[e.Tag]
+	appended := false
+	if !exists {
+		i, _ := slices.BinarySearch(ds.order, e.Tag)
+		appended = i == len(ds.order)
+		ds.order = slices.Insert(ds.order, i, e.Tag)
+	}
+	ds.elems[e.Tag] = e
+	return appended
+}
+
 // Delete removes the element at t; it is not an error if absent.
 func (ds *DataSet) Delete(t Tag) {
 	if _, exists := ds.elems[t]; !exists {
