@@ -111,7 +111,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   differs from the uncompressed encoding and inflates to exactly it. (#166)
 - The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
   Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
-  header and the implicit-VR items byte for byte, including inside a defined-length item. (#160)
+  header and the implicit-VR items byte for byte, including inside a defined-length item. A value field that
+  cannot be read in that form, such as one a non-conformant writer encoded in the data set's explicit-VR syntax,
+  returns a `*ValueError` that names the UN element. Earlier releases read such a value in the file's transfer
+  syntax. (#160)
 
 ## [0.11.0] - 2026-06-21
 
