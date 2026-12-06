@@ -327,8 +327,9 @@ The Server answers inbound faults on the wire as follows:
 The handler does not receive negotiation failures, idle timeouts, a peer A-ABORT or release, an orderly close, or
 Shutdown. It runs on the association's goroutine and must be safe for concurrent use. A panic inside the handler is
 recovered: the association carries on, and one line naming the panic value's Go type (never the value) and the stack
-goes to the standard library logger. No call to the handler starts after `Shutdown` has returned, even when its deadline
-expired with associations still running.
+goes to the standard library logger. No call to the handler is admitted after `Shutdown` has returned, even when its
+deadline expired with associations still running. A call admitted just before `Shutdown` returned may still be running
+afterwards: `Shutdown` does not wait on the handler past its deadline.
 
 ```go
 srv := dimse.NewServer(ae, dimse.StorageContexts(), h,

@@ -82,9 +82,10 @@ type ServerErrorInfo struct {
 // association's goroutine, concurrently across associations, so it must be safe for concurrent use
 // and should return promptly. A panic inside handle is recovered: it ends neither the process nor
 // the association, and one line naming the panic value's Go type (never the value) and the stack
-// goes to the standard library logger. No call to handle starts after Shutdown has returned, even
-// when Shutdown's deadline expired with associations still running. A nil handle restores the
-// default (no reporting).
+// goes to the standard library logger. No call to handle is admitted after Shutdown has returned,
+// even when Shutdown's deadline expired with associations still running; a call admitted just before
+// Shutdown returned may still be running afterwards, because Shutdown does not wait on handle past
+// its deadline. A nil handle restores the default (no reporting).
 func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption {
 	return func(c *serverConfig) { c.errorHandler = handle }
 }
@@ -460,7 +461,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// once: each Shutdown selects the shared s.joined against its own ctx and returns the real
 	// outcome, so a retry after a deadline reports actual completion (never a false nil) without
 	// leaking a fresh waiter goroutine per call.
-	// The error handler is closed on both outcomes, so it is never called after Shutdown returns, even
+	// The error handler is closed on both outcomes, so no call is admitted after Shutdown returns, even
 	// by an association that outlives the deadline.
 	defer s.reporter.close()
 	select {

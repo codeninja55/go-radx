@@ -8,8 +8,11 @@ import (
 
 // faultReporter delivers the faults a Server meets to the WithErrorHandler hook. Every call runs
 // under a recover, so a panicking hook can neither end the process nor abort an association that
-// would otherwise continue. Shutdown closes it before returning, so no call starts after Shutdown
-// has returned.
+// would otherwise continue. Shutdown closes it before returning, so no call is admitted after
+// Shutdown has returned. The gate is a flag checked before the call, not a lock held across it, so
+// Shutdown never waits on a slow hook past its deadline (or deadlocks on a hook that calls
+// Shutdown); the cost is that a call admitted just before Shutdown returns may still be running
+// afterwards.
 type faultReporter struct {
 	hook   func(error, ServerErrorInfo)
 	closed atomic.Bool
