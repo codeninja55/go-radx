@@ -96,6 +96,7 @@ You must understand these healthcare standards and workflows:
   for a value it cannot interpret.
 - These limits stay hard: resource limits on untrusted input (length, depth, size), the PHI rules below, and any
   input that two readers could interpret in two different ways.
+- Existing fail-closed behaviour stays until the maintainer decides. Ask before changing it.
 
 **Medical Device Considerations:**
 - Code may be used in medical device software
