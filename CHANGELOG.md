@@ -163,6 +163,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   does not store answers such a C-STORE with 0x0122 (SOP Class not supported), as it does for one it can decode.
   `dimse.WithErrorHandler` reports these faults to the application with the AE titles, SOP Class UID and Message ID
   only; a panic in the handler is recovered, and no call is admitted after `Shutdown` has returned. (#172)
+- The DICOM writer recomputes a retired Group Length element (gggg,0000) in group 0008 or above from the elements
+  of its group as they are encoded, so it stays consistent with the data set (PS3.5 §7.2) after a value changes
+  length or the transfer syntax changes, including inside a sequence item. (#163)
 - The DICOM reader allocates a value whose declared length it cannot check against the bytes remaining (a Deflated
   data set, or any stream without a known size) only as its bytes arrive, so a declared length alone no longer sizes
   an allocation. `ReadFile` checks a declared length against the file size before allocating. (#173)
