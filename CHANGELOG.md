@@ -67,6 +67,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- The project's instruction file now states "tolerance over strictness" as its first critical constraint: do not
+  be strict by default, fail gracefully with errors, and let through as much input as is reasonable, without
+  guessing or silently changing a value. `AGENTS.md` is now the file and `CLAUDE.md` a symlink to it. (#176)
+
 - The dicom parity matrix's ISO 2022 row is restored to MET: the per-item charset-in-sequences behaviour
   flagged as untested by the 2026-07-04 re-verification is now covered by reader tests (item-scoped
   (0008,0005) override applied inside the item, not leaked to siblings or top level). Aggregate is
