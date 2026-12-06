@@ -277,8 +277,11 @@ type StoreBackend interface {
 // application/dicom part as it arrived, so it can store a compressed instance unchanged.
 // The server refuses one instance with Failure Reason 0xC000 (Cannot understand), and does not
 // call StoreInstance for it, when a reader could take the bytes for another instance: the File
-// Meta names another SOP Class or Instance than the data set, or the top-level data set repeats
-// a tag or has one out of ascending order. Other parts of the request are still stored.
+// Meta names another SOP Class or Instance than the data set; the File Meta group or the
+// top-level data set repeats a tag or has one out of ascending order; or the File Meta group
+// boundary differs for a parser that does not trust (0002,0000) (another group inside the
+// declared group, a second (0002,0000), or a group 0002 element after it). Other parts of the
+// request are still stored.
 type InstanceStoreBackend interface {
     StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
 }
