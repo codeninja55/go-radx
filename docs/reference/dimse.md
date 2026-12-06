@@ -181,6 +181,7 @@ const (
 	StatusStoreOutOfResources  Status = /* 0xA700, ServiceClassStorage */
 	StatusStoreDataSetMismatch Status = /* 0xA900, ServiceClassStorage */
 	StatusStoreCannotUnderstand Status = /* 0xC000, ServiceClassStorage */
+	StatusStoreDecodeFailure    Status = /* 0xC210, ServiceClassStorage: data set could not be decoded */
 
 	// Query/Retrieve FIND
 	StatusFindPending Status = /* 0xFF00, ServiceClassFind */
@@ -237,7 +238,8 @@ func WithImplementationClassUID(uid dicom.UID) AEOption
 func WithImplementationVersionName(name string) AEOption
 func WithTLS(cfg *tls.Config) AEOption                // see "Transport security"
 func WithMaxElementLen(n uint32) AEOption             // default 256 MiB — see "Receive size limits"
-func WithMaxMessageBytes(n int) AEOption              // default 2 GiB — see "Receive size limits"
+func WithMaxMessageBytes(n int64) AEOption            // default 2 GiB — see "Receive size limits"
+func WithMaxInflatedBytes(n int64) AEOption           // default 4 GiB — see "Receive size limits"
 
 // WithStoreHandler registers the sink for instances received as C-GET sub-operations (the requestor stores them
 // itself). Required before calling Association.Get.
@@ -249,29 +251,51 @@ func WithCommitmentHandler(h CommitmentHandler) AEOption
 
 ### Receive size limits
 
-Two limits bound every DIMSE message the AE receives. They apply to the `Server` built on the AE (an inbound
+Three limits bound every DIMSE message the AE receives. They apply to the `Server` built on the AE (an inbound
 C-STORE, C-FIND, C-GET, C-MOVE or N-service request) and to every association the AE opens (C-FIND, C-GET and C-MOVE
 responses, C-GET C-STORE sub-operations, N-service responses). NewAE resolves them once, so the receive path reads no
 option per PDU.
 
-| Option                   | Default | Bounds                                                              |
-|--------------------------|---------|---------------------------------------------------------------------|
-| `WithMaxElementLen(n)`   | 256 MiB | One data element value. For encapsulated pixel data, the whole fragment stream. |
-| `WithMaxMessageBytes(n)` | 2 GiB   | The reassembled command set plus data set.                          |
+| Option                    | Default | Bounds                                                                     |
+|---------------------------|---------|----------------------------------------------------------------------------|
+| `WithMaxMessageBytes(n)`  | 2 GiB   | Bytes on the wire per message: command set plus data set, as received.     |
+| `WithMaxInflatedBytes(n)` | 4 GiB   | Bytes of a Deflated Explicit VR Little Endian data set after inflation.    |
+| `WithMaxElementLen(n)`    | 256 MiB | Bytes of one element value (encapsulated pixel data: all fragments).       |
 
-A message over the message limit is refused before the extra bytes are stored. The element limit is checked when
-the data set is decoded, after the whole message has arrived, so it stops the decoded copy but does not bound the
-bytes held while the message arrives: only the message limit does. Either refusal ends the association. On the SCU
-side the error reaches the caller: `errors.As` finds a `*dicom.LimitExceededError` for the element limit (wrapped in a
-`*ProtocolError`), and the message limit is a `*ProtocolError`. On the SCP side the peer sees the association close.
+The message limit is checked as each PDV arrives, before its bytes are stored. The inflated and element limits are
+checked when the data set is decoded, after the whole message has arrived, so they stop the decoded copy but do not
+bound the bytes held while the message arrives: only the message limit does. The inflated limit applies only to the
+Deflated transfer syntax, which the default presentation contexts offer; the bytes on the wire are then compressed,
+so the message limit alone does not bound the decoded data set.
 
-NewAE returns a `*ValidationError` when the element limit is zero, the message limit is zero or negative, or an
-element limit you set is larger than the message limit. A message limit below 256 MiB needs no element limit: the
-message limit then bounds every element too.
+When you set `WithMaxMessageBytes` below 4 GiB and do not set `WithMaxInflatedBytes`, the inflated limit is the
+message limit. A data set the message limit refuses uncompressed is then also refused when the peer deflates it.
+`WithMaxInflatedBytes` overrides this, and a message limit of 4 GiB or more leaves the inflated limit at 4 GiB.
 
-Raising a limit is a memory decision. A received message is held in memory and decoded into a copy, so one in-flight
-message can use at least twice its size. Each concurrent association (see `WithMaxAssociations`) can hold one. To
-bound a small receiver, lower the message limit.
+What a refusal does depends on which limit was hit:
+
+- Over the message limit: the rest of the message is never read, so the association cannot stay in step and ends. A
+  `Server` sends an A-ABORT and reports a `*ProtocolError` to `WithErrorHandler`. On the SCU side the caller gets the
+  `*ProtocolError`.
+- Over the element or inflated limit on a C-STORE a `Server` receives: the whole message has been read, so the
+  `Server` answers with `0xA700` ("Refused: Out of Resources", PS3.4 Table B.2-1), does not call the handler, keeps the
+  association, and reports a `*DataSetDecodeError` to `WithErrorHandler`.
+- Over the element or inflated limit on any other message: the association ends (an A-ABORT from a `Server`). On the
+  SCU side the error reaches the caller.
+
+In every case `errors.As` finds a `*dicom.LimitExceededError` for the element limit (kind `element-length`) and the
+inflated limit (kind `inflated-bytes`).
+
+NewAE returns a `*ValidationError` when any limit you set is zero or negative, or an element limit you set is larger
+than the message limit.
+
+Raising a limit is a memory decision. A received message is held in memory and then decoded, and a decoded value is
+allocated only as its bytes arrive, never from a declared length alone. One in-flight message therefore uses at least
+its wire size plus its decoded size. These limits bound the bytes received and the bytes of any one value. They do not
+bound the decoded size: a decoded data set can be several times larger than its encoded form, and a value read from an
+inflated stream grows its buffer as the bytes arrive. Size a receiver by measurement with its own data. Each
+concurrent association (see `WithMaxAssociations`) can hold one such message. When you set the message limit below
+4 GiB, the inflated limit follows it unless you set `WithMaxInflatedBytes`.
 
 ```go
 // A receiver for large uncompressed instances.
@@ -326,6 +350,58 @@ func WithRequireCalledAETitle(t AETitle) ServerOption
 func WithRequireCallingAETitles(t ...AETitle) ServerOption
 func WithAssociationAuthorizer(authorize func(callingAE string, peer net.Addr) error) ServerOption
 func WithAuthenticator(authenticate func(id *UserIdentity, peer net.Addr) ([]byte, error)) ServerOption // PS3.7 D.3.3.7
+func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption
+
+// ServerErrorInfo identifies where a Server fault happened. It holds no data set content and no SOP Instance UID.
+type ServerErrorInfo struct {
+	CallingAETitle AETitle
+	CalledAETitle  AETitle
+	SOPClassUID    dicom.SOPClassUID // zero when the command set was not readable
+	MessageID      uint16            // zero when the command set was not readable
+}
+```
+
+#### Faults on an established association
+
+The Server answers inbound faults on the wire as follows:
+
+- A C-STORE whose command set decodes but whose data set does not decode with the negotiated transfer syntax gets a
+  C-STORE-RSP with status `0xC210` (`StatusStoreDecodeFailure`, in the "Error: Cannot understand" range of PS3.4
+  Table B.2-1; pynetdicom uses the same code for this case). The handler is not called. The association stays open for
+  further operations. When the handler does not implement `StoreHandler`, the C-STORE gets `0x0122` ("Refused: SOP
+  Class Not Supported") instead, as a decodable one would.
+- A C-STORE whose data set decoding stopped at the AE's element or inflated-size limit gets `0xA700` ("Refused: Out of
+  Resources", PS3.4 Table B.2-1) instead, with the same handling (see "Receive size limits").
+- Any other message the Server cannot process gets an A-ABORT (PS3.8 §9.3.8, service-user source) before the transport
+  closes. This includes an undecodable data set on a command other than C-STORE. When the DUL layer detects the fault
+  (a malformed or unexpected PDU), it has already sent a provider A-ABORT, and the Server sends no second one. The
+  A-ABORT write is bounded by the AE's network timeout, or by 2 seconds when that timeout is 0, so a peer that has
+  stopped reading cannot hold the association.
+
+`WithErrorHandler` lets the embedding application see these faults:
+
+- For the C-STORE cases, the handler receives a `*DataSetDecodeError` and the association continues. For a size
+  refusal, `errors.As` finds the `*dicom.LimitExceededError` inside it.
+- For the A-ABORT case, the handler receives the fault and the association ends. The fault is typically a
+  `*ProtocolError`. It is a `*DataSetDecodeError` when the undecodable data set came with a command other than C-STORE.
+- A transport failure such as a peer reset also arrives as a `*ProtocolError`, because the DUL treats an unreadable PDU
+  as a protocol fault. Do not count every reported error as a refused instance.
+
+The handler does not receive negotiation failures, idle timeouts, a peer A-ABORT or release, an orderly close, or
+Shutdown. It runs on the association's goroutine and must be safe for concurrent use. A panic inside the handler is
+recovered: the association carries on, and one line naming the panic value's Go type (never the value) and the stack
+goes to the standard library logger. No call to the handler is admitted after `Shutdown` has returned, even when its
+deadline expired with associations still running. A call admitted just before `Shutdown` returned may still be running
+afterwards: `Shutdown` does not wait on the handler past its deadline. Do not call `Shutdown` from the handler without a
+deadline: `Shutdown` waits for the goroutine the handler runs on, so such a call never returns.
+
+```go
+srv := dimse.NewServer(ae, dimse.StorageContexts(), h,
+	dimse.WithErrorHandler(func(err error, info dimse.ServerErrorInfo) {
+		logger.Warn("dimse fault", "err", err, "calling", info.CallingAETitle,
+			"sop_class", info.SOPClassUID, "message_id", info.MessageID)
+	}),
+)
 ```
 
 ## Negotiation primitives
@@ -817,7 +893,7 @@ DIMSE-016).
 
 ## Error model
 
-Errors are values (PRD §8.2). Three typed error categories cover the protocol surface, all compatible with
+Errors are values (PRD §8.2). Four typed error categories cover the protocol surface, all compatible with
 `errors.Is` / `errors.As`:
 
 ```go
@@ -848,6 +924,14 @@ type ProtocolError struct {
 }
 func (e *ProtocolError) Error() string
 func (e *ProtocolError) Unwrap() error
+
+// DataSetDecodeError reports an inbound message whose command set was readable but whose data set could not be
+// decoded with the negotiated transfer syntax. Unwrap returns the dicom decode error, which names structure only.
+type DataSetDecodeError struct {
+	Err error
+}
+func (e *DataSetDecodeError) Error() string
+func (e *DataSetDecodeError) Unwrap() error
 ```
 
 A DIMSE `Status` of `Failure` category is **not** an `error` by itself — it is data the caller inspects with

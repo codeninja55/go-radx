@@ -64,20 +64,26 @@ func (r *EvidenceVariable) ResourceType() string { return EvidenceVariableResour
 // serialises an empty "resourceType". The primitive "_field" siblings are folded in
 // afterwards: a scalar sibling is dropped when it carries no id or extension, and a
 // repeating sibling's array is null-aligned with its value array so positions line
-// up on the wire.
-func (r *EvidenceVariable) MarshalJSON() ([]byte, error) {
+// up on the wire. The receiver is a value so that a EvidenceVariable marshalled by value,
+// or held by value in a map, a slice or an interface, is encoded the same way as one
+// marshalled by pointer; encoding/json cannot take the address of such a value to
+// reach a pointer-receiver method.
+func (r EvidenceVariable) MarshalJSON() ([]byte, error) {
 	type alias EvidenceVariable
-	encoded, err := json.Marshal(struct {
+	// The copy of r lives inside the wrapper, so the wrapper is the only allocation.
+	// It is marshalled by pointer to keep its fields addressable for encoding/json.
+	wrapped := struct {
 		ResourceType string `json:"resourceType"`
-		*alias
+		alias
 	}{
 		ResourceType: EvidenceVariableResourceType,
-		alias:        (*alias)(r),
-	})
+		alias:        alias(r),
+	}
+	encoded, err := json.Marshal(&wrapped)
 	if err != nil {
 		return nil, err
 	}
-	return marshalEvidenceVariableSiblings(r, encoded)
+	return marshalEvidenceVariableSiblings((*EvidenceVariable)(&wrapped.alias), encoded)
 }
 
 // marshalEvidenceVariableSiblings appends the primitive "_field" siblings to the

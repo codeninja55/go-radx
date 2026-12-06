@@ -88,6 +88,20 @@ func (e *ProtocolError) Error() string {
 // Unwrap returns the underlying cause, or nil.
 func (e *ProtocolError) Unwrap() error { return e.Err }
 
+// DataSetDecodeError reports an inbound DIMSE message whose command set was readable but whose
+// data set could not be decoded with the negotiated transfer syntax. Err is the dicom decode error;
+// it names structure (tag, VR, lengths) and never a data set value, so it carries no PHI.
+type DataSetDecodeError struct {
+	Err error
+}
+
+func (e *DataSetDecodeError) Error() string {
+	return "dimse: decoding data set with the negotiated transfer syntax: " + e.Err.Error()
+}
+
+// Unwrap returns the dicom decode error, so errors.Is and errors.As reach it.
+func (e *DataSetDecodeError) Unwrap() error { return e.Err }
+
 // ValidationError reports an invalid value-type construction at the API boundary: an
 // AE Title outside the 1..16 length or default character repertoire, a max-PDU length
 // too small to carry a PDV, or a malformed presentation context. It is a fault the

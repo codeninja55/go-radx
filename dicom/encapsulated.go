@@ -43,6 +43,20 @@ func (v *encapsulatedValue) VR() VR { return VROB }
 // Delimitation Item its stream ends with (PS3.5 A.4).
 func (v *encapsulatedValue) EncodedLen(binary.ByteOrder) uint32 { return undefinedLength }
 
+// IsEncapsulatedValue reports whether v is an encapsulated (7FE0,0010) fragment stream:
+// one the reader retained from a compressed transfer syntax, one File.SetPixelData stored,
+// or a deferred one not yet loaded. It loads nothing. A native OB/OW value reports false.
+func IsEncapsulatedValue(v Value) bool {
+	switch v := v.(type) {
+	case *encapsulatedValue:
+		return true
+	case *DeferredValue:
+		return v.encapTS != ""
+	default:
+		return false
+	}
+}
+
 // encodeStream serialises the parsed fragment stream back into the verbatim
 // item-stream form the writer emits: the Basic Offset Table item, each fragment
 // item, and the Sequence Delimitation Item (PS3.5 A.4). It is the bridge that lets

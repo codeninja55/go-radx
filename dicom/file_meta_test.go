@@ -54,7 +54,7 @@ func TestReadFileMetaTypedFields(t *testing.T) {
 		t.Fatalf("preamble = %d bytes, want 128", len(preamble))
 	}
 
-	meta, err := readFileMeta(br)
+	meta, err := readFileMeta(br, nil)
 	if err != nil {
 		t.Fatalf("readFileMeta: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestReadFileMetaStopsAtGroupBoundary(t *testing.T) {
 	if _, err := readPreamble(br); err != nil {
 		t.Fatalf("readPreamble: %v", err)
 	}
-	meta, err := readFileMeta(br)
+	meta, err := readFileMeta(br, nil)
 	if err != nil {
 		t.Fatalf("readFileMeta: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestReadFileMetaMissingGroupLengthFails(t *testing.T) {
 	if _, err := readPreamble(br); err != nil {
 		t.Fatalf("readPreamble: %v", err)
 	}
-	if _, err := readFileMeta(br); err == nil {
+	if _, err := readFileMeta(br, nil); err == nil {
 		t.Error("readFileMeta should reject a group without (0002,0000) group length")
 	}
 }
@@ -141,7 +141,7 @@ func TestReadFileMetaTruncatedGroupFails(t *testing.T) {
 	if _, err := readPreamble(br); err != nil {
 		t.Fatalf("readPreamble: %v", err)
 	}
-	_, err := readFileMeta(br)
+	_, err := readFileMeta(br, nil)
 	if !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("truncated file meta = %v, want io.ErrUnexpectedEOF", err)
 	}

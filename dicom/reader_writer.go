@@ -6,6 +6,7 @@ import (
 	"compress/flate"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -26,7 +27,45 @@ func ReadFile(path string, opts ...ReadOption) (*File, error) {
 	if abs, err := filepath.Abs(path); err == nil {
 		source = abs
 	}
-	return read(bufio.NewReader(file), source, opts...)
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return read(bufio.NewReader(file), source, opts...)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	sr := &sizedReader{remaining: size}
+	sr.Reset(file)
+	return read(sr, source, opts...)
+}
+
+// sizedReader is a buffered file reader that also reports how many bytes of the file remain unread,
+// so the bounded reader can check a declared value length against the bytes present before
+// allocating it, as it does for an in-memory source. It embeds bufio.Reader, so ReadFile makes the
+// same allocations as a plain bufio.NewReader, and keeps ReadByte so a flate reader layered on top
+// reads through the same buffer.
+type sizedReader struct {
+	bufio.Reader
+	remaining int64
+}
+
+func (s *sizedReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	s.remaining -= int64(n)
+	return n, err
+}
+
+func (s *sizedReader) ReadByte() (byte, error) {
+	b, err := s.Reader.ReadByte()
+	if err == nil {
+		s.remaining--
+	}
+	return b, err
+}
+
+// Len reports the bytes left in the file, never negative.
+func (s *sizedReader) Len() int {
+	return int(min(max(s.remaining, 0), int64(math.MaxInt)))
 }
 
 // Read parses a Part 10 stream. It honours the transfer syntax declared in the file
@@ -53,7 +92,7 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	meta, err := readFileMeta(br)
+	meta, err := readFileMeta(br, cfg.tagOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +100,11 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	ts := meta.TransferSyntaxUID
 	if err := checkReadableTransferSyntax(ts); err != nil {
 		return nil, err
+	}
+	if cfg.tagOrder != nil {
+		if err := cfg.recordFileMetaContinuation(br); err != nil {
+			return nil, err
+		}
 	}
 
 	main := br
@@ -84,6 +128,7 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.recordMainDataSetFileMetaElements(ds)
 
 	f := &File{Meta: meta, DataSet: ds}
 	copy(f.Preamble[:], preamble)

@@ -45,6 +45,21 @@ func (ds *DataSet) Set(e Element) {
 	ds.elems[e.Tag] = e
 }
 
+// setAppending is Set reporting whether e's tag is greater than every tag already
+// present, which the reader needs to detect a repeated or out-of-order element
+// (PS3.5 §7.1) from the lookup and search Set does anyway.
+func (ds *DataSet) setAppending(e Element) bool {
+	_, exists := ds.elems[e.Tag]
+	appended := false
+	if !exists {
+		i, _ := slices.BinarySearch(ds.order, e.Tag)
+		appended = i == len(ds.order)
+		ds.order = slices.Insert(ds.order, i, e.Tag)
+	}
+	ds.elems[e.Tag] = e
+	return appended
+}
+
 // Delete removes the element at t; it is not an error if absent.
 func (ds *DataSet) Delete(t Tag) {
 	if _, exists := ds.elems[t]; !exists {
@@ -157,7 +172,8 @@ func (ds *DataSet) GetInt(t Tag) (int64, bool) {
 	}
 }
 
-// GetDecimal returns the first DS value.
+// GetDecimal returns the first DS value. ok is false if t is absent, or if the first
+// value is empty or is not a decimal.
 func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool) {
 	e, ok := ds.Get(t)
 	if !ok {
@@ -171,11 +187,10 @@ func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool) {
 	if !ok {
 		return Decimal{}, false
 	}
-	vals := dv.Decimals()
-	if len(vals) == 0 {
+	if len(dv.vals) == 0 || dv.vals[0].val == nil {
 		return Decimal{}, false
 	}
-	return vals[0], true
+	return dv.vals[0], true
 }
 
 // GetSequence returns the SQ value at t as a structured Sequence. ok is false if t
@@ -230,7 +245,7 @@ func cloneValue(v Value) Value {
 	case *Floats:
 		return NewFloats(t.vr, t.vals...)
 	case *Decimals:
-		return NewDecimals(t.vr, t.vals...)
+		return &Decimals{vr: t.vr, vals: slices.Clone(t.vals), raw: slices.Clone(t.raw)}
 	case *Tags:
 		return NewTags(t.vals...)
 	case *Bytes:
