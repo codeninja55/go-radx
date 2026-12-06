@@ -60,7 +60,7 @@ Reference: dicomweb-client package API (readthedocs, fetched 2026-06-10). Rows c
 | `retrieve_instance_rendered` | WADO-RS rendered | NOT-MET | no rendered path in `dicomweb/` | L | Deferred in conformance v1 (`../dicomweb.md` out-of-scope) |
 | `retrieve_series_rendered` | WADO-RS rendered | NOT-MET | none | L | |
 | `retrieve_instance_frames_rendered` | WADO-RS rendered frames | NOT-MET | none | L | |
-| `store_instances` (optionally to a study) | STOW-RS store | MET | `client.go:241` `Store`; `:251` `StoreToStudy`; fail-closed `*StoreError` on 202/409 | - | Stricter than dicomweb-client: partial store is an error |
+| `store_instances` (optionally to a study) | STOW-RS store | MET | `client.go:250` `Store`; `:260` `StoreToStudy`; `:276` `StoreFiles` (per-file transfer syntax); `:294` `StoreEncoded` (pre-encoded Part 10); fail-closed `*StoreError` on 202/409 | - | Stricter than dicomweb-client: partial store is an error |
 | `delete_study/series/instance` | non-standard delete | NOT-MET | no DELETE in `dicomweb/` | S | Not a PS3.18 transaction; vendor extension (Orthanc, Google) |
 | `DICOMfileClient` (same API over local Part 10 files) | `DICOMfileClient` | NOT-MET | none | L | Nearest substitute: embeddable `dicomweb.Server` + `server/filestore.go` |
 | `lookup_keyword` / `lookup_tag` | static helpers | MET | `dicom/dictionary.go:51` `LookupKeyword`; entry `Keyword` field (`dictionary.go:9`) for the reverse | - | Lives in the `dicom` package, not `dicomweb` |
