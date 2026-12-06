@@ -136,10 +136,24 @@ failure. The response is honest about partial failure (PRD §9.2): a transfer in
 some failed returns a non-nil `*StoreResponse` together with a `*StoreError` so neither success nor failure is silently
 dropped.
 
+`Store` encodes every data set as Explicit VR Little Endian and rejects encapsulated pixel data. To send an instance in
+another transfer syntax, use `StoreFiles` with the transfer syntax in `File.Meta`, or `StoreEncoded` with bytes you
+already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set
+(trailing space or NUL padding is ignored), and a file that declares a compressed transfer syntax but carries native
+Pixel Data.
+
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
 // or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document.
 func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*StoreResponse, error)
+
+// StoreFiles POSTs Part 10 files, each encoded in its own File Meta transfer syntax, so an instance
+// read in a compressed transfer syntax is stored as it was read. StoreFilesToStudy targets one study.
+func (c *Client) StoreFiles(ctx context.Context, files ...*dicom.File) (*StoreResponse, error)
+
+// StoreEncoded POSTs pre-encoded Part 10 objects byte for byte, without decoding them.
+// StoreEncodedToStudy targets one study.
+func (c *Client) StoreEncoded(ctx context.Context, objects ...[]byte) (*StoreResponse, error)
 
 // StoreResponse models the application/dicom+json store response (PS3.18 §10.5).
 type StoreResponse struct {
@@ -257,6 +271,28 @@ a query-only deployment implements only `QueryBackend`.
 // Store persists posted instances and reports per-instance outcome (used by STOW-RS).
 type StoreBackend interface {
     Store(ctx context.Context, ds *dicom.DataSet) error
+}
+
+// InstanceStoreBackend is optional. A StoreBackend that also implements it receives each posted
+// application/dicom part as it arrived, so it can store a compressed instance unchanged.
+// The server refuses one instance with Failure Reason 0xC000 (Cannot understand), and does not
+// call StoreInstance for it, when a reader could take the bytes for another instance: the File
+// Meta names another SOP Class or Instance than the data set; the File Meta group or the
+// top-level data set repeats a tag or has one out of ascending order; or the File Meta group
+// boundary differs for a parser that does not trust (0002,0000) (another group inside the
+// declared group, a second (0002,0000), raw bytes after it, deflated or not, that start
+// 02 00, or a main data set that holds a group 0002 element). Other parts of the request are
+// still stored. For every backend, an instance whose
+// (0008,0016), (0008,0018) or (0020,000D) is present but does not hold exactly one value is
+// refused the same way.
+type InstanceStoreBackend interface {
+    StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
+}
+
+type PostedInstance struct {
+    File           *dicom.File          // File Meta and data set
+    TransferSyntax dicom.TransferSyntax // File Meta (0002,0010)
+    Encoded        []byte               // the Part 10 object, byte for byte
 }
 
 // Retrieve resolves a ResourcePath to instances, metadata, frames, and bulk data (used by WADO-RS). The method set

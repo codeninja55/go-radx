@@ -287,6 +287,14 @@ func isQIDO(method string, segs []string) bool {
 // (PS3.18 §10.5.1, "Referenced SOP Instance is not in the requested Study").
 const failureReasonNotInStudy uint16 = 0xC120
 
+// failureReasonCannotUnderstand is the STOW-RS Failure Reason (0008,1197) "Cannot
+// understand" (0xC000) for a posted object that two readers could take for different
+// instances: its File Meta names another object than its data set, its File Meta group
+// or data set repeats a tag or has one out of ascending order, or its File Meta group
+// ends elsewhere for a parser that does not trust (0002,0000). The server cannot tell
+// which reading the sender meant, so it does not pick one.
+const failureReasonCannotUnderstand uint16 = 0xC000
+
 // handleStore reads a STOW-RS multipart/related body of application/dicom parts, stores
 // each accepted instance through the StoreBackend, and writes the application/dicom+json
 // store response. When the target is /studies/{study}, an instance whose
@@ -363,6 +371,7 @@ func storeBodyType(contentType string) string {
 // clean success (PRD §9.2).
 func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *MultipartReader, targetStudy string) {
 	b := newStoreResponseBuilder(s.storeRetrieveURLBase(r))
+	objects, wantsObject := s.store.(InstanceStoreBackend)
 	for {
 		ct, part, perr := mr.NextPart()
 		if errors.Is(perr, io.EOF) {
@@ -380,13 +389,14 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			return
 		}
 
-		ds, derr := decodeInstance(part)
+		inst, tagOrderViolations, derr := decodePostedInstance(part, wantsObject)
 		if derr != nil {
 			// A part that does not parse is a malformed instance; fail the whole request
 			// rather than store a partial object (truncation is failure, PRD §9.2).
 			s.writeProblem(w, r, statusForError(derr), derr, "a STOW-RS part is not a valid DICOM instance")
 			return
 		}
+		ds := inst.File.DataSet
 		if err := requireSOPIdentity(ds); err != nil {
 			// An instance with no SOP Class/Instance UID cannot be referenced in the store
 			// response at all; reject the request rather than store an unreferenceable object
@@ -394,7 +404,24 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			s.writeProblem(w, r, http.StatusBadRequest, err, "a STOW-RS part has no SOP identity")
 			return
 		}
-		s.storeOne(r, b, ds, targetStudy)
+		store := s.storeInstance
+		if wantsObject {
+			// The backend is about to receive the posted bytes, but the checks here and
+			// in storeOne run on the parsed data set. An object that another reader could
+			// take for a different instance or study is refused before those checks:
+			// its File Meta names another object than its data set or holds more than one
+			// value for a SOP UID, or the read reported a repeated, out-of-order or
+			// misplaced tag (the parse kept the last value).
+			if len(tagOrderViolations) > 0 || requireFileMetaMatchesDataSet(inst.File) != nil ||
+				!fileMetaUIDsSingleValued(inst.File) {
+				b.reject(ds, failureReasonCannotUnderstand)
+				continue
+			}
+			store = func(ctx context.Context, _ *dicom.DataSet) (StoreResult, error) {
+				return objects.StoreInstance(ctx, inst)
+			}
+		}
+		s.storeOne(r, b, ds, targetStudy, store)
 	}
 	s.writeStoreResponse(w, r, b)
 }
@@ -403,7 +430,16 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 // does not belong to a constrained target study, then stores the rest through the backend,
 // recording an accept (with any Warning Reason) or a failure. The caller has already rejected
 // an instance with no SOP identity.
-func (s *Server) storeOne(r *http.Request, b *storeResponseBuilder, ds *dicom.DataSet, targetStudy string) {
+func (s *Server) storeOne(
+	r *http.Request, b *storeResponseBuilder, ds *dicom.DataSet, targetStudy string,
+	store func(context.Context, *dicom.DataSet) (StoreResult, error),
+) {
+	if !singleValued(ds, dicom.TagSOPClassUID, dicom.TagSOPInstanceUID, dicom.TagStudyInstanceUID) {
+		// The checks below and the backend would each take one value of a multi-valued
+		// identity UID, and another reader may take another.
+		b.reject(ds, failureReasonCannotUnderstand)
+		return
+	}
 	if targetStudy != "" {
 		if study, _ := ds.GetString(dicom.TagStudyInstanceUID); study != targetStudy {
 			// The instance belongs to a different study than the URL targets; reject it rather
@@ -412,7 +448,7 @@ func (s *Server) storeOne(r *http.Request, b *storeResponseBuilder, ds *dicom.Da
 			return
 		}
 	}
-	res, serr := s.storeInstance(r.Context(), ds)
+	res, serr := store(r.Context(), ds)
 	if serr != nil {
 		b.reject(ds, storeFailureReason(serr))
 		return
@@ -468,7 +504,7 @@ func (s *Server) storeMetadataBulkData(w http.ResponseWriter, r *http.Request, m
 			b.otherFailure(0x0110)
 			continue
 		}
-		s.storeOne(r, b, ds, targetStudy)
+		s.storeOne(r, b, ds, targetStudy, s.storeInstance)
 	}
 	s.writeStoreResponse(w, r, b)
 }
