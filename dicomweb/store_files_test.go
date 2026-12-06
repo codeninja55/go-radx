@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -50,7 +51,13 @@ func stowFixElement(group, element uint16, vr string, length uint32, value []byt
 }
 
 func stowFixUI(group, element uint16, uid string) []byte {
-	v := stowFixEven(uid, 0x00)
+	return stowFixPaddedUI(group, element, uid, 0x00)
+}
+
+// stowFixPaddedUI pads an odd-length UID with pad. PS3.5 §6.2 pads UI with NUL, but
+// writers that pad with a space are common.
+func stowFixPaddedUI(group, element uint16, uid string, pad byte) []byte {
+	v := stowFixEven(uid, pad)
 	return stowFixElement(group, element, "UI", uint32(len(v)), v)
 }
 
@@ -72,19 +79,23 @@ func stowFixPixelData() []byte {
 
 // stowFixCompressedFile is a synthetic Part 10 object in JPEG Baseline with
 // encapsulated pixel data.
-func stowFixCompressedFile() []byte {
+func stowFixCompressedFile() []byte { return stowFixPaddedFile(0x00, 0x00) }
+
+// stowFixPaddedFile is stowFixCompressedFile with the odd-length SOP Class and SOP
+// Instance UIDs padded with metaPad in the File Meta and with dataSetPad in the data set.
+func stowFixPaddedFile(metaPad, dataSetPad byte) []byte {
 	version := stowFixEven("SYNTH_TEST_1", ' ')
 	group := slices.Concat(
 		stowFixElement(0x0002, 0x0001, "OB", 2, []byte{0x00, 0x01}),
-		stowFixUI(0x0002, 0x0002, stowFixSOPClass),
-		stowFixUI(0x0002, 0x0003, stowFixSOPInstance),
+		stowFixPaddedUI(0x0002, 0x0002, stowFixSOPClass, metaPad),
+		stowFixPaddedUI(0x0002, 0x0003, stowFixSOPInstance, metaPad),
 		stowFixUI(0x0002, 0x0010, stowFixJPEG),
 		stowFixUI(0x0002, 0x0012, "1.2.826.0.1.3680043.8.498.1"),
 		stowFixElement(0x0002, 0x0013, "SH", uint32(len(version)), version),
 	)
 	dataSet := slices.Concat(
-		stowFixUI(0x0008, 0x0016, stowFixSOPClass),
-		stowFixUI(0x0008, 0x0018, stowFixSOPInstance),
+		stowFixPaddedUI(0x0008, 0x0016, stowFixSOPClass, dataSetPad),
+		stowFixPaddedUI(0x0008, 0x0018, stowFixSOPInstance, dataSetPad),
 		stowFixUI(0x0020, 0x000D, stowFixStudy),
 		stowFixUI(0x0020, 0x000E, stowFixSeries),
 		stowFixElement(0x0028, 0x0010, "US", 2, stowFixU16(2)),
@@ -236,6 +247,130 @@ func TestStoreFilesRejectsFileMetaThatDisagreesWithDataSet(t *testing.T) {
 	}
 	if _, parts := rec.seen(); len(parts) != 0 {
 		t.Errorf("origin received %d parts after a refused file", len(parts))
+	}
+}
+
+// A UID padded with a NUL on one side and a space on the other names the same instance.
+// The file is stored, and its padding is sent as it was read.
+func TestStoreFilesAcceptsUIDsPaddedDifferently(t *testing.T) {
+	rec, c := newStowRecorder(t)
+	original := stowFixPaddedFile(0x00, ' ')
+	f, err := dicom.Read(bytes.NewReader(original))
+	if err != nil {
+		t.Fatalf("dicom.Read: %v", err)
+	}
+
+	if _, err := c.StoreFiles(t.Context(), f); err != nil {
+		t.Fatalf("StoreFiles: %v", err)
+	}
+	_, parts := rec.seen()
+	if len(parts) != 1 {
+		t.Fatalf("origin received %d parts, want 1", len(parts))
+	}
+	if !bytes.Equal(parts[0], original) {
+		t.Errorf("posted part differs from the file that was read")
+	}
+}
+
+// The comparison is checked in both padding directions here because dicom.Write cannot
+// yet re-emit a File Meta UID that the reader kept with a trailing space.
+func TestRequireFileMetaMatchesDataSetIgnoresPadding(t *testing.T) {
+	for name, pads := range map[string][2]byte{
+		"space in File Meta, NUL in data set": {' ', 0x00},
+		"NUL in File Meta, space in data set": {0x00, ' '},
+	} {
+		f, err := dicom.Read(bytes.NewReader(stowFixPaddedFile(pads[0], pads[1])))
+		if err != nil {
+			t.Fatalf("%s: dicom.Read: %v", name, err)
+		}
+		if err := requireFileMetaMatchesDataSet(f); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRequireFileMetaMatchesDataSetContract(t *testing.T) {
+	ds := sampleInstance("1.2.3", "1.2.3.4", "1.2.3.4.5")
+	for name, f := range map[string]*dicom.File{
+		"nil file":           nil,
+		"nil Meta":           {DataSet: ds},
+		"nil DataSet":        {Meta: &dicom.FileMeta{MediaStorageSOPInstanceUID: "9.9"}},
+		"empty File Meta":    {Meta: &dicom.FileMeta{}, DataSet: ds},
+		"padding-only UIDs":  {Meta: &dicom.FileMeta{MediaStorageSOPClassUID: " ", MediaStorageSOPInstanceUID: "\x00"}, DataSet: ds},
+		"only class matches": {Meta: &dicom.FileMeta{MediaStorageSOPClassUID: "1.2.840.10008.5.1.4.1.1.4"}, DataSet: ds},
+	} {
+		if err := requireFileMetaMatchesDataSet(f); err != nil {
+			t.Errorf("%s: %v, want nil", name, err)
+		}
+	}
+	err := requireFileMetaMatchesDataSet(&dicom.File{Meta: &dicom.FileMeta{MediaStorageSOPInstanceUID: "1.2.3.4.6"}, DataSet: ds})
+	if !errors.Is(err, ErrInvalidResource) || !strings.Contains(err.Error(), "(0002,0003)") {
+		t.Errorf("SOP Instance mismatch: error = %v, want ErrInvalidResource naming (0002,0003)", err)
+	}
+	if strings.Contains(err.Error(), "1.2.3.4") {
+		t.Errorf("error %q carries a UID value", err)
+	}
+}
+
+func TestStoreFilesRejectsSOPClassThatDisagreesWithDataSet(t *testing.T) {
+	rec, c := newStowRecorder(t)
+	f, err := dicom.Read(bytes.NewReader(stowFixCompressedFile()))
+	if err != nil {
+		t.Fatalf("dicom.Read: %v", err)
+	}
+	const otherClass = "1.2.840.10008.5.1.4.1.1.4"
+	f.DataSet.SetString(dicom.TagSOPClassUID, otherClass)
+
+	_, err = c.StoreFiles(t.Context(), f)
+	if !errors.Is(err, ErrInvalidResource) {
+		t.Fatalf("StoreFiles error = %v, want ErrInvalidResource", err)
+	}
+	if !strings.Contains(err.Error(), "(0002,0002)") {
+		t.Errorf("error %q does not name the File Meta SOP Class UID tag", err)
+	}
+	if strings.Contains(err.Error(), otherClass) || strings.Contains(err.Error(), stowFixSOPClass) {
+		t.Errorf("error %q carries a UID value", err)
+	}
+	if _, parts := rec.seen(); len(parts) != 0 {
+		t.Errorf("origin received %d parts after a refused file", len(parts))
+	}
+}
+
+// A file that declares an encapsulated transfer syntax but carries native pixel data
+// would reach the origin as a compressed object holding uncompressed pixels.
+func TestStoreFilesRejectsNativePixelDataUnderEncapsulatedSyntax(t *testing.T) {
+	rec, c := newStowRecorder(t)
+	ds := sampleInstance("1.2.3", "1.2.3.4", "1.2.3.4.5")
+	ds.Set(dicom.Element{Tag: dicom.TagPixelData, VR: dicom.VROW, Value: dicom.NewBytes(dicom.VROW, make([]byte, 8))})
+	f := &dicom.File{Meta: &dicom.FileMeta{TransferSyntaxUID: dicom.JPEGBaseline8Bit}, DataSet: ds}
+
+	_, err := c.StoreFiles(t.Context(), f)
+	if !errors.Is(err, ErrInvalidResource) {
+		t.Fatalf("StoreFiles error = %v, want ErrInvalidResource", err)
+	}
+	if _, parts := rec.seen(); len(parts) != 0 {
+		t.Errorf("origin received %d parts after a refused file", len(parts))
+	}
+}
+
+// An instance with no pixel data, such as a structured report, may be stored under any
+// transfer syntax.
+func TestStoreFilesAcceptsNoPixelDataUnderEncapsulatedSyntax(t *testing.T) {
+	rec, c := newStowRecorder(t)
+	f := &dicom.File{
+		Meta:    &dicom.FileMeta{TransferSyntaxUID: dicom.JPEGBaseline8Bit},
+		DataSet: sampleInstance("1.2.3", "1.2.3.4", "1.2.3.4.5"),
+	}
+
+	if _, err := c.StoreFiles(t.Context(), f); err != nil {
+		t.Fatalf("StoreFiles: %v", err)
+	}
+	_, parts := rec.seen()
+	if len(parts) != 1 {
+		t.Fatalf("origin received %d parts, want 1", len(parts))
+	}
+	if ts := partTransferSyntax(t, parts[0]); ts != dicom.JPEGBaseline8Bit {
+		t.Errorf("posted transfer syntax = %s, want JPEG Baseline", ts)
 	}
 }
 

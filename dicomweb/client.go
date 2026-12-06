@@ -270,9 +270,10 @@ func (c *Client) StoreToStudy(ctx context.Context, study dicom.UID, instances ..
 // read in an encapsulated (compressed) transfer syntax is stored as it was read, with its
 // fragment stream unchanged. A file with a nil Meta or an empty transfer syntax is encoded
 // as Explicit VR Little Endian. An empty File Meta SOP Class or SOP Instance UID is taken
-// from the data set; one that differs from the data set is rejected with
-// ErrInvalidResource before anything is sent. The caller's files are not modified. The
-// fail-closed semantics match Store.
+// from the data set; one that differs from the data set, ignoring trailing space or NUL
+// padding, is rejected with ErrInvalidResource before anything is sent. A file whose
+// transfer syntax is encapsulated but whose Pixel Data is native is rejected the same way.
+// The caller's files are not modified. The fail-closed semantics match Store.
 func (c *Client) StoreFiles(ctx context.Context, files ...*dicom.File) (*StoreResponse, error) {
 	return c.storeFiles(ctx, "/studies", files)
 }
