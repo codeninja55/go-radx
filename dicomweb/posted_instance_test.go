@@ -302,10 +302,11 @@ func TestServerRefusesPostedObjectWithRepeatedOrOutOfOrderTags(t *testing.T) {
 	}
 }
 
-// A parser that keeps the first value of a repeated File Meta element, or one that reads
-// group 0002 until the group changes instead of trusting (0002,0000), would see another
-// transfer syntax or identity in the bytes the backend stores.
-func TestServerRefusesPostedObjectWithAmbiguousFileMeta(t *testing.T) {
+// Each object reads as a different transfer syntax, instance or study for another
+// parser: one that keeps the first value of a repeated element, reads group 0002 until
+// the group changes instead of trusting (0002,0000), decodes an undefined-length UN as
+// Implicit VR Little Endian, or takes another value of a multi-valued UID.
+func TestServerRefusesPostedObjectThatReadsTwoWays(t *testing.T) {
 	const explicitLE = "1.2.840.10008.1.2.1"
 	class := postedFixUI(0x0002, 0x0002, postedFixSOPClass)
 	instance := postedFixUI(0x0002, 0x0003, postedFixSOPInstance)
@@ -326,6 +327,14 @@ func TestServerRefusesPostedObjectWithAmbiguousFileMeta(t *testing.T) {
 		{name: "group 0002 element after the declared group", object: postedFixPart10Group(
 			slices.Concat(class, instance, ts),
 			slices.Concat(postedFixUI(0x0002, 0x0010, postedFixJPEG), mainDataSet))},
+		{name: "other group inside the declared group", object: postedFixPart10Group(
+			slices.Concat(class, instance, ts, postedFixElement(0x0008, 0x0005, "CS", 10, []byte("ISO_IR 100"))), mainDataSet)},
+		{name: "second group length inside the group", object: postedFixPart10Group(
+			slices.Concat(postedFixElement(0x0002, 0x0000, "UL", 4, make([]byte, 4)), class, instance, ts), mainDataSet)},
+		{name: "deflate stream that reads as more File Meta", object: postedFixDeflatePolyglot()},
+		{name: "big endian first element in group 0x0200", object: postedFixBigEndianGroup0200()},
+		{name: "undefined-length UN hides another SOP Instance UID", object: postedFixUNUndefinedLength()},
+		{name: "multi-valued SOP Instance and Study UIDs", object: postedFixMultiValuedIdentity()},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -436,4 +445,180 @@ func TestServerRefusesNonDeflatedPartWithTrailingBytes(t *testing.T) {
 	if len(backend.posted) != 0 {
 		t.Errorf("backend got %d instances from a part with trailing bytes", len(backend.posted))
 	}
+}
+
+// A backend that takes data sets only would also index the instance under one of the
+// values, so the refusal does not depend on the backend.
+func TestServerRefusesMultiValuedIdentityForDataSetBackend(t *testing.T) {
+	backend := newMemStore()
+	status, body := postObjects(t, backend, "/studies/"+postedFixStudy, postedFixMultiValuedIdentity())
+	if status != http.StatusConflict || !strings.Contains(body, failureReasonJSON(failureReasonCannotUnderstand)) {
+		t.Errorf("status = %d, want 409 with Failure Reason 0x%04X: %s", status, failureReasonCannotUnderstand, body)
+	}
+	if len(backend.instances) != 0 {
+		t.Errorf("data-set backend stored %d instances", len(backend.instances))
+	}
+}
+
+func TestFileMetaUIDsSingleValued(t *testing.T) {
+	meta := func(uid string) *dicom.File {
+		elems := dicom.NewDataSet()
+		if uid != "" {
+			elems.SetString(dicom.TagMediaStorageSOPInstanceUID, strings.Split(uid, `\`)...)
+		}
+		return &dicom.File{Meta: &dicom.FileMeta{Elements: elems}}
+	}
+	if !fileMetaUIDsSingleValued(meta(postedFixReadA)) {
+		t.Error("one value: got false")
+	}
+	if !fileMetaUIDsSingleValued(meta("")) {
+		t.Error("absent: got false")
+	}
+	if fileMetaUIDsSingleValued(meta(postedFixReadA + `\` + postedFixReadB)) {
+		t.Error("two values: got true")
+	}
+}
+
+// The builders below make objects that this reader takes for postedFixReadA while another
+// parser finds postedFixReadB.
+const (
+	postedFixReadA     = "1.2.826.0.1.3680043.8.498.111"
+	postedFixReadB     = "1.2.826.0.1.3680043.8.498.999"
+	postedFixExplicit  = "1.2.840.10008.1.2.1"
+	postedFixImplicitT = "1.2.840.10008.1.2"
+	postedFixDeflated  = "1.2.840.10008.1.2.1.99"
+	postedFixBigEndian = "1.2.840.10008.1.2.2"
+	postedFixFillerTag = 0xFFFC
+)
+
+func postedFixImplicitElement(group, element uint16, value []byte) []byte {
+	bo := binary.LittleEndian
+	b := bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, group), element), uint32(len(value)))
+	return append(b, value...)
+}
+
+func postedFixUIDBytes(uid string) []byte {
+	v := []byte(uid)
+	if len(v)%2 == 1 {
+		v = append(v, 0)
+	}
+	return v
+}
+
+func postedFixMeta(ts string) []byte {
+	return slices.Concat(
+		postedFixElement(0x0002, 0x0001, "OB", 2, []byte{0x00, 0x01}),
+		postedFixUI(0x0002, 0x0002, postedFixSOPClass),
+		postedFixUI(0x0002, 0x0003, postedFixReadA),
+		postedFixUI(0x0002, 0x0010, ts),
+		postedFixUI(0x0002, 0x0012, "1.2.826.0.1.3680043.8.498.1"),
+	)
+}
+
+func postedFixDelimiters() []byte {
+	bo := binary.LittleEndian
+	return slices.Concat(
+		bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, 0xFFFE), 0xE00D), 0),
+		bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, 0xFFFE), 0xE0DD), 0),
+	)
+}
+
+// postedFixUNUndefinedLength holds an undefined-length UN element. PS3.5 §6.2.2 says its
+// content is Implicit VR Little Endian; a reader that decodes it in the file's Explicit VR
+// Little Endian ends the element elsewhere and finds another (0008,0018).
+func postedFixUNUndefinedLength() []byte {
+	bo := binary.LittleEndian
+	n := uint32(16 + 8 + len(postedFixUIDBytes(postedFixReadB)) + 12)
+	first := slices.Concat(
+		bo.AppendUint16(bo.AppendUint16(nil, 0x0009), 0x1001),
+		[]byte{0x04, 0x00, 0x00, 0x00}, // implicit length 4; explicit VR bytes 04 00 then 00 00
+		bo.AppendUint32(nil, n),        // implicit value; explicit 32-bit length n
+	)
+	explicitTail := slices.Concat(postedFixDelimiters(), postedFixUI(0x0008, 0x0018, postedFixReadA))
+	implicitRegion := slices.Concat(postedFixDelimiters(), postedFixUI(0x0008, 0x0018, postedFixReadB),
+		postedFixElement(0x0008, 0x001A, "OB", uint32(len(explicitTail)), nil))
+	if uint32(len(implicitRegion)) != n {
+		panic("UN fixture geometry")
+	}
+	return postedFixPart10Group(postedFixMeta(postedFixExplicit), slices.Concat(
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixElement(0x0008, 0x0017, "UN", 0xFFFFFFFF, nil),
+		bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, 0xFFFE), 0xE000), 0xFFFFFFFF),
+		first, implicitRegion, explicitTail,
+		postedFixUI(0x0020, 0x000D, postedFixStudy),
+	))
+}
+
+// postedFixDeflatePolyglot is a deflated object whose raw stream starts 02 00, so a parser
+// that reads group 0002 until the group changes takes the stream for more File Meta,
+// including a second (0002,0010) naming Implicit VR Little Endian and a data set naming
+// postedFixReadB. Inflated, the stream names postedFixReadA.
+func postedFixDeflatePolyglot() []byte {
+	bo := binary.LittleEndian
+	const storedLen = 0xB6AA // stored-block NLEN 0x4955 reads as the VR "UI"
+	otherMeta := postedFixUI(0x0002, 0x0010, postedFixImplicitT)
+	otherDataSet := slices.Concat(
+		postedFixImplicitElement(0x0008, 0x0016, postedFixUIDBytes(postedFixSOPClass)),
+		postedFixImplicitElement(0x0008, 0x0018, postedFixUIDBytes(postedFixReadB)),
+		postedFixImplicitElement(0x0020, 0x000D, postedFixUIDBytes(postedFixStudy)),
+	)
+	head := []byte{0x08, 0x00, 0x01, 0x00, 'U', 'L', 0, 0, 0, 0}
+	region := slices.Concat(head, otherMeta, otherDataSet)
+	fillerAt := len(region)
+	region = append(region, make([]byte, 8)...)
+	ulLen := len(region) - 8
+	for ulLen%4 != 0 {
+		region = append(region, 0)
+		ulLen++
+	}
+	bo.PutUint16(region[6:8], uint16(ulLen))
+	raw := slices.Concat(region,
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixUI(0x0008, 0x0018, postedFixReadA),
+		postedFixUI(0x0020, 0x000D, postedFixStudy),
+	)
+	pad := storedLen - len(raw) - 12
+	raw = slices.Concat(raw, postedFixElement(postedFixFillerTag, postedFixFillerTag, "OB", uint32(pad), make([]byte, pad)))
+	if len(raw) != storedLen {
+		panic("deflate fixture geometry")
+	}
+	stream := slices.Concat(
+		[]byte{0x02, 0x00}, // fixed block holding only end-of-block, then a stored-block header
+		bo.AppendUint16(nil, storedLen), bo.AppendUint16(nil, ^uint16(storedLen)),
+		raw,
+		[]byte{0x01, 0x00, 0x00, 0xFF, 0xFF}, // final empty stored block
+	)
+	file := postedFixPart10Group(postedFixMeta(postedFixDeflated), stream)
+	// For the other parser, an implicit (FFFC,FFFC) element runs to the end of the file.
+	at := len(file) - len(stream) + 6 + fillerAt
+	copy(file[at:], bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, postedFixFillerTag), postedFixFillerTag), uint32(len(file)-at-8)))
+	return file
+}
+
+// postedFixBigEndianGroup0200 is an Explicit VR Big Endian object whose first element is
+// in group 0x0200: its first bytes are 02 00, which a parser reading group 0002 until the
+// group changes takes for more File Meta.
+func postedFixBigEndianGroup0200() []byte {
+	be := binary.BigEndian
+	ui := func(g, e uint16, s string) []byte {
+		v := postedFixUIDBytes(s)
+		b := append(be.AppendUint16(be.AppendUint16(nil, g), e), 'U', 'I')
+		return append(be.AppendUint16(b, uint16(len(v))), v...)
+	}
+	return postedFixPart10Group(postedFixMeta(postedFixBigEndian), slices.Concat(
+		ui(0x0200, 0x1000, postedFixImplicitT),
+		ui(0x0008, 0x0016, postedFixSOPClass),
+		ui(0x0008, 0x0018, postedFixReadA),
+		ui(0x0020, 0x000D, postedFixStudy),
+	))
+}
+
+// postedFixMultiValuedIdentity names two SOP Instance UIDs and two studies. A reader that
+// takes the first value and one that takes another see different instances.
+func postedFixMultiValuedIdentity() []byte {
+	return postedFixPart10Group(postedFixMeta(postedFixExplicit), slices.Concat(
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixUI(0x0008, 0x0018, postedFixReadA+`\`+postedFixReadB),
+		postedFixUI(0x0020, 0x000D, postedFixStudy+`\`+"1.2.826.0.1.3680043.8.498.777"),
+	))
 }

@@ -409,9 +409,11 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			// The backend is about to receive the posted bytes, but the checks here and
 			// in storeOne run on the parsed data set. An object that another reader could
 			// take for a different instance or study is refused before those checks:
-			// its File Meta names another object than its data set, or the read reported
-			// a repeated, out-of-order or misplaced tag (the parse kept the last value).
-			if len(tagOrderViolations) > 0 || requireFileMetaMatchesDataSet(inst.File) != nil {
+			// its File Meta names another object than its data set or holds more than one
+			// value for a SOP UID, or the read reported a repeated, out-of-order or
+			// misplaced tag (the parse kept the last value).
+			if len(tagOrderViolations) > 0 || requireFileMetaMatchesDataSet(inst.File) != nil ||
+				!fileMetaUIDsSingleValued(inst.File) {
 				b.reject(ds, failureReasonCannotUnderstand)
 				continue
 			}
@@ -432,6 +434,12 @@ func (s *Server) storeOne(
 	r *http.Request, b *storeResponseBuilder, ds *dicom.DataSet, targetStudy string,
 	store func(context.Context, *dicom.DataSet) (StoreResult, error),
 ) {
+	if !singleValued(ds, dicom.TagSOPClassUID, dicom.TagSOPInstanceUID, dicom.TagStudyInstanceUID) {
+		// The checks below and the backend would each take one value of a multi-valued
+		// identity UID, and another reader may take another.
+		b.reject(ds, failureReasonCannotUnderstand)
+		return
+	}
 	if targetStudy != "" {
 		if study, _ := ds.GetString(dicom.TagStudyInstanceUID); study != targetStudy {
 			// The instance belongs to a different study than the URL targets; reject it rather

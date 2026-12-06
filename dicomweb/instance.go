@@ -109,6 +109,31 @@ func requireFileMetaMatchesDataSet(f *dicom.File) error {
 	return nil
 }
 
+// singleValued reports whether each of tags that is present in ds holds exactly one
+// value. These UIDs have VM 1 (PS3.6): a reader that takes the first value of a
+// multi-valued one and a reader that takes another see different objects. An absent
+// tag is left to the caller's other checks.
+func singleValued(ds *dicom.DataSet, tags ...dicom.Tag) bool {
+	for _, t := range tags {
+		if _, present := ds.Get(t); !present {
+			continue
+		}
+		if vals, ok := ds.GetStrings(t); !ok || len(vals) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// fileMetaUIDsSingleValued reports whether the File Meta SOP Class UID (0002,0002) and
+// SOP Instance UID (0002,0003), where present, each hold exactly one value.
+func fileMetaUIDsSingleValued(f *dicom.File) bool {
+	if f == nil || f.Meta == nil || f.Meta.Elements == nil {
+		return true
+	}
+	return singleValued(f.Meta.Elements, dicom.TagMediaStorageSOPClassUID, dicom.TagMediaStorageSOPInstanceUID)
+}
+
 func uidContradicts(metaUID string, ds *dicom.DataSet, t dicom.Tag) bool {
 	m := strings.TrimRight(metaUID, " \x00")
 	if m == "" {
