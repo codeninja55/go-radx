@@ -41,6 +41,7 @@ func startFHIRDaemonRepo(t *testing.T, release fhir.Release, repo Repository) (s
 	waitForAddrs(t, d, "fhir@/fhir")
 	base := "http://" + d.Addrs()["fhir@/fhir"].String() + "/fhir"
 	cleanup := func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
