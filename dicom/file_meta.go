@@ -2,7 +2,10 @@ package dicom
 
 import (
 	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 )
 
@@ -44,7 +47,7 @@ func readPreamble(br *boundedReader) ([]byte, error) {
 // required (Type 1) and read first; it bounds the group exactly, so the reader
 // consumes precisely the declared bytes and stops at the boundary before the main
 // dataset (PS3.10 Table 7.1-1).
-func readFileMeta(br *boundedReader, tagOrderSink *[]Tag) (*FileMeta, error) {
+func readFileMeta(br *boundedReader, tagOrder *tagOrderReport) (*FileMeta, error) {
 	h, err := readElementHeader(br, fileMetaTransferSyntax)
 	if err != nil {
 		return nil, midElementEOF(err)
@@ -79,7 +82,7 @@ func readFileMeta(br *boundedReader, tagOrderSink *[]Tag) (*FileMeta, error) {
 
 	inner := newBoundedReader(bytes.NewReader(groupBytes), defaultMaxElementLen)
 	metaCfg := newReadConfig()
-	metaCfg.tagOrderSink = tagOrderSink
+	metaCfg.tagOrder = tagOrder
 	elems, err := readDataSet(inner, fileMetaTransferSyntax, metaCfg)
 	if err != nil {
 		return nil, err
@@ -87,7 +90,7 @@ func readFileMeta(br *boundedReader, tagOrderSink *[]Tag) (*FileMeta, error) {
 	if rem, _ := inner.remaining(); rem != 0 {
 		return nil, fmt.Errorf("dicom: file meta group length does not align with its elements: %d trailing bytes", rem)
 	}
-	metaCfg.recordFileMetaBoundaryViolations(elems, true)
+	metaCfg.recordFileMetaGroupViolations(elems)
 
 	return fileMetaFromDataSet(elems)
 }
@@ -113,3 +116,49 @@ func fileMetaFromDataSet(elems *DataSet) (*FileMeta, error) {
 	}
 	return meta, nil
 }
+
+// recordFileMetaContinuation looks at the bytes after the declared File Meta group as a
+// parser that reads group 0002 until the group changes sees them: raw, before any
+// inflate, and as Little Endian File Meta whatever the transfer syntax. If they start
+// 02 00 that parser reads another group 0002 element there, so its tag is reported. The
+// bytes read are put back in front of br, so the parse that follows is unchanged.
+func (c *readConfig) recordFileMetaContinuation(br *boundedReader) error {
+	head := make([]byte, 4)
+	n, err := io.ReadFull(br.r, head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	head = head[:n]
+	if n >= 2 && head[0] == 0x02 && head[1] == 0x00 {
+		var element uint16
+		if n == 4 {
+			element = binary.LittleEndian.Uint16(head[2:4])
+		}
+		c.recordTagOrderViolation(NewTag(fileMetaGroup, element))
+	}
+	pr := &prefixReader{prefix: head, r: br.r, ln: br.ln}
+	br.r = pr
+	if br.ln != nil {
+		br.ln = pr
+	}
+	return nil
+}
+
+// prefixReader returns prefix and then reads from r. When r's remaining length is
+// knowable (ln non-nil) Len counts the prefix too.
+type prefixReader struct {
+	prefix []byte
+	r      io.Reader
+	ln     lener
+}
+
+func (p *prefixReader) Read(b []byte) (int, error) {
+	if len(p.prefix) > 0 {
+		n := copy(b, p.prefix)
+		p.prefix = p.prefix[n:]
+		return n, nil
+	}
+	return p.r.Read(b)
+}
+
+func (p *prefixReader) Len() int { return len(p.prefix) + p.ln.Len() }

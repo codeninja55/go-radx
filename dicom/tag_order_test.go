@@ -204,3 +204,70 @@ func TestWithTagOrderViolationsCoversFileMeta(t *testing.T) {
 		})
 	}
 }
+
+// A parser that reads group 0002 until the group changes looks at the bytes after the
+// declared File Meta group as they are on the wire: still deflated, and in Little Endian
+// order whatever the transfer syntax. If they start 02 00 it reads more File Meta.
+func TestWithTagOrderViolationsChecksRawBytesAfterFileMeta(t *testing.T) {
+	sopClass := uiElement(tagMediaStorageSOPClass, "1.2.3")
+	sopInst := uiElement(tagMediaStorageSOPInst, "1.2.3.4")
+	meta := func(ts TransferSyntax) []byte {
+		return bytes.Join([][]byte{sopClass, sopInst, uiElement(tagTransferSyntax, string(ts))}, nil)
+	}
+	inflated := uiElement(TagSOPInstanceUID, "1.2.3.4")
+
+	// A fixed-Huffman block holding only end-of-block is the bytes 02 00; a stored block
+	// carrying the data set follows it.
+	n := uint16(len(inflated))
+	startsWith0200 := slices.Concat([]byte{0x02, 0x00},
+		[]byte{byte(n), byte(n >> 8), byte(^n), byte(^n >> 8)}, inflated,
+		[]byte{0x01, 0x00, 0x00, 0xFF, 0xFF})
+
+	// Explicit VR Big Endian (0200,1000) UI: on the wire 02 00 10 00, which a Little
+	// Endian File Meta parser reads as (0002,0010).
+	bigEndian := []byte{0x02, 0x00, 0x10, 0x00, 'U', 'I', 0x00, 0x04, '1', '.', '2', 0x00}
+
+	tests := []struct {
+		name string
+		ts   TransferSyntax
+		main []byte
+		want []Tag
+	}{
+		{name: "deflate stream starting 02 00", ts: DeflatedExplicitVRLittleEndian, main: startsWith0200,
+			want: []Tag{NewTag(fileMetaGroup, n)}},
+		{name: "ordinary deflate stream", ts: DeflatedExplicitVRLittleEndian, main: deflate(t, inflated)},
+		{name: "big endian group 0x0200 first", ts: ExplicitVRBigEndian, main: bigEndian,
+			want: []Tag{tagTransferSyntax}},
+		{name: "ordinary big endian", ts: ExplicitVRBigEndian,
+			main: []byte{0x00, 0x08, 0x00, 0x18, 'U', 'I', 0x00, 0x04, '1', '.', '2', 0x00}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := part10WithRawGroup(meta(tt.ts), tt.main)
+			var got []Tag
+			if _, err := Read(bytes.NewReader(raw), WithTagOrderViolations(&got)); err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("violations = %v, want %v", got, tt.want)
+			}
+			if _, err := Read(bytes.NewReader(raw)); err != nil {
+				t.Errorf("Read without the option: %v", err)
+			}
+		})
+	}
+}
+
+// The cap counts the tags one read records, not what the caller's slice already holds.
+func TestWithTagOrderViolationsCapCountsOnlyThisRead(t *testing.T) {
+	got := make([]Tag, maxTagOrderViolations)
+	raw := part10WithRawMain(t, bytes.Join([][]byte{
+		uiElement(TagSOPInstanceUID, "1.2.3.4"), uiElement(TagSOPInstanceUID, "1.2.3.4"),
+	}, nil))
+	if _, err := Read(bytes.NewReader(raw), WithTagOrderViolations(&got)); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	if len(got) != maxTagOrderViolations+1 || got[maxTagOrderViolations] != TagSOPInstanceUID {
+		t.Errorf("recorded %v after the %d existing entries, want one (0008,0018)", got[maxTagOrderViolations:], maxTagOrderViolations)
+	}
+}
