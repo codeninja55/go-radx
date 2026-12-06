@@ -476,6 +476,12 @@ supported); an RQ proposing more than the 128-presentation-context limit (PS3.8 
 service-provider-ACSE rejection; and a Called or Calling AE Title field carrying a non-conformant character or an
 over-length value is refused with a service-user rejection naming the bad title (PS3.5 VR AE, PS3.8 Table 9-21).
 
+When every `WithMaxAssociations` slot is in use, the acceptor reads the next A-ASSOCIATE-RQ and answers it with an
+A-ASSOCIATE-RJ: rejected-transient, service-provider (presentation related function) source, local-limit-exceeded
+(PS3.8 Table 9-21). The requestor gets a typed rejection it can retry later, and a rejected association never holds a
+slot. The reject path is bounded too: a peer that sends no A-ASSOCIATE-RQ within the AE's ACSE timeout, or one that
+arrives while the reject path is also at its cap, is closed with no reply.
+
 ## Behaviour and error model
 
 DICOM behaviour in go-radx follows the PRD's honest-failure and hostile-input rules; the conformance-relevant
@@ -506,6 +512,12 @@ guarantees are:
   element or inflated-size limit gets `0xA700` (Out of Resources, PS3.4 Table B.2-1), the handler is not called, and
   the association continues. A message over the message-size limit, or any other message refused at a limit, ends
   the association with an A-ABORT.
+- **A panic in application code does not stop the server.** A panicking `StoreHandler` is answered with `0xC211`
+  (`StatusStoreHandlerPanic`, in the "Cannot understand" range of PS3.4 Table B.2-1) and the association continues. A
+  panic in any other handler, in a C-FIND or C-MOVE match iterator, or in an authorizer or authenticator hook ends only
+  that association with an A-ABORT; a panic in a `tls.Config` callback closes only that connection. `WithErrorHandler`
+  receives each recovered panic as a `*HandlerPanicError`; with no handler set, one log line names the panic value's
+  Go type and the stack, never the value.
 - **Truncation is failure.** A Part 10 reader distinguishes a clean dataset-boundary EOF from a short read mid-value
   and propagates `io.ErrUnexpectedEOF`; a truncated file is never accepted as complete (PRD §9.2). Missing file-meta,
   absent `DICM` magic, or a truncated preamble is an error.
