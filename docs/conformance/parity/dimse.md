@@ -53,21 +53,21 @@ increment).
 
 | Feature | pynetdicom anchor | Status | go-radx evidence | Size | Notes |
 |---|---|---|---|---|---|
-| Request association (SCU) | `AE.associate()` | MET | `AE.Associate` `dimse/association.go:231`; `dimse/association_test.go` | - | Context-driven; per-call `AssociateOption`s |
-| Accept association (SCP) | `AE.start_server()` | MET | `NewServer`/`ListenAndServe` `dimse/server.go:206,230` | - | Blocking under ctx; `Shutdown` `server.go:416` |
-| Release | `Association.release()` | MET | `Association.Release` `dimse/association.go:423` | - | |
-| Abort (send A-ABORT) | `Association.abort()` | MET | `Association.Abort` `dimse/association.go:443` | - | |
-| A-ABORT / A-P-ABORT reception | `evt.EVT_ABORTED` | MET | `AbortedError` mapping `dimse/association.go:534-540`; AA1-AA8 `dimse/dul/action.go:45-49` | - | Surfaced as typed `AssociationError` (user vs provider source) |
-| A-ASSOCIATE-RJ handling | association docs | MET | `AssociationRejected` w/ source+reason `dimse/association.go:529-532` | - | |
+| Request association (SCU) | `AE.associate()` | MET | `AE.Associate` `dimse/association.go:233`; `dimse/association_test.go` | - | Context-driven; per-call `AssociateOption`s |
+| Accept association (SCP) | `AE.start_server()` | MET | `NewServer`/`ListenAndServe` `dimse/server.go` | - | Blocking under ctx; `Shutdown` `dimse/server.go` |
+| Release | `Association.release()` | MET | `Association.Release` `dimse/association.go:426` | - | |
+| Abort (send A-ABORT) | `Association.abort()` | MET | `Association.Abort` `dimse/association.go:446` | - | |
+| A-ABORT / A-P-ABORT reception | `evt.EVT_ABORTED` | MET | `AbortedError` mapping `dimse/association.go:537-543`; AA1-AA8 `dimse/dul/action.go:45-49` | - | Surfaced as typed `AssociationError` (user vs provider source) |
+| A-ASSOCIATE-RJ handling | association docs | MET | `AssociationRejected` w/ source+reason `dimse/association.go:532-535` | - | |
 | Full PS3.8 state machine (Sta1-13) | FSM docs, `EVT_FSM_TRANSITION` | MET | `dimse/dul/state.go:11-23`; `dimse/dul/statemachine_test.go` | - | Includes release-collision Sta9-12 |
 | ARTIM timer | ACSE timeout docs | MET | `dimse/dul/artim.go:12-65`; `dimse/dul/artim_test.go` | - | |
-| Max PDU length negotiation | `maximum_pdu_size` | MET | `WithMaxPDULength` `dimse/ae.go:63`; `MaxPDULength.SendCap` `dimse/presentation.go:19` | - | Unlimited (0) handled, never a literal allocation size |
+| Max PDU length negotiation | `maximum_pdu_size` | MET | `WithMaxPDULength` `dimse/ae.go:77`; `MaxPDULength.SendCap` `dimse/presentation.go:19` | - | Unlimited (0) handled, never a literal allocation size |
 | Presentation-context negotiation | `add_requested_context` | MET | `NewPresentationContext` `dimse/presentation.go:84`; `acse.NegotiateAcceptor` `dimse/acse/negotiate.go:32` | - | Per-context result reasons `ContextResult` `presentation.go:34-40` |
 | Custom/arbitrary abstract syntaxes | private SOP class support | MET | `NewPresentationContext` takes any `dicom.SOPClassUID` `dimse/presentation.go:84` | - | SCP supported-context list is caller-supplied |
 | Preset context lists | `StoragePresentationContexts` etc. | MET | `VerificationContexts`/`StorageContexts`/`QueryRetrieveContexts`/`BasicWorklistContexts`/`ModalityPerformedContexts` `dimse/presets.go:99-145` | - | Curated radiology-first 37-class storage set vs pynetdicom's all-storage list; extensible per row above |
-| Implementation class UID / version name | implementation identity | MET | `WithImplementationClassUID`/`WithImplementationVersionName` `dimse/ae.go:69,75`; read-back `association.go:403,413` | - | |
-| Require called AE title | `require_called_aet` | MET | `WithRequireCalledAETitle` `dimse/server.go:73` | - | |
-| Require calling AE titles | `require_calling_aet` | MET | `WithRequireCallingAETitles` `dimse/server.go:80` | - | Plus `WithAssociationAuthorizer` `server.go:134` (beyond pynetdicom) |
+| Implementation class UID / version name | implementation identity | MET | `WithImplementationClassUID`/`WithImplementationVersionName` `dimse/ae.go:83,89`; read-back `association.go:406,416` | - | |
+| Require called AE title | `require_called_aet` | MET | `WithRequireCalledAETitle` `dimse/server.go` | - | |
+| Require calling AE titles | `require_calling_aet` | MET | `WithRequireCallingAETitles` `dimse/server.go` | - | Plus `WithAssociationAuthorizer` `dimse/server.go` (beyond pynetdicom) |
 | Max concurrent associations | `maximum_associations` | MET | `WithMaxAssociations` `dimse/server.go`; `TestServerMaxAssociationsRefusesBeforeSpawn` `dimse/server_test.go`; `TestServerOverLimitRejectsWithLocalLimitExceeded`, `TestServerOverLimitSilentPeerIsDropped` `dimse/server_limit_test.go` | - | An association over the limit gets an A-ASSOCIATE-RJ (rejected-transient, local-limit-exceeded, PS3.8 Table 9-21) and never holds a slot; a peer that sends no A-ASSOCIATE-RQ, or arrives while the bounded reject path is full, is closed with no reply |
 | AE title validation | `AE(ae_title=...)` validation | MET | `AETitle` type `dimse/aetitle.go`; `dimse/aetitle_test.go` | - | |
 
@@ -75,12 +75,12 @@ increment).
 
 | Feature | pynetdicom anchor | Status | go-radx evidence | Size | Notes |
 |---|---|---|---|---|---|
-| SCP/SCU role selection | `build_role`, `SCP_SCU_RoleSelectionNegotiation` | MET | `WithRoleSelection` `dimse/association.go:216`; `acse.NegotiateRoles` `dimse/acse/negotiate.go:109`; `dimse/role_selection_test.go` | - | Acceptor never grants a role it lacks; observable via `NegotiatedRoles` `association.go:393` |
+| SCP/SCU role selection | `build_role`, `SCP_SCU_RoleSelectionNegotiation` | MET | `WithRoleSelection` `dimse/association.go:218`; `acse.NegotiateRoles` `dimse/acse/negotiate.go:109`; `dimse/role_selection_test.go` | - | Acceptor never grants a role it lacks; observable via `NegotiatedRoles` `association.go:396` |
 | Async operations window | `AsynchronousOperationsWindowNegotiation` | MET | `WithAsyncOps` `dimse/negotiation.go:65`; `NegotiatedAsyncOps` `:121` | - | Acceptor truthfully echoes (1,1); concurrency comes from goroutines, not the async-ops window |
 | SOP class extended negotiation | `SOPClassExtendedNegotiation` | MET | `WithExtendedNegotiation` `dimse/negotiation.go:89`; read-back `:147` | - | Application-information blobs carried verbatim |
 | SOP class common extended | `SOPClassCommonExtendedNegotiation` | MET | `WithCommonExtendedNegotiation` `dimse/negotiation.go:102`; read-back `:157` | - | |
 | User identity, types 1-5 | `UserIdentityNegotiation` | MET | `WithUserIdentity` `dimse/negotiation.go:76`; `UserIdentity` `:27` | - | Username, username+passcode, Kerberos, SAML, JWT |
-| User identity server-side verification | `evt.EVT_USER_ID` handler | MET | `WithAuthenticator` `dimse/server.go:149,592` | - | Callback gets identity + peer addr, returns response or rejection |
+| User identity server-side verification | `evt.EVT_USER_ID` handler | MET | `WithAuthenticator` `dimse/server.go` | - | Callback gets identity + peer addr, returns response or rejection |
 | User identity positive response read-back | `UserIdentityNegotiation` response | MET | `Association.UserIdentityResponse` `dimse/negotiation.go:135` | - | |
 | Acceptor hooks for async-ops / SOP-extended responses | `evt.EVT_ASYNC_OPS`, `evt.EVT_SOP_EXTENDED`, `evt.EVT_SOP_COMMON` | PARTIAL | Fixed acceptor policy: (1,1) echo and verbatim blob echo (`docs/conformance/dimse.md:136-142`) | S | No per-association user hook to compute the acceptor's negotiation response |
 
@@ -93,8 +93,8 @@ service as a whole; the role split is in the notes.
 |---|---|---|---|---|---|
 | Verification | `service_classes/verification...` | MET | SCU `Association.Echo` `dimse/echo.go:29`; SCP `EchoHandler` `dimse/handler.go:33` | - | Both roles; interop-tested (`dimse/integration/interop_test.go`) |
 | Storage | `service_classes/storage_service_class` | MET | SCU `Association.Store` `dimse/store.go:77`; SCP `StoreHandler` `dimse/handler.go:42` | - | Curated 37-class radiology preset `dimse/presets.go:44`; arbitrary classes via custom contexts |
-| Query/Retrieve (Patient/Study Root FIND/MOVE/GET) | `service_classes/query_retrieve...` | MET | SCU `Find`/`Move`/`Get` `dimse/find.go:97`, `dimse/move.go:33`, `dimse/get.go:38`; SCP `FindHandler`/`MoveHandler`/`GetHandler` `dimse/handler.go:59,75,95` | - | C-GET uses same-association role selection (`get.go:373`); sub-op counts `association.go:145`. The additional information models (Patient/Study Only, Composite Instance Root Retrieve, Composite Instance Retrieve Without Bulk Data) are admitted alongside the core Patient/Study Root models with per-model level validation — see the Composite Instance Root row below |
-| Q/R Composite Instance Root retrieve (instance/frame level) | Q/R service class, retrieve models | MET | Models admitted by `moveModels`/`getModels` and the SCP `isMoveModel`/`isGetModel` guards (`dimse/qr_models.go`, `dimse/move.go`, `dimse/get.go`, `dimse/handler.go:411-445`); IMAGE + FRAME levels (`QueryLevelFrame` `dimse/find.go`) with per-model level validation (`validateModelLevel` `dimse/qr_models.go`); loopback `dimse/qr_models_test.go` | - | Composite Instance Root Retrieve MOVE (`1.2.840.10008.5.1.4.1.2.4.2`) and GET (`.4.3`) at IMAGE and FRAME levels (PS3.4 C.6.5); also admits Patient/Study Only (PS3.4 C.6.3) and Composite Instance Retrieve Without Bulk Data GET (PS3.4 C.6.6). SCU preflight + SCP validation reuse the existing C-FIND/C-GET/C-MOVE machinery; frame-selection attributes (Simple/Calculated Frame List, Time Range) are caller-supplied identifier elements |
+| Query/Retrieve (Patient/Study Root FIND/MOVE/GET) | `service_classes/query_retrieve...` | MET | SCU `Find`/`Move`/`Get` `dimse/find.go:97`, `dimse/move.go:33`, `dimse/get.go:38`; SCP `FindHandler`/`MoveHandler`/`GetHandler` `dimse/handler.go:59,75,95` | - | C-GET uses same-association role selection (`get.go:373`); sub-op counts `association.go:147`. The additional information models (Patient/Study Only, Composite Instance Root Retrieve, Composite Instance Retrieve Without Bulk Data) are admitted alongside the core Patient/Study Root models with per-model level validation — see the Composite Instance Root row below |
+| Q/R Composite Instance Root retrieve (instance/frame level) | Q/R service class, retrieve models | MET | Models admitted by `moveModels`/`getModels` and the SCP `isMoveModel`/`isGetModel` guards (`dimse/qr_models.go`, `dimse/move.go`, `dimse/get.go`, `dimse/handler.go`); IMAGE + FRAME levels (`QueryLevelFrame` `dimse/find.go`) with per-model level validation (`validateModelLevel` `dimse/qr_models.go`); loopback `dimse/qr_models_test.go` | - | Composite Instance Root Retrieve MOVE (`1.2.840.10008.5.1.4.1.2.4.2`) and GET (`.4.3`) at IMAGE and FRAME levels (PS3.4 C.6.5); also admits Patient/Study Only (PS3.4 C.6.3) and Composite Instance Retrieve Without Bulk Data GET (PS3.4 C.6.6). SCU preflight + SCP validation reuse the existing C-FIND/C-GET/C-MOVE machinery; frame-selection attributes (Simple/Calculated Frame List, Time Range) are caller-supplied identifier elements |
 | Basic Worklist Management (MWL) | `service_classes/basic_worklist_service_class` | MET | SCU `Association.FindWorklist` `dimse/find_worklist.go:37`; SCP via `findModels` incl. MWL `dimse/find.go:245-249` | - | Flat model, Q/R level suppressed (PS3.4 K.6.1.2.1); dcm4chee live leg skips pending archive MWL config |
 | Modality Performed Procedure Step | `service_classes/modality_performed_procedure_step` | MET | SCU `MPPS.Create`/`MPPS.Set` `dimse/mpps.go:81,169`; SCP `MPPSProvider` (`NCreateHandler`/`NSetHandler`) `dimse/mpps_scp.go`; `dimse/mpps_test.go`, `dimse/mpps_scp_test.go`; interop `dimse/integration/mpps_interop_test.go` | - | Core N-CREATE/N-SET both roles; SCP enforces mandatory attrs + IN PROGRESS→final transition (pynetdicom MPPS SCP parity). MPPS Retrieve (N-GET) and Notification (N-EVENT-REPORT) SOP classes still absent (NOT-MET top-gap A2) |
 | Storage Commitment (Push Model) | `service_classes/storage_commitment` | MET | SCU `StorageCommitment.Request` `dimse/stgcommit.go:170`; separate-association `CommitmentReceiver.ServeConn` `:365`; SCP `StorageCommitmentProvider` (`NActionHandler`+`NActionReporter`) `dimse/stgcommit_scp.go`; `dimse/stgcommit_test.go`, `dimse/stgcommit_scp_test.go` | - | Both roles. SCP commits per a `CommitmentDecider` hook, then reports success/partial-failure via same-association N-EVENT-REPORT; failed instances surface as typed failure `stgcommit.go:118`. Separate-association report leg (SCP opening a new association) deferred |
@@ -110,7 +110,7 @@ service as a whole; the role split is in the notes.
 | Defined Procedure Protocol Q/R | `service_classes/defined_procedure...` | NOT-MET | As above | M | |
 | Protocol Approval Q/R | `service_classes/protocol_approval...` | NOT-MET | As above | M | |
 | Inventory Q/R | `service_classes/inventory...` | NOT-MET | As above | M | New in pynetdicom 3.x |
-| Non-Patient Object Storage | `service_classes/non_patient_service_class` | PARTIAL | Generic C-STORE SCP validates affected-vs-negotiated only (`validateStoreContext` `dimse/handler.go:329`); classes addable via `NewPresentationContext` | S | Works mechanically with custom contexts; not preset or declared in conformance |
+| Non-Patient Object Storage | `service_classes/non_patient_service_class` | PARTIAL | Generic C-STORE SCP validates affected-vs-negotiated only (`validateStoreContext` `dimse/handler.go`); classes addable via `NewPresentationContext` | S | Works mechanically with custom contexts; not preset or declared in conformance |
 | Instance Availability Notification | `service_classes/instance_availability...` | NOT-MET | No generic N-CREATE entry point (`MPPS.Create` is service-scoped, `dimse/mpps.go:81`) | M | |
 | Media Creation Management | `service_classes/media_creation` | NOT-MET | No media-creation symbols | L | Needs N-CREATE/N-ACTION/N-GET both roles |
 | Application Event Logging | `service_classes/application_event` | NOT-MET | No symbols | M | N-ACTION-based |
@@ -126,13 +126,13 @@ service as a whole; the role split is in the notes.
 | C-STORE move-originator fields | `originator_aet`, `originator_id` | MET | `WithMoveOriginator` `dimse/store.go:55`; propagated by move SCP `dimse/move_scp.go:148-150` | - | |
 | C-FIND (SCU + SCP), streaming pending responses | `send_c_find` iterator, `evt.EVT_C_FIND` yield | MET | `Find` streaming `dimse/find.go:97`; SCP iterator drain `dimse/find_scp.go` | - | Go iterator/callback model judged equivalent to pynetdicom's generator yield |
 | C-GET (SCU + SCP) with same-association sub-ops | `send_c_get` + storage handlers | MET | `Get` `dimse/get.go:38` (requires granted Storage SCP role `:373`); SCP `dimse/get_scp.go` | - | Partial failure surfaces as Warning/Failure, never Success |
-| C-MOVE (SCU + SCP) with destination resolution | `send_c_move`, `evt.EVT_C_MOVE` (yield destination) | MET | `Move` `dimse/move.go:33`; `WithMoveDestinations` `dimse/server.go:92`; sub-op store loop `dimse/move_scp.go:148` | - | Destination map is the Go equivalent of the handler-yielded (addr, port) |
+| C-MOVE (SCU + SCP) with destination resolution | `send_c_move`, `evt.EVT_C_MOVE` (yield destination) | MET | `Move` `dimse/move.go:33`; `WithMoveDestinations` `dimse/server.go`; sub-op store loop `dimse/move_scp.go:148` | - | Destination map is the Go equivalent of the handler-yielded (addr, port) |
 | C-CANCEL send (SCU) | `Association.send_c_cancel` | MET | `Association.Cancel` `dimse/find.go:351`; auto-cancel on ctx `find.go:291` | - | |
-| C-CANCEL honored by C-FIND SCP | `evt.is_cancelled` | MET | Cancel watcher `dimse/find_scp.go:59-93,126-150`; 0xFE00 terminal RSP | - | |
-| C-CANCEL honored by C-GET SCP | `evt.is_cancelled` | MET | Interleaved C-CANCEL check `dimse/get_scp.go:97-99,196` | - | Terminal Cancel status carries accumulated sub-op counts |
+| C-CANCEL honored by C-FIND SCP | `evt.is_cancelled` | MET | Cancel watcher `dimse/find_scp.go`; 0xFE00 terminal RSP | - | |
+| C-CANCEL honored by C-GET SCP | `evt.is_cancelled` | MET | Interleaved C-CANCEL check `dimse/get_scp.go:105-107,205` | - | Terminal Cancel status carries accumulated sub-op counts |
 | C-CANCEL honored by C-MOVE SCP | `evt.is_cancelled` | MET | C-FIND cancel watcher reused in the sub-operation loop `dimse/move_scp.go:120,136-144`; terminal `StatusMoveCancel` w/ accumulated counts; `TestServeMoveTerminalCancelOnInboundCancel` `dimse/move_scp_test.go:686` | - | PS3.4 C.4.2.3 |
-| C-CANCEL outside an in-flight operation ignored | PS3.7 §9.3.2.3 behavior | MET | Silent drop at top-level dispatch `dimse/dispatch.go:229-237` | - | |
-| Message ID management | `msg_id` parameters | MET | `nextMessageID` `dimse/association.go:95`; `WithStoreMessageID` `dimse/store.go:44` | - | |
+| C-CANCEL outside an in-flight operation ignored | PS3.7 §9.3.2.3 behavior | MET | Silent drop at top-level dispatch (`dispatchMessage`, `CommandCCancelRQ` arm) `dimse/dispatch.go` | - | |
+| Message ID management | `msg_id` parameters | MET | `nextMessageID` `dimse/association.go:97`; `WithStoreMessageID` `dimse/store.go:44` | - | |
 
 ## DIMSE-N primitives
 
@@ -156,7 +156,7 @@ functional options. Equivalence is judged on capability, not shape.
 |---|---|---|---|---|---|
 | Service intervention handlers (C-services) | `evt.EVT_C_ECHO/STORE/FIND/GET/MOVE` | MET | `EchoHandler`/`StoreHandler`/`FindHandler`/`MoveHandler`/`GetHandler` `dimse/handler.go:33-113`; capability-checked dispatch `dimse/dispatch.go` | - | Missing capability refused with a proper status, not a crash |
 | Per-event context info (calling/called AE, msg ID, SOP class) | `event.assoc`, `event.request` attrs | MET | `OpInfo` `dimse/handler.go:17` threaded into every handler call | - | |
-| User identity intervention | `evt.EVT_USER_ID` | MET | `WithAuthenticator` `dimse/server.go:149` | - | Counted once here; also rowed under negotiation |
+| User identity intervention | `evt.EVT_USER_ID` | MET | `WithAuthenticator` `dimse/server.go` | - | Counted once here; also rowed under negotiation |
 | Negotiation intervention (async ops / SOP extended / common) | `evt.EVT_ASYNC_OPS`, `EVT_SOP_EXTENDED`, `EVT_SOP_COMMON` | PARTIAL | Fixed acceptor policy (see negotiation table) | S | |
 | Notification events (~17: requested/accepted/established/ rejected/released/aborted, conn open/close, PDU/DIMSE/ACSE sent/recv, FSM transition) | `evt` notification events | NOT-MET | No notification-event system; the one server hook is the fault reporter `WithErrorHandler` `dimse/server.go` (`TestServerErrorHandlerPanicIsContained` `dimse/server_fault_report_test.go`) | M | SCU side surfaces outcomes as typed errors; SCP side reports faults (undecodable data sets, protocol faults, recovered handler panics) through `WithErrorHandler`, but has no per-event notification for any of the ~17 events |
 | Runtime handler bind/unbind | `assoc.bind()`/`unbind()` | N-A | - | - | Python-idiom dynamic dispatch; Go's static interfaces are the deliberate equivalent |
@@ -166,14 +166,14 @@ functional options. Equivalence is judged on capability, not shape.
 
 | Feature | pynetdicom anchor | Status | go-radx evidence | Size | Notes |
 |---|---|---|---|---|---|
-| TLS for requestor (client) | `tls_args` / `ssl_context` | MET | `WithTLS` `dimse/ae.go:79-101`; dial path `association.go:308`; `dimse/tls_test.go` | - | TLS 1.2 floor enforced; verification on by default |
-| TLS for acceptor (server) | `ServerSocket` ssl_context | MET | Same `WithTLS` applied to listener (`dimse/ae.go:90` doc + `server.go`) | - | mTLS via `ClientAuth`+`ClientCAs` on the caller's config |
-| ACSE timeout | `AE.acse_timeout` | MET | `WithACSETimeout` `dimse/ae.go:42`; `acseContext` `association.go:363` | - | |
-| DIMSE timeout | `AE.dimse_timeout` | MET | `WithDIMSETimeout` `dimse/ae.go:47`; `dimseContext` `association.go:292` | - | |
-| Network timeout | `AE.network_timeout` | MET | `WithNetworkTimeout` `dimse/ae.go:52` | - | |
-| TCP connection timeout | `AE.connection_timeout` | MET | `WithConnectionTimeout` `dimse/ae.go:57` | - | |
-| Bind address / port selection | `start_server(("addr", port))` | MET | `ListenAndServe(ctx, addr)` `dimse/server.go:230`; `Addr()` `:473` | - | |
-| Graceful shutdown | `ServerSocket.shutdown()` | MET | `Server.Shutdown` `dimse/server.go:416` | - | Context cancellation also tears down |
+| TLS for requestor (client) | `tls_args` / `ssl_context` | MET | `WithTLS` `dimse/ae.go:93-115`; dial path `association.go:311`; `dimse/tls_test.go` | - | TLS 1.2 floor enforced; verification on by default |
+| TLS for acceptor (server) | `ServerSocket` ssl_context | MET | Same `WithTLS` applied to listener (`dimse/ae.go:104` doc + `server.go`) | - | mTLS via `ClientAuth`+`ClientCAs` on the caller's config |
+| ACSE timeout | `AE.acse_timeout` | MET | `WithACSETimeout` `dimse/ae.go:56`; `acseContext` `association.go:366` | - | |
+| DIMSE timeout | `AE.dimse_timeout` | MET | `WithDIMSETimeout` `dimse/ae.go:61`; `dimseContext` `association.go:295` | - | |
+| Network timeout | `AE.network_timeout` | MET | `WithNetworkTimeout` `dimse/ae.go:66` | - | |
+| TCP connection timeout | `AE.connection_timeout` | MET | `WithConnectionTimeout` `dimse/ae.go:71` | - | |
+| Bind address / port selection | `start_server(("addr", port))` | MET | `ListenAndServe(ctx, addr)` `dimse/server.go`; `Addr()` `:473` | - | |
+| Graceful shutdown | `ServerSocket.shutdown()` | MET | `Server.Shutdown` `dimse/server.go` | - | Context cancellation also tears down |
 | Hostile-input PDU hardening | (pynetdicom has no fuzz suite documented) | MET | 9 fuzz targets across `dimse/pdu/associate_fuzz_test.go`, `negotiation_fuzz_test.go`, `role_selection_fuzz_test.go`, `fuzz_test.go`; bounded reader `dimse/pdu/bounded_reader.go`; receive limits `WithMaxElementLen`/`WithMaxMessageBytes`/`WithMaxInflatedBytes` `dimse/ae.go:134,161,176` (`TestServerHonoursReceiveLimits`, `TestAssociationHonoursReceiveLimits` `dimse/limits_test.go`) | - | go-radx exceeds the floor here. The three receive limits bound every message the AE receives, as server and as requestor |
 
 ## Bundled applications (cross-reference to the CLI audit, A6)

@@ -50,13 +50,13 @@ baselines.
 | Read compressed Part 10 with dataset retained | `dcmread` (any TS) | MET | dicom/dataset_codec.go:readDataSet (encapsulated branch); encapsulated_io_test.go TestReadEncapsulatedFixtureRetainsDataSet | - | The (7FE0,0010) fragment stream is retained verbatim, undecoded; unrecognised/private syntaxes stay rejected fail-closed |
 | Write Part 10 (uncompressed TS) | `dcmwrite` / `Dataset.save_as` | MET | dicom/reader_writer.go:Write, WriteFile; dicom/dataset_writefile.go:9; group_length_test.go TestGroupLengthIsRecomputedOnWrite, TestGroupLengthInsideSequenceItemIsRecomputed, TestStaleGroupLengthIsReplacedWithTheCorrectCount | - | Encode-to-buffer first so errors surface before bytes hit the writer. A retired Group Length (gggg,0000) in group 0008 or above is recomputed from its group as encoded (PS3.5 §7.2) |
 | Write compressed Part 10 (encapsulated pixel data) | `dcmwrite` with compressed TS | MET | dicom/dataset_codec.go:writeEncapsulatedElement; encapsulated_io_test.go TestEncapsulatedFixtureMainDataSetByteIdentical | - | Undefined-length element with Basic Offset Table (PS3.5 A.4); byte-identical round-trip on the compressed fixtures |
-| Deflated Explicit VR LE read/write | Deflated TS support | MET | dicom/reader_writer.go:44-52,107-116; dicom/deflate_bomb_test.go | - | Inflate cap defends against decompression bombs (`WithMaxInflatedBytes`) |
-| Stop before pixel data | `stop_before_pixels` | MET | dicom/file.go:98 WithStopAtPixelData; dicom/dataset_codec_test.go:114 | - | |
+| Deflated Explicit VR LE read/write | Deflated TS support | MET | dicom/reader_writer.go:83 read, :169 Write (Deflated branches); dicom/deflate_bomb_test.go | - | Inflate cap defends against decompression bombs (`WithMaxInflatedBytes`) |
+| Stop before pixel data | `stop_before_pixels` | MET | dicom/file.go:182 WithStopAtPixelData; dicom/dataset_codec_test.go:114 | - | |
 | Deferred loading of large elements | `defer_size` | MET | dicom/file.go WithDeferredValues; dicom/deferred.go DeferredValue.Load; deferred_test.go TestReadFileDefersLargeValues, TestDeferredRoundTripByteIdentical; deferred_hostile_test.go | - | ReadFile-only (the path is re-opened on demand); Read/DecodeDataSet and deflated TS reject the option fail-closed; loads re-validate the recorded window (typed *DeferredLoadError) |
 | Selective-tag read | `specific_tags` | NOT-MET | no equivalent option in dicom/file.go readConfig | S | |
 | Read without preamble / missing file meta | `force=True` | PARTIAL | dicom/dataset_stream.go:43 DecodeDataSet(r, ts) | S | Bare datasets readable when the caller supplies the TS; no preamble-less sniffing |
 | Bare dataset stream encode/decode | `read_dataset` internals | MET | dicom/dataset_stream.go:17 EncodeDataSet, :43 DecodeDataSet; dataset_stream_test.go | - | |
-| File meta generation and repair | `FileMetaDataset` / `fix_meta_info` | MET | dicom/file_meta.go:46 readFileMeta; dicom/file_meta_write.go:64 buildFileMetaGroup | - | Auto-supplies (0002,0001), recomputes group length, validates UIDs |
+| File meta generation and repair | `FileMetaDataset` / `fix_meta_info` | MET | dicom/file_meta.go:50 readFileMeta; dicom/file_meta_write.go:64 buildFileMetaGroup | - | Auto-supplies (0002,0001), recomputes group length, validates UIDs |
 
 go-radx extras with no pydicom equivalent: bounded hostile-input reading (`WithMaxElementLen`,
 `WithMaxSequenceDepth`, `WithMaxInflatedBytes` in dicom/file.go) and the truncation-is-failure contract
@@ -70,10 +70,10 @@ TestReadFileDeclaredLengthBoundsAllocation).
 
 | Feature | pydicom anchor | Status | go-radx evidence | Size | Notes |
 |---------|---------------|--------|------------------|------|-------|
-| Element get/set/delete by tag | `Dataset.__getitem__` etc. | MET | dicom/dataset.go:34 Get, :40 Set, :49 Delete; dataset_test.go | - | |
+| Element get/set/delete by tag | `Dataset.__getitem__` etc. | MET | dicom/dataset.go:34 Get, :40 Set, :64 Delete; dataset_test.go | - | |
 | Keyword-to-tag lookup | keyword attribute access | MET | dicom/dictionary.go:26 Lookup, :51 LookupKeyword; dictionary_test.go | - | Go-idiomatic: lookup then typed getter, not dynamic attributes |
-| Typed value accessors | `DataElement.value` typing | MET | dicom/dataset.go:96-196 GetString/GetInt/GetDecimal/GetUID/GetSequence/GetPersonName | - | |
-| Top-level iteration in tag order | `iter(Dataset)` | MET | dicom/dataset.go:63 All | - | |
+| Typed value accessors | `DataElement.value` typing | MET | dicom/dataset.go:111-225 GetString/GetInt/GetDecimal/GetUID/GetSequence/GetPersonName | - | |
+| Top-level iteration in tag order | `iter(Dataset)` | MET | dicom/dataset.go:78 All | - | |
 | Recursive iteration into sequences | `Dataset.iterall` | NOT-MET | only the internal walker dicom/deidentify_walk.go:52 | S | Export a recursive walk |
 | Sequences (defined/undefined length, nesting, depth cap) | `Sequence` | MET | dicom/sequence.go, sequence_codec.go; sequence_test.go, sequence_regression_test.go; un_sequence_test.go TestUNUndefinedLengthIsImplicitVRSequence, TestUNUndefinedLengthInsideDefinedLengthItem, TestUNUndefinedLengthWithExplicitVRItemsNamesElement | - | Original defined/undefined-length form preserved on write. A VR UN element of undefined length is parsed as an Implicit VR LE sequence (PS3.5 §6.2.2) and written back with its UN header; a value field not readable that way is a typed `*ValueError` |
 | Private element parse and round-trip | private elements | MET | dicom/tag.go:26 IsPrivate, :29 IsPrivateCreator; generic element path; tag_test.go | - | Parsed and written generically, no semantic claim |
@@ -81,7 +81,7 @@ TestReadFileDeclaredLengthBoundsAllocation).
 | Private-creator dictionaries | pydicom private dicts | PARTIAL | dicom/private_dict.go:PrivateTagInfo, LookupPrivate, PrivateBlock.Lookup; private_block_test.go:TestPrivateDictLookup | M | Lookup mechanism complete; seed minimal and attributed (pydicom "ACME 3.1" illustrative creator). Vendor catalogues deferred to a gdcmPrivateDict.xml generator (TODO in private_dict.go); no such source vendored, so vendor tag meanings are not invented |
 | Remove all private tags standalone | `Dataset.remove_private_tags` | PARTIAL | dicom/deidentify_walk.go:194 (inside Deidentify only) | S | Available only via the de-identification profile |
 | DICOM JSON model (PS3.18) to/from | `Dataset.to_json` / `from_json` | MET | dicomweb/json.go:87 MarshalJSON, :516 UnmarshalJSON; dicomweb/json_test.go | - | Includes BulkDataURI threshold/resolver options (bulk data handler equivalent) |
-| Dataset deep copy | `copy.deepcopy` | MET | dicom/dataset.go:197 Clone | - | |
+| Dataset deep copy | `copy.deepcopy` | MET | dicom/dataset.go:226 Clone | - | |
 | Tag-range slicing | `ds[0x00100000:0x00110000]` | N-A | iterate All() and filter on Tag.Group() | - | Pythonic slice sugar |
 | Dynamic attribute access / `dir()` | `ds.PatientName` | N-A | typed getters by Tag constant (dicom/tag_values.go) | - | Go has no dynamic attributes; tag constants are generated for the full dictionary |
 
@@ -94,8 +94,8 @@ TestReadFileDeclaredLengthBoundsAllocation).
 | DA/TM/DT typed parsing incl. timezone offsets | `valuerep.DA/TM/DT` | MET | dicom/date.go:38 ParseDA, time.go:50 ParseTM, datetime_dt.go:50 ParseDT; tests per file | - | Strict by default; `WithLenientDates` opts into partial DA forms |
 | Decimal String handling | `valuerep.DS`, `use_DS_decimal` | MET | dicom/decimal.go:26 ParseDecimal, :40 ParseDecimalLexical, :82 Decimal.IsValid; validate.go Decimals.Validate, DataSet.ValidateValues; decimal_test.go; numeric_string_test.go TestReadAcceptsPaddedNumericStrings, TestReadKeepsNonConformantNumericStrings, TestNonConformantNumericStringHasNoTypedValue, TestValidateValuesReachesSequenceItems | - | Always lossless; no float/decimal mode switch needed. Leading and trailing spaces (PS3.5 Table 6.2-1) and an empty value in a multi-valued field (PS3.5 §6.4) are accepted; a value that breaks the lexical rules is kept as text, has no numeric value, and is reported by `ValidateValues` instead of failing the read |
 | Integer String values | `valuerep.IS` | MET | dicom/dataset.go:148 GetInt; value.go:86 NewInts; numeric_string_test.go TestReadAcceptsPaddedNumericStrings, TestReadKeepsNonConformantNumericStrings (IS cases) | - | Same read and validation rules as DS |
-| Attribute Tag (AT) values | AT VR | MET | dicom/value.go:193 NewTags; value_test.go | - | |
-| Bulk byte values (OB/OW/OD/OF/OL/OV) | bytes values | MET | dicom/value.go:217 NewBytes; value_codec_test.go | - | |
+| Attribute Tag (AT) values | AT VR | MET | dicom/value.go:203 NewTags; value_test.go | - | |
+| Bulk byte values (OB/OW/OD/OF/OL/OV) | bytes values | MET | dicom/value.go:230 NewBytes; value_codec_test.go | - | |
 
 ## Pixel data: decode, encode, and transforms
 
