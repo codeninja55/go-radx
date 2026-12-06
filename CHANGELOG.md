@@ -24,7 +24,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `dicomweb.InstanceStoreBackend` is an optional STOW-RS server backend interface that receives each posted
   `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
   the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
-  only `StoreBackend` are unaffected. (#164)
+  only `StoreBackend` are unaffected. The server refuses one posted instance with Failure Reason 0xC000, and still
+  stores the others in the request, when two DICOM parsers could read it as different objects: a repeated or
+  out-of-order tag in the File Meta group or the top-level data set, a File Meta group whose end is ambiguous, a
+  File Meta that names another instance than the data set, or a SOP Class, SOP Instance or Study Instance UID that
+  holds more than one value. The new read option `dicom.WithTagOrderViolations` reports the repeated, out-of-order
+  and misplaced tags of a read without changing what the read returns. (#164)
 - The user-facing CLI reference (`docs/reference/cli.md`, `servers.md`) now documents `radx transcode`,
   `compose`, `render`, the DIMSE TLS flag group, and `serve dimse`, and the corrected served-FHIR-interaction
   lists (update/patch/delete, search depth, batch). (#158)
