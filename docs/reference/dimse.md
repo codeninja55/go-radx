@@ -181,6 +181,7 @@ const (
 	StatusStoreOutOfResources  Status = /* 0xA700, ServiceClassStorage */
 	StatusStoreDataSetMismatch Status = /* 0xA900, ServiceClassStorage */
 	StatusStoreCannotUnderstand Status = /* 0xC000, ServiceClassStorage */
+	StatusStoreDecodeFailure    Status = /* 0xC210, ServiceClassStorage: data set could not be decoded */
 
 	// Query/Retrieve FIND
 	StatusFindPending Status = /* 0xFF00, ServiceClassFind */
@@ -306,11 +307,14 @@ type ServerErrorInfo struct {
 The Server answers inbound faults on the wire as follows:
 
 - A C-STORE whose command set decodes but whose data set does not decode with the negotiated transfer syntax gets a
-  C-STORE-RSP with status `0xC000` ("Error: Cannot understand", PS3.4 Table B.2-1). The handler is not called. The
-  association stays open for further operations.
+  C-STORE-RSP with status `0xC210` (`StatusStoreDecodeFailure`, in the "Error: Cannot understand" range of PS3.4
+  Table B.2-1; pynetdicom uses the same code for this case). The handler is not called. The association stays open for
+  further operations.
 - Any other message the Server cannot process gets an A-ABORT (PS3.8 §9.3.8, service-user source) before the transport
   closes. This includes an undecodable data set on a command other than C-STORE. When the DUL layer detects the fault
-  (a malformed or unexpected PDU), it has already sent a provider A-ABORT, and the Server sends no second one.
+  (a malformed or unexpected PDU), it has already sent a provider A-ABORT, and the Server sends no second one. The
+  A-ABORT write is bounded by the AE's network timeout, or by 2 seconds when that timeout is 0, so a peer that has
+  stopped reading cannot hold the association.
 
 `WithErrorHandler` lets the embedding application see these faults:
 
@@ -321,7 +325,10 @@ The Server answers inbound faults on the wire as follows:
   as a protocol fault. Do not count every reported error as a refused instance.
 
 The handler does not receive negotiation failures, idle timeouts, a peer A-ABORT or release, an orderly close, or
-Shutdown. It runs on the association's goroutine and must be safe for concurrent use.
+Shutdown. It runs on the association's goroutine and must be safe for concurrent use. A panic inside the handler is
+recovered: the association carries on, and one line naming the panic value's Go type (never the value) and the stack
+goes to the standard library logger. No call to the handler starts after `Shutdown` has returned, even when its deadline
+expired with associations still running.
 
 ```go
 srv := dimse.NewServer(ae, dimse.StorageContexts(), h,
