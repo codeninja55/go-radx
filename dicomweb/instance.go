@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/codeninja55/go-radx/dicom"
 )
@@ -43,6 +44,107 @@ func encodeInstance(ds *dicom.DataSet, ts dicom.TransferSyntax) ([]byte, error) 
 	return buf.Bytes(), nil
 }
 
+// encodeFile renders f as a complete Part 10 application/dicom object in its own transfer
+// syntax, so a file read in an encapsulated transfer syntax keeps its fragment stream. A nil
+// Meta or an empty transfer syntax selects the default. The File Meta SOP Class and SOP
+// Instance UIDs are taken from the data set when empty and must match it otherwise: an
+// object whose File Meta names a different instance than its content would be indexed
+// under the wrong identity. Native pixel data under an encapsulated transfer syntax is
+// rejected: the origin would receive a compressed object holding uncompressed pixels.
+// f is not modified.
+func encodeFile(f *dicom.File) ([]byte, error) {
+	if f == nil {
+		return nil, fmt.Errorf("%w: file is nil", ErrInvalidResource)
+	}
+	if err := requireSOPIdentity(f.DataSet); err != nil {
+		return nil, err
+	}
+	if err := requireFileMetaMatchesDataSet(f); err != nil {
+		return nil, err
+	}
+	sopClass, _ := f.DataSet.GetString(dicom.TagSOPClassUID)
+	sopInstance, _ := f.DataSet.GetString(dicom.TagSOPInstanceUID)
+
+	var meta dicom.FileMeta
+	if f.Meta != nil {
+		meta = *f.Meta
+	}
+	if meta.MediaStorageSOPClassUID == "" {
+		meta.MediaStorageSOPClassUID = dicom.SOPClassUID(sopClass)
+	}
+	if meta.MediaStorageSOPInstanceUID == "" {
+		meta.MediaStorageSOPInstanceUID = dicom.SOPInstanceUID(sopInstance)
+	}
+	if meta.TransferSyntaxUID == "" {
+		meta.TransferSyntaxUID = defaultStorageTransferSyntax
+	}
+	if err := requireEncapsulatedPixelData(f.DataSet, meta.TransferSyntaxUID); err != nil {
+		return nil, err
+	}
+
+	var buf bytes.Buffer
+	if err := dicom.Write(&buf, &dicom.File{Preamble: f.Preamble, Meta: &meta, DataSet: f.DataSet}); err != nil {
+		return nil, fmt.Errorf("dicomweb: encode application/dicom part: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// requireFileMetaMatchesDataSet rejects a file whose File Meta SOP Class UID (0002,0002) or
+// SOP Instance UID (0002,0003) names a different object than the data set's (0008,0016) or
+// (0008,0018). Trailing SPACE and NUL are ignored on both sides: PS3.5 §6.2 pads UI with
+// NUL, writers that pad with a space are common, and the reader keeps a trailing space. An
+// empty File Meta UID contradicts nothing. A nil file, Meta or DataSet returns nil; the
+// caller checks those. The error names tags only, never a UID.
+func requireFileMetaMatchesDataSet(f *dicom.File) error {
+	if f == nil || f.Meta == nil || f.DataSet == nil {
+		return nil
+	}
+	if uidContradicts(string(f.Meta.MediaStorageSOPClassUID), f.DataSet, dicom.TagSOPClassUID) {
+		return fmt.Errorf("%w: File Meta SOP Class UID (0002,0002) differs from the data set's (0008,0016)", ErrInvalidResource)
+	}
+	if uidContradicts(string(f.Meta.MediaStorageSOPInstanceUID), f.DataSet, dicom.TagSOPInstanceUID) {
+		return fmt.Errorf("%w: File Meta SOP Instance UID (0002,0003) differs from the data set's (0008,0018)", ErrInvalidResource)
+	}
+	return nil
+}
+
+func uidContradicts(metaUID string, ds *dicom.DataSet, t dicom.Tag) bool {
+	m := strings.TrimRight(metaUID, " \x00")
+	if m == "" {
+		return false
+	}
+	v, _ := ds.GetString(t)
+	return m != strings.TrimRight(v, " \x00")
+}
+
+// requireEncapsulatedPixelData rejects a data set whose Pixel Data (7FE0,0010) is native when
+// ts is an encapsulated (compressed) transfer syntax. dicom.Write refuses the reverse but
+// would emit this one as a compressed object holding uncompressed pixels. A data set with no
+// Pixel Data is accepted under any transfer syntax.
+func requireEncapsulatedPixelData(ds *dicom.DataSet, ts dicom.TransferSyntax) error {
+	if !ts.IsEncapsulated() {
+		return nil
+	}
+	e, ok := ds.Get(dicom.TagPixelData)
+	if !ok || dicom.IsEncapsulatedValue(e.Value) {
+		return nil
+	}
+	return fmt.Errorf("%w: transfer syntax %s is encapsulated but Pixel Data (7FE0,0010) is native",
+		ErrInvalidResource, ts.Name())
+}
+
+// part10PrefixOffset is where the "DICM" prefix follows the 128-byte preamble (PS3.10 §7.1).
+const part10PrefixOffset = 128
+
+// requirePart10Prefix rejects bytes that do not start with the Part 10 preamble and "DICM"
+// prefix. It reads nothing past the prefix, so the object is never decoded.
+func requirePart10Prefix(object []byte) error {
+	if len(object) < part10PrefixOffset+4 || string(object[part10PrefixOffset:part10PrefixOffset+4]) != "DICM" {
+		return fmt.Errorf("%w: object is not a Part 10 file (no DICM prefix)", ErrInvalidResource)
+	}
+	return nil
+}
+
 // encodeRetrievedInstance renders a retrieved instance as a Part-10 application/dicom object
 // for a WADO-RS response, honouring the transfer-syntax decision. The decision is taken to be
 // acceptable; the caller has already answered 406 otherwise.
@@ -78,25 +180,6 @@ func requireSOPIdentity(ds *dicom.DataSet) error {
 	}
 	if v, ok := ds.GetString(dicom.TagSOPInstanceUID); !ok || v == "" {
 		return fmt.Errorf("%w: instance has no SOP Instance UID (0008,0018)", ErrInvalidResource)
-	}
-	return nil
-}
-
-// requireFileMetaMatchesDataSet rejects a file whose File Meta SOP Class or SOP Instance UID
-// is present and differs from the data set's (0008,0016) or (0008,0018). A File Meta that
-// omits either UID contradicts nothing and is accepted. The error names the elements, never
-// a UID.
-func requireFileMetaMatchesDataSet(f *dicom.File) error {
-	if f == nil || f.Meta == nil || f.DataSet == nil {
-		return nil
-	}
-	sopClass, _ := f.DataSet.GetString(dicom.TagSOPClassUID)
-	sopInstance, _ := f.DataSet.GetString(dicom.TagSOPInstanceUID)
-	if got := string(f.Meta.MediaStorageSOPClassUID); got != "" && got != sopClass {
-		return fmt.Errorf("%w: File Meta SOP Class UID (0002,0002) differs from the data set's (0008,0016)", ErrInvalidResource)
-	}
-	if got := string(f.Meta.MediaStorageSOPInstanceUID); got != "" && got != sopInstance {
-		return fmt.Errorf("%w: File Meta SOP Instance UID (0002,0003) differs from the data set's (0008,0018)", ErrInvalidResource)
 	}
 	return nil
 }

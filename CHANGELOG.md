@@ -16,6 +16,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
   the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
   only `StoreBackend` are unaffected. (#164)
+- `dicomweb.Client.StoreFiles` / `StoreFilesToStudy` post `*dicom.File` values over STOW-RS, each encoded in its
+  own File Meta transfer syntax, so an instance read in a compressed transfer syntax is stored with its fragment
+  stream unchanged; a File Meta that names a different instance than the data set is rejected before anything
+  is sent. `StoreEncoded` / `StoreEncodedToStudy` post pre-encoded Part 10 objects byte for byte. (#161)
 
 - `radx render` exports pixel frames to PNG or PPM through `dicom.RenderFrame` (dcm2pnm family):
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
