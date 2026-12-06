@@ -370,22 +370,29 @@ func (ds *DataSet) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
 func (f *File) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
 
 // AppendOriginalAttributes adds one item to the Original Attributes Sequence (0400,0561), creating the
-// sequence when absent and preserving existing items.
+// sequence when absent and preserving existing items. It rejects an empty Previous: nothing was modified.
 func (ds *DataSet) AppendOriginalAttributes(m OriginalAttributes) error
 
 type OriginalAttributes struct {
     ModifiedAt             time.Time // (0400,0562), required
-    ModifyingSystem        string    // (0400,0563), required
-    Reason                 string    // (0400,0565), required: ReasonCoerce, ReasonCorrect or ReasonConvert
-    SourceOfPreviousValues string    // (0400,0564), written empty when ""
-    Previous               *DataSet  // the single Modified Attributes Sequence (0400,0550) item, required
+    ModifyingSystem        string    // (0400,0563), required, one LO value (no backslash)
+    Reason                 string    // (0400,0565), required, one CS value; Defined Terms: ReasonCoerce,
+                                     // ReasonCorrect, ReasonConvert
+    SourceOfPreviousValues string    // (0400,0564), one LO value, written empty when ""
+    Previous               *DataSet  // the single Modified Attributes Sequence (0400,0550) item, required, not empty
 }
 ```
+
+A replacement that matched nothing returns an empty `previous`. There is then no modification to record, so check
+for it before you append:
 
 ```go
 previous, err := f.ReplaceUIDs(map[dicom.UID]dicom.UID{oldStudyUID: newStudyUID, oldSOPUID: newSOPUID})
 if err != nil {
     return err
+}
+if previous.Len() == 0 {
+    return nil // no UID matched; the data set is unchanged
 }
 err = f.DataSet.AppendOriginalAttributes(dicom.OriginalAttributes{
     ModifiedAt:      time.Now(),
