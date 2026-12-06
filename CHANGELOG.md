@@ -97,6 +97,12 @@ legacy codebase (`legacy-main`) and are not continued here.
   benchmark baselines re-recorded at the same commit so they carry the post-copy-elimination allocation
   profile. (#153)
 
+### Fixed
+
+- The DICOM writer recomputes a retired Group Length element (gggg,0000) in group 0008 or above from the elements
+  of its group as they are encoded, so it stays consistent with the data set (PS3.5 §7.2) after a value changes
+  length or the transfer syntax changes, including inside a sequence item. (#163)
+
 ## [0.11.0] - 2026-06-21
 
 ### Added
