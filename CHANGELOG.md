@@ -122,6 +122,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
   resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
   been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
+- `dicomweb.Client.Store` returns a `*StoreError` carrying the HTTP status when a 202 or 409 response body is
+  not a PS3.18 store response (a JSON error object, plain text, or nothing), instead of a generic parse error
+  that lost the status. (#165)
 - `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
   deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
   differs from the uncompressed encoding and inflates to exactly it. (#166)

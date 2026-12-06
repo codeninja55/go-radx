@@ -136,6 +136,12 @@ failure. The response is honest about partial failure (PRD §9.2): a transfer in
 some failed returns a non-nil `*StoreResponse` together with a `*StoreError` so neither success nor failure is silently
 dropped.
 
+A 202 or 409 whose body is not a store response (a JSON error object, plain text, or nothing) returns a nil response
+and a `*StoreError` that carries only the HTTP status, so the caller can still tell a conflict from a transport fault.
+Check the response for nil before you read it after matching `*StoreError`. In that case `StoreError.Accepted` is 0
+because the origin listed no instance, not because it accepted none, and the error text omits the count. A body that
+cannot be read in full (over the response cap, or ended early) returns its own error, not a `*StoreError`.
+
 `Store` encodes every data set as Explicit VR Little Endian and rejects encapsulated pixel data. To send an instance in
 another transfer syntax, use `StoreFiles` with the transfer syntax in `File.Meta`, or `StoreEncoded` with bytes you
 already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set
@@ -144,7 +150,8 @@ Pixel Data.
 
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
-// or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document.
+// or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document, or nil with a
+// *StoreError for a 202/409 whose body is not a store response.
 func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*StoreResponse, error)
 
 // StoreFiles POSTs Part 10 files, each encoded in its own File Meta transfer syntax, so an instance
@@ -334,8 +341,9 @@ var (
 Behavioural rules, in priority order:
 
 1. **Fail-closed on partial work.** `Store` reports the parsed `StoreResponse` and a non-nil error when any instance
-   failed; the caller decides whether partial acceptance is acceptable. The `radx dicomweb stow` command exits non-zero
-   on any failed instance, matching the CLI exit-code taxonomy (PRD §8).
+   failed; the caller decides whether partial acceptance is acceptable. When a 202 or 409 body is not a store response,
+   the response is nil and the `*StoreError` carries only the HTTP status. The `radx dicomweb stow` command exits
+   non-zero on any failed instance, matching the CLI exit-code taxonomy (PRD §8).
 2. **Truncation is failure.** A short multipart part, a body that ends mid-frame, or a metadata document that ends
    mid-object yields `io.ErrUnexpectedEOF` wrapped in a typed error. A truncated transfer is never accepted as
    complete (PRD §9.2).
