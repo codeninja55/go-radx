@@ -3,7 +3,10 @@ package dicom
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -152,6 +155,102 @@ func TestUNUndefinedLengthInsideDefinedLengthItem(t *testing.T) {
 	}
 	if !bytes.Equal(out.Bytes(), in) {
 		t.Errorf("round trip is not byte-identical\n in: % x\nout: % x", in, out.Bytes())
+	}
+}
+
+// A non-conformant writer can put explicit-VR items inside a UN element of undefined
+// length. The reader parses the value field as Implicit VR Little Endian as PS3.5
+// 6.2.2 requires and does not guess another encoding. When that parse fails, the
+// error is a *ValueError that names the UN element and the encoding used, still
+// reaches the underlying cause, and carries no value.
+func TestUNUndefinedLengthWithExplicitVRItemsNamesElement(t *testing.T) {
+	bo := binary.LittleEndian
+	private := NewTag(0x0029, 0x1010)
+	uid := "1.2.826.0.1.3680043.8.498.100000004\x00"
+
+	explicitItem := slices.Concat(
+		unSeqExplicitShort(bo, 0x0008, 0x1155, "UI", []byte(uid)),
+		unSeqExplicitShort(bo, 0x0029, 0x1002, "LO", []byte("ABCD")),
+	)
+	body := slices.Concat(
+		unSeqHeader(bo, 0xFFFE, 0xE000), unSeqLen32(bo, unSeqUndefined), explicitItem,
+		unSeqHeader(bo, 0xFFFE, 0xE00D), unSeqLen32(bo, 0),
+		unSeqHeader(bo, 0xFFFE, 0xE0DD), unSeqLen32(bo, 0),
+	)
+	main := slices.Concat(
+		unSeqExplicitShort(bo, 0x0029, 0x0010, "LO", []byte("ACME SYNTHETIC")),
+		unSeqExplicitLong(bo, 0x0029, 0x1010, "UN", unSeqUndefined, body),
+		unSeqExplicitShort(bo, 0x0032, 0x1060, "LO", []byte("AFTER ")),
+	)
+
+	// Read as Implicit VR, the "UI" bytes and the 2-byte length of the first item
+	// element become a 4-byte length of about 2.4 MB. How that misread fails depends
+	// on the source and the limits, and every way must give the same typed error.
+	cases := []struct {
+		name  string
+		read  func() error
+		cause func(error) bool
+	}{
+		{
+			name: "data set from a source of known length",
+			read: func() error {
+				_, err := DecodeDataSet(bytes.NewReader(main), ExplicitVRLittleEndian)
+				return err
+			},
+			cause: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) },
+		},
+		{
+			name: "Part 10 file from a source of unknown length",
+			read: func() error {
+				stream := part10WithRawMain(t, main)
+				_, err := Read(struct{ io.Reader }{bytes.NewReader(stream)})
+				return err
+			},
+			cause: func(err error) bool { return errors.Is(err, io.ErrUnexpectedEOF) },
+		},
+		{
+			name: "element length cap below the misread length",
+			read: func() error {
+				_, err := DecodeDataSet(bytes.NewReader(main), ExplicitVRLittleEndian, WithMaxElementLen(1024))
+				return err
+			},
+			cause: func(err error) bool {
+				_, ok := errors.AsType[*LimitExceededError](err)
+				return ok
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.read()
+			if err == nil {
+				t.Fatal("read accepted explicit-VR items inside a UN element of undefined length")
+			}
+			ve, ok := errors.AsType[*ValueError](err)
+			if !ok {
+				t.Fatalf("error = %v (%T), want a *ValueError", err, err)
+			}
+			if ve.Tag != private || ve.VR != VRUN {
+				t.Errorf("error names %s %s, want %s UN", ve.Tag, ve.VR, private)
+			}
+			msg := err.Error()
+			for _, want := range []string{"Implicit VR Little Endian", "PS3.5 Section 6.2.2"} {
+				if !strings.Contains(msg, want) {
+					t.Errorf("error %q does not say %q", msg, want)
+				}
+			}
+			if errors.Unwrap(ve) == nil {
+				t.Errorf("error does not wrap its cause: %v", err)
+			}
+			if !tc.cause(err) {
+				t.Errorf("error does not reach the expected underlying cause: %v", err)
+			}
+			for _, value := range []string{"1.2.826", "ACME", "AFTER"} {
+				if strings.Contains(msg, value) {
+					t.Errorf("error %q carries value text %q", msg, value)
+				}
+			}
+		})
 	}
 }
 

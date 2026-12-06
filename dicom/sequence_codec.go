@@ -36,7 +36,10 @@ func decodeSequence(br *boundedReader, h elementHeader, ts TransferSyntax, cfg r
 // an SQ (by VR) or any other undefined-length value. An explicit-VR element of VR UN
 // with undefined length is a sequence whose value field is Implicit VR Little Endian
 // whatever ts is (PS3.5 §6.2.2), so its items are parsed in that encoding and the
-// sequence records where it came from for the writer.
+// sequence records where it came from for the writer. When such a value field
+// cannot be parsed in that encoding, the error names the UN element: a
+// non-conformant writer may have encoded its items in the data set's explicit-VR
+// syntax, and the reader does not guess which.
 func decodeSequenceElement(br *boundedReader, h elementHeader, ts TransferSyntax, cfg readConfig, depth int) (*Sequence, error) {
 	unknownVR := h.vr == VRUN && h.length == undefinedLength && !encodingFor(ts).implicitVR
 	if unknownVR {
@@ -44,6 +47,14 @@ func decodeSequenceElement(br *boundedReader, h elementHeader, ts TransferSyntax
 	}
 	seq, err := decodeSequence(br, elementHeader{tag: h.tag, vr: VRSQ, length: h.length}, ts, cfg, depth)
 	if err != nil {
+		if unknownVR {
+			return nil, &ValueError{
+				Tag: h.tag,
+				VR:  VRUN,
+				Msg: "undefined-length value field was parsed as Implicit VR Little Endian per PS3.5 Section 6.2.2 and could not be read",
+				Err: err,
+			}
+		}
 		return nil, err
 	}
 	seq.unknownVR = unknownVR
