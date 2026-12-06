@@ -441,7 +441,8 @@ empty value inside a multi-valued field (PS3.5 §6.4). A value outside the VR's 
 keeps its text and validation reports it.
 
 Two questions are separate. `Decimal.IsValid` and the numeric accessors answer "does this value have a number": false
-for an empty value, for text outside the DS repertoire, and for a value over 16 bytes. `Validate` answers "does this
+for an empty value, for text outside the DS repertoire, for a value over 16 bytes, and for an exponent too large for any
+finite number, such as `1e999999999`. `Validate` answers "does this
 value conform to its VR": an IS such as `1.5` has a number and still does not conform. The DICOM JSON and XML encoders
 reject a DS or IS value that has no number.
 
