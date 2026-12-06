@@ -494,6 +494,18 @@ guarantees are:
   success; an unsupported SOP Class is rejected at negotiation or answered "SOP Class not supported", never silently
   accepted (PRD §9.2). An N-service SCP request (MPPS or Storage Commitment as provider) is out of scope and rejected
   at negotiation, not stubbed to success.
+- **An inbound fault ends no more than its association.** A `dimse.Server` answers a C-STORE whose data set cannot be
+  decoded with `0xC210` (`StatusStoreDecodeFailure`, in the "Cannot understand" range of PS3.4 Table B.2-1), does not
+  call the handler, and keeps the association; when the handler does not implement `StoreHandler`, that C-STORE gets
+  `0x0122` (SOP Class not supported) instead. Any other message the server cannot process ends its association with an A-ABORT before the
+  transport closes, never a silent close. `WithErrorHandler` reports these faults to the application with the AE
+  titles, SOP Class UID and Message ID only.
+- **Receive size limits are configurable.** `WithMaxElementLen`, `WithMaxMessageBytes` and `WithMaxInflatedBytes`
+  bound one element value, one message on the wire, and a Deflated data set after inflation, for the AE's server and
+  its outbound associations alike; the defaults are 256 MiB, 2 GiB and 4 GiB. A C-STORE that a server refuses at the
+  element or inflated-size limit gets `0xA700` (Out of Resources, PS3.4 Table B.2-1), the handler is not called, and
+  the association continues. A message over the message-size limit, or any other message refused at a limit, ends
+  the association with an A-ABORT.
 - **Truncation is failure.** A Part 10 reader distinguishes a clean dataset-boundary EOF from a short read mid-value
   and propagates `io.ErrUnexpectedEOF`; a truncated file is never accepted as complete (PRD §9.2). Missing file-meta,
   absent `DICM` magic, or a truncated preamble is an error.

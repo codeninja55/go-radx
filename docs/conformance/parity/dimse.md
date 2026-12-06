@@ -36,8 +36,8 @@ Top gaps by size:
    (N-CREATE/N-SET) now ships both roles; these two adjacent MPPS SOP classes are not yet admitted
    (size M).
 3. Print Management — absent (size L).
-4. Notification-event surface (pynetdicom's ~17 `evt.EVT_*` monitoring events; no logging/hook
-   system is wired) (size M).
+4. Notification-event surface (pynetdicom's ~17 `evt.EVT_*` monitoring events; no notification
+   system is wired, and the server's `WithErrorHandler` reports faults only) (size M).
 5. The remaining Q/R-family service classes (Hanging Protocol, Color Palette, Implant Template,
    Defined Procedure, Protocol Approval, Inventory) — each size M, all sharing the existing C-FIND/
    C-GET/C-MOVE machinery once their models are admitted. Each still needs its own non-image Storage
@@ -121,7 +121,7 @@ service as a whole; the role split is in the notes.
 | Feature | pynetdicom anchor | Status | go-radx evidence | Size | Notes |
 |---|---|---|---|---|---|
 | C-ECHO (SCU + SCP) | `send_c_echo`, `evt.EVT_C_ECHO` | MET | `dimse/echo.go:29`; `serveEcho` `dimse/handler.go:130` | - | |
-| C-STORE (SCU + SCP) | `send_c_store`, `evt.EVT_C_STORE` | MET | `dimse/store.go:77`; `serveStoreMessage` `dimse/handler.go:212` | - | |
+| C-STORE (SCU + SCP) | `send_c_store`, `evt.EVT_C_STORE` | MET | `dimse/store.go:77`; `serveStoreMessage` `dimse/handler.go:212`; `TestServerUndecodableStoreDataSetGetsFailureResponse` `dimse/server_decode_failure_test.go`; `TestServerUndecodableStoreWithoutStoreHandlerIsNotSupported` `dimse/server_decode_failure_unsupported_test.go`; `TestServerRefusesInflatedOverLimit`, `TestStoreRefusalStatus` `dimse/limits_test.go` | - | An undecodable data set is answered 0xC210 (0x0122 when no `StoreHandler`), and a refusal at the element or inflated-size receive limit 0xA700; the association continues in both cases |
 | C-STORE priority | `send_c_store(priority=...)` | MET | `WithStorePriority` `dimse/store.go:35`; `Priority` `dimse/command.go:109-117` | - | |
 | C-STORE move-originator fields | `originator_aet`, `originator_id` | MET | `WithMoveOriginator` `dimse/store.go:55`; propagated by move SCP `dimse/move_scp.go:148-150` | - | |
 | C-FIND (SCU + SCP), streaming pending responses | `send_c_find` iterator, `evt.EVT_C_FIND` yield | MET | `Find` streaming `dimse/find.go:97`; SCP iterator drain `dimse/find_scp.go` | - | Go iterator/callback model judged equivalent to pynetdicom's generator yield |
@@ -158,7 +158,7 @@ functional options. Equivalence is judged on capability, not shape.
 | Per-event context info (calling/called AE, msg ID, SOP class) | `event.assoc`, `event.request` attrs | MET | `OpInfo` `dimse/handler.go:17` threaded into every handler call | - | |
 | User identity intervention | `evt.EVT_USER_ID` | MET | `WithAuthenticator` `dimse/server.go:149` | - | Counted once here; also rowed under negotiation |
 | Negotiation intervention (async ops / SOP extended / common) | `evt.EVT_ASYNC_OPS`, `EVT_SOP_EXTENDED`, `EVT_SOP_COMMON` | PARTIAL | Fixed acceptor policy (see negotiation table) | S | |
-| Notification events (~17: requested/accepted/established/ rejected/released/aborted, conn open/close, PDU/DIMSE/ACSE sent/recv, FSM transition) | `evt` notification events | NOT-MET | No event/hook system; no logger wired (`dimse/server.go:383` comment) | M | SCU side surfaces outcomes as typed errors; SCP side has no observability hooks at all |
+| Notification events (~17: requested/accepted/established/ rejected/released/aborted, conn open/close, PDU/DIMSE/ACSE sent/recv, FSM transition) | `evt` notification events | NOT-MET | No notification-event system; the one server hook is the fault reporter `WithErrorHandler` `dimse/server.go` (`TestServerErrorHandlerPanicIsContained` `dimse/server_fault_report_test.go`) | M | SCU side surfaces outcomes as typed errors; SCP side reports faults (undecodable data sets, protocol faults) through `WithErrorHandler`, but has no per-event notification for any of the ~17 events |
 | Runtime handler bind/unbind | `assoc.bind()`/`unbind()` | N-A | - | - | Python-idiom dynamic dispatch; Go's static interfaces are the deliberate equivalent |
 | Handler exception safety (bad handler does not kill server) | event docs | MET | Refusal paths `dimse/dispatch.go:246+`; per-conn serve isolation `dimse/server.go:353` | - | |
 
@@ -174,7 +174,7 @@ functional options. Equivalence is judged on capability, not shape.
 | TCP connection timeout | `AE.connection_timeout` | MET | `WithConnectionTimeout` `dimse/ae.go:57` | - | |
 | Bind address / port selection | `start_server(("addr", port))` | MET | `ListenAndServe(ctx, addr)` `dimse/server.go:230`; `Addr()` `:473` | - | |
 | Graceful shutdown | `ServerSocket.shutdown()` | MET | `Server.Shutdown` `dimse/server.go:416` | - | Context cancellation also tears down |
-| Hostile-input PDU hardening | (pynetdicom has no fuzz suite documented) | MET | 9 fuzz targets across `dimse/pdu/associate_fuzz_test.go`, `negotiation_fuzz_test.go`, `role_selection_fuzz_test.go`, `fuzz_test.go`; bounded reader `dimse/pdu/bounded_reader.go` | - | go-radx exceeds the floor here |
+| Hostile-input PDU hardening | (pynetdicom has no fuzz suite documented) | MET | 9 fuzz targets across `dimse/pdu/associate_fuzz_test.go`, `negotiation_fuzz_test.go`, `role_selection_fuzz_test.go`, `fuzz_test.go`; bounded reader `dimse/pdu/bounded_reader.go`; receive limits `WithMaxElementLen`/`WithMaxMessageBytes`/`WithMaxInflatedBytes` `dimse/ae.go:134,161,176` (`TestServerHonoursReceiveLimits`, `TestAssociationHonoursReceiveLimits` `dimse/limits_test.go`) | - | go-radx exceeds the floor here. The three receive limits bound every message the AE receives, as server and as requestor |
 
 ## Bundled applications (cross-reference to the CLI audit, A6)
 
