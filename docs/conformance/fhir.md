@@ -238,7 +238,8 @@ func UnmarshalResource(data []byte) (Resource, error)
 
 `Unmarshal[T]` and `UnmarshalResource` both reject a payload whose `resourceType` is absent, empty, or unknown to the
 target release's registry (Codex FHIR-004). Marshalling always emits the constant `resourceType` for the concrete type
-and never the zero-value empty string.
+and never the zero-value empty string. This holds for a resource marshalled through a pointer or by value, including a
+value held in a map or an interface, and a resource marshalled by value encodes to the same bytes as through a pointer.
 
 ### Choice types
 

@@ -296,7 +296,8 @@ divides transfer syntaxes into three tiers, and this distinction is the heart of
 These are pure Go, require no build tags, and are always available. The dataset codec reads and writes all four.
 The recognised encapsulated syntaxes in Tiers 2 and 3 are also readable and writable at the dataset level — their
 main dataset is Explicit VR LE (PS3.5 A.4) and the `(7FE0,0010)` fragment stream is retained verbatim, undecoded —
-so `dicom.Read`/`Write` round-trip a compressed file byte-identically regardless of which pixel codecs are built in.
+so `dicom.Read`/`Write` round-trip a compressed file byte-identically regardless of which pixel codecs are built in,
+unless a retired Group Length element in the file disagrees with its group (see the Behaviour and error model below).
 The retained stream is structurally validated on read (item tags only, defined even item lengths, a zero-length
 Sequence Delimitation Item) and its accumulated size is bounded by the same `WithMaxElementLen` cap that bounds a
 native pixel value, so many small fragments cannot grow memory without limit. `dicom.ReadPixelData` and
@@ -476,6 +477,12 @@ supported); an RQ proposing more than the 128-presentation-context limit (PS3.8 
 service-provider-ACSE rejection; and a Called or Calling AE Title field carrying a non-conformant character or an
 over-length value is refused with a service-user rejection naming the bad title (PS3.5 VR AE, PS3.8 Table 9-21).
 
+When every `WithMaxAssociations` slot is in use, the acceptor reads the next A-ASSOCIATE-RQ and answers it with an
+A-ASSOCIATE-RJ: rejected-transient, service-provider (presentation related function) source, local-limit-exceeded
+(PS3.8 Table 9-21). The requestor gets a typed rejection it can retry later, and a rejected association never holds a
+slot. The reject path is bounded too: a peer that sends no A-ASSOCIATE-RQ within the AE's ACSE timeout (2 seconds
+when that timeout is 0), or one that arrives while the reject path is also at its cap, is closed with no reply.
+
 ## Behaviour and error model
 
 DICOM behaviour in go-radx follows the PRD's honest-failure and hostile-input rules; the conformance-relevant
@@ -494,13 +501,47 @@ guarantees are:
   success; an unsupported SOP Class is rejected at negotiation or answered "SOP Class not supported", never silently
   accepted (PRD §9.2). An N-service SCP request (MPPS or Storage Commitment as provider) is out of scope and rejected
   at negotiation, not stubbed to success.
+- **An inbound fault ends no more than its association.** A `dimse.Server` answers a C-STORE whose data set cannot be
+  decoded with `0xC210` (`StatusStoreDecodeFailure`, in the "Cannot understand" range of PS3.4 Table B.2-1), does not
+  call the handler, and keeps the association; when the handler does not implement `StoreHandler`, that C-STORE gets
+  `0x0122` (SOP Class not supported) instead. Any other message the server cannot process ends its association with
+  an A-ABORT before the transport closes, instead of closing the socket with no reply. `WithErrorHandler` reports these
+  faults to the application with the AE titles, SOP Class UID and Message ID only.
+- **Receive size limits are configurable.** `WithMaxElementLen`, `WithMaxMessageBytes` and `WithMaxInflatedBytes`
+  bound one element value, one message on the wire, and a Deflated data set after inflation, for the AE's server and
+  its outbound associations alike; the defaults are 256 MiB, 2 GiB and 4 GiB. A C-STORE that a server refuses at the
+  element or inflated-size limit gets `0xA700` (Out of Resources, PS3.4 Table B.2-1), the handler is not called, and
+  the association continues. A message over the message-size limit, or any other message refused at a limit, ends
+  the association with an A-ABORT.
+- **A panic in application code does not stop the server.** A panicking `StoreHandler` is answered with `0xC211`
+  (`StatusStoreHandlerPanic`, in the "Cannot understand" range of PS3.4 Table B.2-1) and the association continues. A
+  panic in any other handler, in a C-FIND or C-MOVE match iterator, or in an authorizer or authenticator hook ends only
+  that association with an A-ABORT; a panic in a `tls.Config` callback closes only that connection. `WithErrorHandler`
+  receives each recovered panic as a `*HandlerPanicError`; with no handler set, one log line names the panic value's
+  Go type and the stack, never the value.
 - **Truncation is failure.** A Part 10 reader distinguishes a clean dataset-boundary EOF from a short read mid-value
   and propagates `io.ErrUnexpectedEOF`; a truncated file is never accepted as complete (PRD §9.2). Missing file-meta,
   absent `DICM` magic, or a truncated preamble is an error.
-- **Bounds-checked length math.** Every value, sequence, PDU, and pixel-frame length is validated against the bytes
-  actually remaining in a bounded reader before allocation; attacker-controlled lengths never reach
-  `make([]byte, n)` unchecked (PRD §9.3). Undefined length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation
-  size.
+- **Bounds-checked length math.** Every value, sequence and PDU length the reader meets is checked before it sizes
+  an allocation (PRD §9.3). Where the reader knows the bytes remaining (a bounded reader, or `ReadFile` against the
+  file size), it checks a declared length against them before allocation. Where it cannot know them (a Deflated data
+  set, or a stream without a known size), it allocates a value only as the value's bytes arrive, so a declared length
+  alone never sizes an allocation. Undefined length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation size.
+- **Numeric strings are read tolerantly.** The reader accepts a DS or IS value with the leading and trailing spaces
+  PS3.5 Table 6.2-1 permits and an empty value in a multi-valued field (PS3.5 Section 6.4), and writes an even-length
+  value field back byte for byte. A value that breaks the DS or IS lexical rules does not fail the read: it keeps its
+  text, `GetDecimal` and the other numeric accessors report no value, and `Decimals.Validate` and
+  `DataSet.ValidateValues` report it. `ValidateValues` names the tag and VR of each such element, never its value.
+  The DICOM JSON and Native DICOM XML encoders return an error for a DS or IS value that carries no number.
+- **A UN element of undefined length is parsed as a sequence.** An explicit-VR element of VR UN with undefined length
+  is read as a sequence whose items are Implicit VR Little Endian (PS3.5 Section 6.2.2). It is held as VR SQ in
+  memory, and the Part 10 writer re-emits its UN header and its implicit-VR items byte for byte. A value field that
+  cannot be read in that encoding returns a `*ValueError` that names the element.
+- **Retired Group Length elements are recomputed on write.** The writer recomputes a retired Group Length element
+  (gggg,0000) in group 0008 or above from the elements of its group as they are encoded, including inside a sequence
+  item, so it stays consistent with the data set (PS3.5 Section 7.2). A stored value that disagrees with its group is
+  replaced with the correct count, so such a data set is not written back byte for byte. An element at (gggg,0000)
+  that does not hold a single 4-byte count is written as it was read.
 - **Codec-unavailable is typed, not fatal.** Compressed pixel decode/encode without a built-in codec returns
   `dicom.ErrCodecUnavailable` naming the transfer syntax; the rest of the dataset and the wire transport are
   unaffected (PRD §7.3).
@@ -679,7 +720,10 @@ consumer owns the sink and retention.
 - **UID remap is per-call and structural.** Each `Deidentify` call mints replacements through a fresh map keyed by
   source UID, preserving the reference graph within one dataset; UIDs are not correlated across separate calls unless
   the caller reuses identifiers. UID remapping requires a `UIDGenerator`; without one the call fails closed
-  (`errNoUIDGenerator`) unless `WithRetainUIDs` is set.
+  (`errNoUIDGenerator`) unless `WithRetainUIDs` is set. `DataSet.ReplaceUIDs` and `File.ReplaceUIDs` are separate
+  from the profile: they replace UIDs from a map the caller supplies, at every nesting level, so one map applied to
+  every instance of a study keeps the references between them. `DataSet.AppendOriginalAttributes` records the
+  previous values as an Original Attributes Sequence item (PS3.3 C.12.1.1.9).
 - **Date shifting preserves precision, not absolute dates.** Under `DateModeShift` the per-study offset is derived from
   `StudyInstanceUID`, so intervals within a study are preserved while absolute dates are obscured; time-only (TM) values
   are left unchanged because they have no date to anchor a day-granular shift.
