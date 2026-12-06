@@ -108,6 +108,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
+- The DICOM reader accepts a DS or IS value with leading spaces, more than one trailing space, or an empty value
+  in a multi-valued field, as PS3.5 Table 6.2-1 and §6.4 permit, and writes the value field back byte for byte.
+  A value outside the lexical rules no longer fails the read: it keeps its text, `GetDecimal` and the numeric
+  accessors report no value, and the new `Decimals.Validate` and `DataSet.ValidateValues` report it by tag and
+  VR. `Decimal.IsValid` reports whether a value carries a number; the DICOM JSON and XML encoders reject a DS or
+  IS value that does not, and a value over the 16-byte cap or outside the DS repertoire is never parsed. (#159)
 - `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
   resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
   been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
