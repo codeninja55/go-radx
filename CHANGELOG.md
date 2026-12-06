@@ -67,6 +67,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- The toolchain every CI job builds with moves from Go 1.26.4 to Go 1.27.4, and golangci-lint from 2.12.2 to
+  2.15.0. The minimum supported Go stays 1.26.4 (the `go` directive), and a new `min-go` CI job builds and tests
+  on exactly that version. The codec job no longer puts unrelated system libraries on its library path. (#175)
+
 - The dicom parity matrix's ISO 2022 row is restored to MET: the per-item charset-in-sequences behaviour
   flagged as untested by the 2026-07-04 re-verification is now covered by reader tests (item-scoped
   (0008,0005) override applied inside the item, not leaked to siblings or top level). Aggregate is
