@@ -480,8 +480,8 @@ over-length value is refused with a service-user rejection naming the bad title 
 When every `WithMaxAssociations` slot is in use, the acceptor reads the next A-ASSOCIATE-RQ and answers it with an
 A-ASSOCIATE-RJ: rejected-transient, service-provider (presentation related function) source, local-limit-exceeded
 (PS3.8 Table 9-21). The requestor gets a typed rejection it can retry later, and a rejected association never holds a
-slot. The reject path is bounded too: a peer that sends no A-ASSOCIATE-RQ within the AE's ACSE timeout, or one that
-arrives while the reject path is also at its cap, is closed with no reply.
+slot. The reject path is bounded too: a peer that sends no A-ASSOCIATE-RQ within the AE's ACSE timeout (2 seconds
+when that timeout is 0), or one that arrives while the reject path is also at its cap, is closed with no reply.
 
 ## Behaviour and error model
 
@@ -505,8 +505,8 @@ guarantees are:
   decoded with `0xC210` (`StatusStoreDecodeFailure`, in the "Cannot understand" range of PS3.4 Table B.2-1), does not
   call the handler, and keeps the association; when the handler does not implement `StoreHandler`, that C-STORE gets
   `0x0122` (SOP Class not supported) instead. Any other message the server cannot process ends its association with
-  an A-ABORT before the transport closes, never a silent close. `WithErrorHandler` reports these faults to the
-  application with the AE titles, SOP Class UID and Message ID only.
+  an A-ABORT before the transport closes, instead of closing the socket with no reply. `WithErrorHandler` reports these
+  faults to the application with the AE titles, SOP Class UID and Message ID only.
 - **Receive size limits are configurable.** `WithMaxElementLen`, `WithMaxMessageBytes` and `WithMaxInflatedBytes`
   bound one element value, one message on the wire, and a Deflated data set after inflation, for the AE's server and
   its outbound associations alike; the defaults are 256 MiB, 2 GiB and 4 GiB. A C-STORE that a server refuses at the

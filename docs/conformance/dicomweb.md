@@ -219,12 +219,11 @@ bulk-data parts, reassembles each instance by resolving its references, and stor
 no part fails that instance closed (the instance is not stored), never stored with a partial value.
 
 The client posts whole objects in three forms. `Store` and `StoreToStudy` encode each `*dicom.DataSet` as Explicit VR
-Little Endian and reject an instance with encapsulated pixel data. `StoreFiles` and `StoreFilesToStudy` encode each
-`*dicom.File` in the transfer syntax its File Meta names, so an instance read in a compressed transfer syntax is sent
-with its fragment stream unchanged; a File Meta that names another SOP Class or SOP Instance than its data set, or
-native Pixel Data under an encapsulated transfer syntax, is rejected before anything is sent. `StoreEncoded` and
-`StoreEncodedToStudy` send Part 10 objects the caller already encoded, byte for byte, and reject bytes that lack the
-Part 10 preamble and `DICM` prefix.
+Little Endian. `StoreFiles` and `StoreFilesToStudy` encode each `*dicom.File` in the transfer syntax its File Meta
+names, so an instance read in a compressed transfer syntax is sent with its fragment stream unchanged; a File Meta
+that names another SOP Class or SOP Instance than its data set, or native Pixel Data under an encapsulated transfer
+syntax, is rejected before anything is sent. `StoreEncoded` and `StoreEncodedToStudy` send Part 10 objects the caller
+already encoded, byte for byte, and reject bytes that lack the Part 10 preamble and `DICM` prefix.
 
 ### Store response
 
