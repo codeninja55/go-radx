@@ -68,7 +68,7 @@ type ServerErrorInfo struct {
 // WithErrorHandler registers handle to receive the faults the Server meets on an established
 // association, so the embedding application can log or count refused instances. It is called:
 //   - with a *DataSetDecodeError when a C-STORE data set cannot be decoded; the Server has answered
-//     with a 0xC000 "Cannot understand" C-STORE-RSP and the association continues;
+//     with a 0xC210 C-STORE-RSP (StatusStoreDecodeFailure) and the association continues;
 //   - with the fault when a message cannot be processed and the association ends; the Server has
 //     sent an A-ABORT unless the DUL had already aborted. The fault is typically a *ProtocolError,
 //     or a *DataSetDecodeError when the undecodable data set came with a command other than
@@ -80,7 +80,11 @@ type ServerErrorInfo struct {
 // The errors carry no data set values (the dicom decode errors name structure only), but handle
 // receives them as-is, so it must not attach data set content of its own. handle runs on the
 // association's goroutine, concurrently across associations, so it must be safe for concurrent use
-// and should return promptly. A nil handle restores the default (no reporting).
+// and should return promptly. A panic inside handle is recovered: it ends neither the process nor
+// the association, and one line naming the panic value's Go type (never the value) and the stack
+// goes to the standard library logger. No call to handle starts after Shutdown has returned, even
+// when Shutdown's deadline expired with associations still running. A nil handle restores the
+// default (no reporting).
 func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption {
 	return func(c *serverConfig) { c.errorHandler = handle }
 }
@@ -219,6 +223,9 @@ type Server struct {
 
 	wg           sync.WaitGroup
 	shutdownOnce sync.Once
+	// reporter delivers faults to the WithErrorHandler hook; Shutdown closes it before returning.
+	reporter *faultReporter
+
 	// joined is closed by a single waiter goroutine (started once by teardownOnce) when every
 	// tracked goroutine has finished. Every Shutdown call selects on it against its own ctx, so
 	// repeated deadline-bounded retries share one waiter rather than leaking a goroutine per call.
@@ -250,6 +257,7 @@ func NewServer(ae *AE, supported []PresentationContext, h any, opts ...ServerOpt
 		sem:       make(chan struct{}, cfg.maxAssociations),
 		conns:     make(map[*dul.Conn]struct{}),
 		joined:    make(chan struct{}),
+		reporter:  newFaultReporter(cfg.errorHandler),
 	}
 }
 
@@ -410,11 +418,7 @@ func (s *Server) serveConn(ctx context.Context, conn *dul.Conn) {
 		Authenticate: s.authenticate(conn.RemoteAddr()),
 	}
 	move := moveSupport{ae: s.ae, destinations: s.cfg.moveDestinations}
-	report := s.cfg.errorHandler
-	if report == nil {
-		report = func(error, ServerErrorInfo) {}
-	}
-	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.handler, move, report); err != nil {
+	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.handler, move, s.reporter.report); err != nil {
 		// The association ended on a fault (rejection, abort, protocol error, or a connection the
 		// peer or Shutdown closed under us); the connection is closed below regardless. Faults on an
 		// established association were already passed to the WithErrorHandler hook.
@@ -456,6 +460,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	// once: each Shutdown selects the shared s.joined against its own ctx and returns the real
 	// outcome, so a retry after a deadline reports actual completion (never a false nil) without
 	// leaking a fresh waiter goroutine per call.
+	// The error handler is closed on both outcomes, so it is never called after Shutdown returns, even
+	// by an association that outlives the deadline.
+	defer s.reporter.close()
 	select {
 	case <-s.joined:
 		return nil

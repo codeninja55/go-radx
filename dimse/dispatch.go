@@ -39,8 +39,8 @@ import (
 // slot and a goroutine forever (a slot-exhaustion DoS — Codex/concurrency review). On the timeout
 // the read returns context.DeadlineExceeded, the association ends, and the Server releases the slot.
 //
-// A C-STORE whose data set cannot be decoded is answered with a 0xC000 "Cannot understand"
-// C-STORE-RSP (PS3.4 Table B.2-1) and the association continues. Any other fault after
+// A C-STORE whose data set cannot be decoded is answered with a 0xC210 C-STORE-RSP ("Error: Cannot
+// understand" range, PS3.4 Table B.2-1) and the association continues. Any other fault after
 // establishment that the DUL has not already aborted is ended with an A-ABORT (PS3.8 §9.3.8) before
 // the transport closes, so the peer learns the association failed rather than seeing a bare close.
 // Every such fault is passed to report; report must not be nil. Negotiation failures, timeouts and
@@ -118,27 +118,38 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 // It sends a service-user A-ABORT only while the machine is still in Sta6: a fault DriveInbound
 // detected has already sent the provider A-ABORT and left Sta6, so no second abort follows. A
 // context error (Shutdown, or the idle network timeout) is returned unchanged and unreported, so
-// those paths keep closing the transport as before. The abort write is bounded by networkTimeout so
-// a peer that stops reading cannot hold the goroutine.
+// those paths keep closing the transport as before. The abort write is bounded (see
+// faultWriteContext) so a peer that stops reading cannot hold the goroutine.
 func abortOnFault(ctx context.Context, acc *acse.Acceptor, networkTimeout time.Duration, err error, info ServerErrorInfo, report func(error, ServerErrorInfo)) error {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	if acc.Machine().CurrentState() == Sta6 {
-		abortCtx := ctx
-		if networkTimeout > 0 {
-			var cancel context.CancelFunc
-			abortCtx, cancel = context.WithTimeout(ctx, networkTimeout)
-			defer cancel()
-		}
+		abortCtx, cancel := faultWriteContext(ctx, networkTimeout)
 		_ = acc.Abort(abortCtx)
+		cancel()
 	}
 	report(err, info)
 	return err
 }
 
-// refuseUndecodableStore answers a C-STORE-RQ whose data set could not be decoded with a 0xC000
-// "Cannot understand" C-STORE-RSP (PS3.4 Table B.2-1). The whole message has been read, so the
+// defaultFaultWriteTimeout bounds a write the Server makes only because something went wrong (an
+// A-ABORT after a fault) when the AE has no timeout configured for it. Such a write is a few bytes;
+// it blocks only when the peer has stopped reading, and then nothing is gained by waiting longer.
+const defaultFaultWriteTimeout = 2 * time.Second
+
+// faultWriteContext derives the context for a fault-path write: bounded by configured when it is
+// positive, otherwise by defaultFaultWriteTimeout, so the write never blocks indefinitely.
+func faultWriteContext(ctx context.Context, configured time.Duration) (context.Context, context.CancelFunc) {
+	if configured <= 0 {
+		configured = defaultFaultWriteTimeout
+	}
+	return context.WithTimeout(ctx, configured)
+}
+
+// refuseUndecodableStore answers a C-STORE-RQ whose data set could not be decoded with a 0xC210
+// C-STORE-RSP, in the "Error: Cannot understand" Cxxx range of PS3.4 Table B.2-1 (the code
+// pynetdicom uses for a data set it could not decode). The whole message has been read, so the
 // association stays in step and can carry further operations. The context check matches the one the
 // decodable path runs, so a C-STORE on a context negotiated for another SOP Class is still a fault.
 func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, cmd CommandSet, pcID uint8) error {
@@ -152,7 +163,7 @@ func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, cmd Command
 		AffectedSOPInstanceUID:    cmd.AffectedSOPInstanceUID,
 		CommandDataSetType:        CommandDataSetNotPresent,
 		HasStatus:                 true,
-		Status:                    StatusStoreCannotUnderstand.Code,
+		Status:                    StatusStoreDecodeFailure.Code,
 	}
 	return sendCommand(ctx, acc.Conn(), acc.Machine(), pcID, rsp)
 }

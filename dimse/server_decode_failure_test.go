@@ -15,9 +15,9 @@ import (
 
 const ctImageStorage dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
 
-// phiSentinel is a synthetic patient name placed in the undecodable data set so a test can prove
+// decodePHISentinel is a synthetic patient name placed in the undecodable data set so a test can prove
 // no data set value reaches the error hook.
-const phiSentinel = "SENTINEL^NOTFORLOGS"
+const decodePHISentinel = "SENTINEL^NOTFORLOGS"
 
 type reportedError struct {
 	err  error
@@ -58,7 +58,7 @@ func writeRawPDVs(ctx context.Context, t *testing.T, assoc *Association, pdvs ..
 }
 
 // overrunDataSet returns an Explicit VR Little Endian data set holding one Patient Name element
-// whose declared length (256) runs past the end of the data set; its value bytes are phiSentinel.
+// whose declared length (256) runs past the end of the data set; its value bytes are decodePHISentinel.
 // An element that overruns the data set is structurally broken whatever the value rules are, and
 // putting the sentinel in the offending element proves the decode error does not echo it.
 func overrunDataSet(t *testing.T, ts dicom.TransferSyntax) []byte {
@@ -67,7 +67,7 @@ func overrunDataSet(t *testing.T, ts dicom.TransferSyntax) []byte {
 		t.Fatalf("accepted transfer syntax %s, want Explicit VR Little Endian for the hand-built bytes", ts)
 	}
 	b := []byte{0x10, 0x00, 0x10, 0x00, 'P', 'N', 0x00, 0x01}
-	return append(b, phiSentinel...)
+	return append(b, decodePHISentinel...)
 }
 
 func associateForStore(ctx context.Context, t *testing.T, srv *Server) (*Association, uint8, dicom.TransferSyntax) {
@@ -88,9 +88,9 @@ func associateForStore(ctx context.Context, t *testing.T, srv *Server) (*Associa
 }
 
 // TestServerUndecodableStoreDataSetGetsFailureResponse covers a C-STORE whose command set is
-// readable but whose data set is not: the SCP answers with a 0xC000 "Cannot understand" C-STORE-RSP
-// (PS3.4 Table B.2-1), does not call the handler, reports the failure to the error hook without any
-// data set value, and keeps the association usable.
+// readable but whose data set is not: the SCP answers with a 0xC210 C-STORE-RSP (in the "Error:
+// Cannot understand" Cxxx range of PS3.4 Table B.2-1), does not call the handler, reports the
+// failure to the error hook without any data set value, and keeps the association usable.
 func TestServerUndecodableStoreDataSetGetsFailureResponse(t *testing.T) {
 	h := &serverTestHandler{echoStatus: StatusEchoSuccess, storeStatus: StatusStoreSuccess}
 	reported, opt := collectServerErrors()
@@ -121,9 +121,9 @@ func TestServerUndecodableStoreDataSetGetsFailureResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("no C-STORE-RSP for the undecodable data set: %v", err)
 	}
-	if rsp.CommandField != CommandCStoreRSP || !rsp.HasStatus || rsp.Status != StatusStoreCannotUnderstand.Code {
+	if rsp.CommandField != CommandCStoreRSP || !rsp.HasStatus || rsp.Status != StatusStoreDecodeFailure.Code {
 		t.Fatalf("response = field 0x%04X status 0x%04X, want C-STORE-RSP 0x%04X",
-			rsp.CommandField, rsp.Status, StatusStoreCannotUnderstand.Code)
+			rsp.CommandField, rsp.Status, StatusStoreDecodeFailure.Code)
 	}
 	if rsp.MessageIDBeingRespondedTo != msgID {
 		t.Errorf("MessageIDBeingRespondedTo = %d, want %d", rsp.MessageIDBeingRespondedTo, msgID)
