@@ -287,6 +287,13 @@ func isQIDO(method string, segs []string) bool {
 // (PS3.18 §10.5.1, "Referenced SOP Instance is not in the requested Study").
 const failureReasonNotInStudy uint16 = 0xC120
 
+// failureReasonCannotUnderstand is the STOW-RS Failure Reason (0008,1197) "Cannot
+// understand" (0xC000) for a posted object that two readers could take for different
+// instances: its File Meta names another object than its data set, or its data set
+// repeats a tag or has one out of ascending order. The server cannot tell which reading
+// the sender meant, so it does not pick one.
+const failureReasonCannotUnderstand uint16 = 0xC000
+
 // handleStore reads a STOW-RS multipart/related body of application/dicom parts, stores
 // each accepted instance through the StoreBackend, and writes the application/dicom+json
 // store response. When the target is /studies/{study}, an instance whose
@@ -381,7 +388,7 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			return
 		}
 
-		inst, derr := decodePostedInstance(part, wantsObject)
+		inst, tagOrderViolations, derr := decodePostedInstance(part, wantsObject)
 		if derr != nil {
 			// A part that does not parse is a malformed instance; fail the whole request
 			// rather than store a partial object (truncation is failure, PRD §9.2).
@@ -398,12 +405,14 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 		}
 		store := s.storeInstance
 		if wantsObject {
-			if err := requireFileMetaMatchesDataSet(inst.File); err != nil {
-				// The backend is about to receive the posted bytes. An object whose File
-				// Meta names a different instance than its data set reads two ways, and
-				// the checks here ran on the data set only.
-				s.writeProblem(w, r, http.StatusBadRequest, err, "a STOW-RS part has a File Meta that contradicts its data set")
-				return
+			// The backend is about to receive the posted bytes, but the checks here and
+			// in storeOne run on the parsed data set. An object that another reader could
+			// take for a different instance or study is refused before those checks:
+			// its File Meta names another object than its data set, or its data set
+			// repeats a tag (the parse kept the last value) or has one out of order.
+			if len(tagOrderViolations) > 0 || requireFileMetaMatchesDataSet(inst.File) != nil {
+				b.reject(ds, failureReasonCannotUnderstand)
+				continue
 			}
 			store = func(ctx context.Context, _ *dicom.DataSet) (StoreResult, error) {
 				return objects.StoreInstance(ctx, inst)

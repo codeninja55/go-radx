@@ -186,26 +186,34 @@ func requireSOPIdentity(ds *dicom.DataSet) error {
 
 // decodePostedInstance parses a complete Part 10 application/dicom object from r into a
 // PostedInstance. When captureBytes is true the reader is teed into a buffer so Encoded
-// holds the byte-exact object; when false no buffer is allocated and Encoded stays nil, so a
+// holds the byte-exact object, and the tags of any repeated or out-of-order top-level
+// element are returned; when false no buffer is allocated and Encoded stays nil, so a
 // backend that takes data sets only does not pay for bytes it never sees.
-func decodePostedInstance(r io.Reader, captureBytes bool) (PostedInstance, error) {
-	src := r
+func decodePostedInstance(r io.Reader, captureBytes bool) (PostedInstance, []dicom.Tag, error) {
+	if !captureBytes {
+		f, err := dicom.Read(r)
+		if err != nil {
+			return PostedInstance{}, nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+		}
+		return postedInstance(f, nil), nil, nil
+	}
+
 	var raw bytes.Buffer
-	if captureBytes {
-		src = io.TeeReader(r, &raw)
-	}
-	f, err := dicom.Read(src)
+	src := io.TeeReader(r, &raw)
+	var violations []dicom.Tag
+	f, err := dicom.Read(src, dicom.WithTagOrderViolations(&violations))
 	if err != nil {
-		return PostedInstance{}, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
+		return PostedInstance{}, nil, fmt.Errorf("dicomweb: decode application/dicom part: %w", err)
 	}
-	inst := PostedInstance{File: f}
-	if captureBytes {
-		inst.Encoded = raw.Bytes()
-	}
+	return postedInstance(f, raw.Bytes()), violations, nil
+}
+
+func postedInstance(f *dicom.File, encoded []byte) PostedInstance {
+	inst := PostedInstance{File: f, Encoded: encoded}
 	if f.Meta != nil {
 		inst.TransferSyntax = f.Meta.TransferSyntaxUID
 	}
-	return inst, nil
+	return inst
 }
 
 // decodeRetrievedInstance parses a Part 10 application/dicom object into a RetrievedInstance.

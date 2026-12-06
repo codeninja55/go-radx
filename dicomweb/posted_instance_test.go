@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -58,29 +59,35 @@ func postedFixItem(content []byte) []byte {
 // pixel data with an empty Basic Offset Table and one fragment of arbitrary bytes.
 func postedFixCompressedFile() []byte {
 	bo := binary.LittleEndian
-	group := slices.Concat(
-		postedFixElement(0x0002, 0x0001, "OB", 2, []byte{0x00, 0x01}),
-		postedFixUI(0x0002, 0x0002, postedFixSOPClass),
-		postedFixUI(0x0002, 0x0003, postedFixSOPInstance),
-		postedFixUI(0x0002, 0x0010, postedFixJPEG),
-		postedFixUI(0x0002, 0x0012, "1.2.826.0.1.3680043.8.498.1"),
-	)
 	pixels := slices.Concat(
 		postedFixItem(nil),
 		postedFixItem([]byte{0xFF, 0xD8, 0x11, 0x22, 0x33, 0x44, 0xFF, 0xD9}),
 		bo.AppendUint32(bo.AppendUint16(bo.AppendUint16(nil, 0xFFFE), 0xE0DD), 0),
 	)
-	dataSet := slices.Concat(
+	return postedFixPart10(postedFixJPEG, slices.Concat(
 		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
 		postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
 		postedFixUI(0x0020, 0x000D, postedFixStudy),
 		postedFixUI(0x0020, 0x000E, "1.2.826.0.1.3680043.8.498.200000002"),
 		postedFixElement(0x7FE0, 0x0010, "OB", 0xFFFFFFFF, pixels),
+	))
+}
+
+// postedFixPart10 wraps the main data set bytes, written as given, in a preamble and a
+// File Meta group naming postedFixSOPClass, postedFixSOPInstance and transfer syntax ts.
+func postedFixPart10(ts string, mainDataSet []byte) []byte {
+	bo := binary.LittleEndian
+	group := slices.Concat(
+		postedFixElement(0x0002, 0x0001, "OB", 2, []byte{0x00, 0x01}),
+		postedFixUI(0x0002, 0x0002, postedFixSOPClass),
+		postedFixUI(0x0002, 0x0003, postedFixSOPInstance),
+		postedFixUI(0x0002, 0x0010, ts),
+		postedFixUI(0x0002, 0x0012, "1.2.826.0.1.3680043.8.498.1"),
 	)
 	return slices.Concat(
 		make([]byte, 128), []byte("DICM"),
 		postedFixElement(0x0002, 0x0000, "UL", 4, bo.AppendUint32(nil, uint32(len(group)))),
-		group, dataSet,
+		group, mainDataSet,
 	)
 }
 
@@ -197,23 +204,130 @@ func TestServerDoesNotHandOverAnInstanceOutsideTheTargetStudy(t *testing.T) {
 
 // A backend that stores the posted bytes indexes the object by what a reader finds in
 // it. An object whose File Meta names a different instance than its data set can be
-// read two ways, so the server refuses it before the backend sees it.
+// read two ways, so the server refuses that one instance before the backend sees it and
+// stores the other parts of the request.
 func TestServerRefusesPostedObjectWhoseFileMetaDisagreesWithDataSet(t *testing.T) {
-	object := postedFixCompressedFile()
-	// The SOP Instance UID appears first in the File Meta (0002,0003) and then in the
-	// data set (0008,0018). Change one digit of the first occurrence only.
-	i := bytes.Index(object, []byte(postedFixSOPInstance))
-	if i < 0 || bytes.Count(object, []byte(postedFixSOPInstance)) != 2 {
-		t.Fatalf("fixture does not hold the SOP Instance UID exactly twice")
+	tests := []struct {
+		name string
+		uid  string
+		swap byte
+	}{
+		{name: "SOP Instance UID", uid: postedFixSOPInstance, swap: '9'},
+		{name: "SOP Class UID", uid: postedFixSOPClass, swap: '3'},
 	}
-	object[i+len(postedFixSOPInstance)-1] = '9'
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			object := postedFixCompressedFile()
+			// The UID appears first in the File Meta and then in the data set. Change
+			// the last digit of the first occurrence only.
+			i := bytes.Index(object, []byte(tt.uid))
+			if i < 0 || bytes.Count(object, []byte(tt.uid)) != 2 {
+				t.Fatalf("fixture does not hold the UID exactly twice")
+			}
+			object[i+len(tt.uid)-1] = tt.swap
 
-	backend := &postedBackend{}
-	status, body := postObjects(t, backend, "/studies", object)
-	if status != http.StatusBadRequest {
-		t.Errorf("status = %d, want 400: %s", status, body)
+			backend := &postedBackend{}
+			status, body := postObjects(t, backend, "/studies", object, postedFixCompressedFile())
+			if status != http.StatusAccepted {
+				t.Errorf("status = %d, want 202: %s", status, body)
+			}
+			if !strings.Contains(body, failureReasonJSON(failureReasonCannotUnderstand)) {
+				t.Errorf("body has no Failure Reason 0x%04X: %s", failureReasonCannotUnderstand, body)
+			}
+			if len(backend.posted) != 1 || !bytes.Equal(backend.posted[0].Encoded, postedFixCompressedFile()) {
+				t.Errorf("backend got %d instances, want only the consistent one", len(backend.posted))
+			}
+		})
 	}
-	if len(backend.posted) != 0 {
-		t.Errorf("backend got %d instances from an object with a contradictory File Meta", len(backend.posted))
+}
+
+func failureReasonJSON(code uint16) string {
+	return fmt.Sprintf(`"00081197":{"vr":"US","Value":[%d]}`, code)
+}
+
+// postedFixTwoIdentities is an object whose data set repeats (0008,0018) and (0020,000D).
+// The tolerant reader keeps the last values, which match the File Meta and study; a
+// reader that keeps the first values sees another instance in another study.
+func postedFixTwoIdentities() []byte {
+	return postedFixPart10(postedFixJPEG, slices.Concat(
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixUI(0x0008, 0x0018, "1.2.826.0.1.3680043.8.498.999999993"),
+		postedFixUI(0x0020, 0x000D, "1.2.826.0.1.3680043.8.498.999999991"),
+		postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+		postedFixUI(0x0020, 0x000D, postedFixStudy),
+	))
+}
+
+func TestServerRefusesPostedObjectWithRepeatedOrOutOfOrderTags(t *testing.T) {
+	tests := []struct {
+		name   string
+		object []byte
+	}{
+		{name: "two identities", object: postedFixTwoIdentities()},
+		{name: "adjacent repeat", object: postedFixPart10(postedFixJPEG, slices.Concat(
+			postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+			postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+			postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+			postedFixUI(0x0020, 0x000D, postedFixStudy),
+		))},
+		{name: "out of order only", object: postedFixPart10(postedFixJPEG, slices.Concat(
+			postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+			postedFixUI(0x0020, 0x000D, postedFixStudy),
+			postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+		))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := &postedBackend{}
+			status, body := postObjects(t, backend, "/studies/"+postedFixStudy, tt.object, postedFixCompressedFile())
+			if status != http.StatusAccepted {
+				t.Errorf("status = %d, want 202: %s", status, body)
+			}
+			if !strings.Contains(body, failureReasonJSON(failureReasonCannotUnderstand)) {
+				t.Errorf("body has no Failure Reason 0x%04X: %s", failureReasonCannotUnderstand, body)
+			}
+			if len(backend.posted) != 1 || !bytes.Equal(backend.posted[0].Encoded, postedFixCompressedFile()) {
+				t.Errorf("backend got %d instances, want only the well-formed one", len(backend.posted))
+			}
+		})
+	}
+}
+
+// A backend that takes data sets only never sees the posted bytes, so it keeps
+// receiving the parsed data set as before.
+func TestServerStoresRepeatedTagObjectInDataSetBackend(t *testing.T) {
+	backend := newMemStore()
+	status, body := postObjects(t, backend, "/studies/"+postedFixStudy, postedFixTwoIdentities())
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", status, body)
+	}
+	if _, ok := backend.instances[postedFixSOPInstance]; !ok {
+		t.Errorf("data-set backend did not receive the instance")
+	}
+}
+
+// File Meta and data set pad the same UIDs differently. Neither names another object,
+// so the server accepts the object and hands the backend the bytes as posted. The
+// server does not re-encode, so a space-padded File Meta UID is accepted too.
+func TestServerAcceptsPostedObjectWithDifferentUIDPadding(t *testing.T) {
+	tests := []struct {
+		name              string
+		metaPad, dataSetPad byte
+	}{
+		{name: "NUL in File Meta, space in data set", metaPad: 0x00, dataSetPad: ' '},
+		{name: "space in File Meta, NUL in data set", metaPad: ' ', dataSetPad: 0x00},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			object := stowFixPaddedFile(tt.metaPad, tt.dataSetPad)
+			backend := &postedBackend{}
+			status, body := postObjects(t, backend, "/studies/"+stowFixStudy, object)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", status, body)
+			}
+			if len(backend.posted) != 1 || !bytes.Equal(backend.posted[0].Encoded, object) {
+				t.Errorf("backend did not receive the posted bytes unchanged")
+			}
+		})
 	}
 }
