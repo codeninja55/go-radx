@@ -16,8 +16,10 @@ surface.
 
 ## Prerequisites
 
-- Go 1.26.x. The toolchain is pinned to 1.26.4 and managed with [mise](https://mise.jdx.dev/); see
-  `mise.toml`.
+- Go 1.27.x. The toolchain is pinned to 1.27.4 and managed with [mise](https://mise.jdx.dev/); see
+  `mise.toml`. The minimum supported version is Go 1.26.4, the `go` directive in `go.mod`: CI builds and
+  tests the library on it, so do not use a language or standard-library feature that Go 1.26 lacks
+  without a `//go:build go1.27` constraint and a Go 1.26 counterpart.
 - `golangci-lint` 2.x. mise installs the pinned version for you.
 - Optional, for conformance and interop work: `dciodvfy` (dicom3tools), `pydicom`, and Docker (for
   the testcontainers-based interop gates).
