@@ -109,6 +109,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
   deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
   differs from the uncompressed encoding and inflates to exactly it. (#166)
+- `dicomweb.Client.Store` returns a `*StoreError` carrying the HTTP status when a 202 or 409 response body is
+  not a PS3.18 store response (a JSON error object, plain text, or nothing), instead of a generic parse error
+  that lost the status. (#165)
 
 ## [0.11.0] - 2026-06-21
 
