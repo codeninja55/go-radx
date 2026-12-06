@@ -138,7 +138,9 @@ dropped.
 
 `Store` encodes every data set as Explicit VR Little Endian and rejects encapsulated pixel data. To send an instance in
 another transfer syntax, use `StoreFiles` with the transfer syntax in `File.Meta`, or `StoreEncoded` with bytes you
-already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set.
+already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set
+(trailing space or NUL padding is ignored), and a file that declares a compressed transfer syntax but carries native
+Pixel Data.
 
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
