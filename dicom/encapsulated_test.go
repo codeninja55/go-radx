@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"path/filepath"
 	"testing"
 )
 
@@ -215,5 +216,45 @@ func TestParseEncapsulatedBOTOffsetOutOfRangeIsError(t *testing.T) {
 	// entry that matches no fragment fails closed during parse (Codex DCM-006).
 	if _, err := parseEncapsulated(s.Bytes(), 2); err == nil {
 		t.Fatal("expected an error for a BOT offset that matches no fragment")
+	}
+}
+
+func TestIsEncapsulatedValue(t *testing.T) {
+	rle := filepath.Join("..", "testdata", "dicom", "liver_rle.dcm")
+	deferredEncaps, err := ReadFile(rle, WithDeferredValues(1<<20))
+	if err != nil {
+		t.Fatalf("deferred ReadFile: %v", err)
+	}
+	de, _ := deferredEncaps.DataSet.Get(TagPixelData)
+	dv, ok := de.Value.(*DeferredValue)
+	if !ok {
+		t.Fatalf("encapsulated PixelData should be deferred under the option, got %T", de.Value)
+	}
+
+	deferredNative, err := ReadFile(writeDeferredFixture(t, ExplicitVRLittleEndian, 64<<10), WithDeferredValues(1024))
+	if err != nil {
+		t.Fatalf("deferred native ReadFile: %v", err)
+	}
+	dn, _ := deferredNative.DataSet.Get(TagPixelData)
+	if _, ok := dn.Value.(*DeferredValue); !ok {
+		t.Fatalf("native PixelData should be deferred under the option, got %T", dn.Value)
+	}
+
+	for name, tc := range map[string]struct {
+		v    Value
+		want bool
+	}{
+		"nil":                   {nil, false},
+		"native bytes":          {NewBytes(VROW, make([]byte, 8)), false},
+		"retained stream":       {&encapsulatedValue{stream: seqDelim()}, true},
+		"deferred encapsulated": {dv, true},
+		"deferred native":       {dn.Value, false},
+	} {
+		if got := IsEncapsulatedValue(tc.v); got != tc.want {
+			t.Errorf("%s: IsEncapsulatedValue = %v, want %v", name, got, tc.want)
+		}
+	}
+	if dv.loaded != nil {
+		t.Error("IsEncapsulatedValue loaded a deferred value")
 	}
 }
