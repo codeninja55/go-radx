@@ -10,9 +10,9 @@ import (
 // under a recover, so a panicking hook can neither end the process nor abort an association that
 // would otherwise continue. Shutdown closes it before returning, so no call is admitted after
 // Shutdown has returned. The gate is a flag checked before the call, not a lock held across it, so
-// Shutdown never waits on a slow hook past its deadline (or deadlocks on a hook that calls
-// Shutdown); the cost is that a call admitted just before Shutdown returns may still be running
-// afterwards.
+// the gate itself never makes Shutdown wait on a slow hook past its deadline; the cost is that a call
+// admitted just before Shutdown returns may still be running afterwards. Shutdown still joins the
+// goroutine the hook runs on, so a hook that calls Shutdown without a deadline never returns.
 type faultReporter struct {
 	hook   func(error, ServerErrorInfo)
 	closed atomic.Bool

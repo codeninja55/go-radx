@@ -330,7 +330,8 @@ Shutdown. It runs on the association's goroutine and must be safe for concurrent
 recovered: the association carries on, and one line naming the panic value's Go type (never the value) and the stack
 goes to the standard library logger. No call to the handler is admitted after `Shutdown` has returned, even when its
 deadline expired with associations still running. A call admitted just before `Shutdown` returned may still be running
-afterwards: `Shutdown` does not wait on the handler past its deadline.
+afterwards: `Shutdown` does not wait on the handler past its deadline. Do not call `Shutdown` from the handler without a
+deadline: `Shutdown` waits for the goroutine the handler runs on, so such a call never returns.
 
 ```go
 srv := dimse.NewServer(ae, dimse.StorageContexts(), h,

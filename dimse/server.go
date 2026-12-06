@@ -85,7 +85,8 @@ type ServerErrorInfo struct {
 // goes to the standard library logger. No call to handle is admitted after Shutdown has returned,
 // even when Shutdown's deadline expired with associations still running; a call admitted just before
 // Shutdown returned may still be running afterwards, because Shutdown does not wait on handle past
-// its deadline. A nil handle restores the default (no reporting).
+// its deadline. handle must not call Shutdown without a deadline: Shutdown waits for the goroutine
+// handle runs on, so such a call never returns. A nil handle restores the default (no reporting).
 func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption {
 	return func(c *serverConfig) { c.errorHandler = handle }
 }
