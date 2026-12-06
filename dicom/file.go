@@ -27,6 +27,10 @@ type readConfig struct {
 	maxInflatedBytes int64
 	maxSequenceDepth int
 	stopAtPixelData  bool
+	// lenientDates relaxes DA parsing to accept the legacy YYYY and YYYYMM partial
+	// forms. Strict YYYYMMDD is the default (Codex DCM-010). It sits beside the other
+	// bool so the struct does not grow past its 96-byte allocation size class.
+	lenientDates bool
 	// defaultCharSet is the fallback Specific Character Set defined terms applied to
 	// customisable text VRs when the dataset has no (0008,0005). Empty means the
 	// default repertoire (ISO 646).
@@ -36,9 +40,6 @@ type readConfig struct {
 	// dataset and sequence-item scope can swap its own pointer without a global or a
 	// shared mutation (PRD §9.4). nil means the default repertoire.
 	activeCharset *SpecificCharacterSet
-	// lenientDates relaxes DA parsing to accept the legacy YYYY and YYYYMM partial
-	// forms. Strict YYYYMMDD is the default (Codex DCM-010).
-	lenientDates bool
 	// deferThreshold is the value-field size in bytes above which an element is
 	// recorded as a *DeferredValue instead of materialised. Negative means deferral
 	// is off (the default). deferPath is the re-openable source each deferred value
@@ -46,6 +47,21 @@ type readConfig struct {
 	// option fail-closed.
 	deferThreshold int64
 	deferPath      string
+	// tagOrderSink receives each top-level element whose tag is not greater than
+	// every tag before it; nil records nothing. It is shared by every
+	// readConfig copy of one read, so it is a pointer to the caller's slice.
+	tagOrderSink *[]Tag
+}
+
+// maxTagOrderViolations caps how many tags WithTagOrderViolations records, so a part
+// that repeats one tag many times cannot grow the caller's slice without bound.
+const maxTagOrderViolations = 64
+
+// recordTagOrderViolation appends t to the caller's sink, if any, up to the cap.
+func (c *readConfig) recordTagOrderViolation(t Tag) {
+	if c.tagOrderSink != nil && len(*c.tagOrderSink) < maxTagOrderViolations {
+		*c.tagOrderSink = append(*c.tagOrderSink, t)
+	}
 }
 
 // deferralEnabled reports whether this read records deferred values.
@@ -162,6 +178,20 @@ func WithLenientDates() ReadOption {
 // repertoire (ISO 646) is used.
 func WithDefaultCharacterSet(cs ...string) ReadOption {
 	return func(c *readConfig) { c.defaultCharSet = append([]string(nil), cs...) }
+}
+
+// WithTagOrderViolations appends to *dst the tag of each element whose tag is not
+// greater than every tag read before it in the same data set: a repeated tag or a tag
+// out of ascending order, which PS3.5 §7.1 does not allow. It covers the top-level
+// data set, where the SOP and study identity live; the File Meta group and elements
+// inside sequence items are not checked. At most 64 tags are recorded.
+//
+// The read itself is unchanged: such a file is accepted, and for a repeated tag the
+// data set keeps the last value read. A caller that hands the original bytes onward
+// can use the report to refuse an object that a reader keeping the first value would
+// see differently. Only tags are recorded, never values.
+func WithTagOrderViolations(dst *[]Tag) ReadOption {
+	return func(c *readConfig) { c.tagOrderSink = dst }
 }
 
 // writeConfig holds the resolved write options.

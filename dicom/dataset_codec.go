@@ -81,7 +81,9 @@ func readDataSet(br *boundedReader, ts TransferSyntax, cfg readConfig) (*DataSet
 				return nil, err
 			}
 		}
-		ds.Set(Element{Tag: h.tag, VR: h.vr, Value: v})
+		if !ds.setAppending(Element{Tag: h.tag, VR: h.vr, Value: v}) {
+			cfg.recordTagOrderViolation(h.tag)
+		}
 
 		if h.tag == TagSpecificCharacterSet {
 			cs, err := charsetFromElement(v)
