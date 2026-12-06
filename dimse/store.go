@@ -143,7 +143,7 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 		return Status{}, err
 	}
 
-	rsp, _, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts))
+	rsp, _, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts).withLimits(a.limits))
 	if err != nil {
 		return Status{}, err
 	}

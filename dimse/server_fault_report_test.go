@@ -87,7 +87,7 @@ func TestServerErrorHandlerPanicIsContained(t *testing.T) {
 	assoc, pcID, ts := associateForStore(ctx, t, srv)
 	sendUndecodableStore(ctx, t, assoc, pcID, ts, 3)
 
-	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine())
+	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine(), defaultReceiveLimits())
 	if err != nil {
 		t.Fatalf("no C-STORE-RSP after the error handler panicked: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestAbortOnFaultBoundedWithoutNetworkTimeout(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- dispatchAssociation(context.Background(), dul.NewConn(serverSide, 0), params,
-			5*time.Second, 0, h, moveSupport{}, func(error, ServerErrorInfo) {})
+			5*time.Second, 0, defaultReceiveLimits(), h, moveSupport{}, func(error, ServerErrorInfo) {})
 	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

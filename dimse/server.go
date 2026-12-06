@@ -69,10 +69,13 @@ type ServerErrorInfo struct {
 // association, so the embedding application can log or count refused instances. It is called:
 //   - with a *DataSetDecodeError when a C-STORE data set cannot be decoded; the Server has answered
 //     with a 0xC210 C-STORE-RSP (StatusStoreDecodeFailure) and the association continues;
+//   - with a *DataSetDecodeError wrapping a *dicom.LimitExceededError when decoding a C-STORE data
+//     set stopped at the AE's element or inflated-size limit; the Server has answered with 0xA700
+//     "Refused: Out of Resources" (StatusStoreOutOfResources) and the association continues;
 //   - with the fault when a message cannot be processed and the association ends; the Server has
-//     sent an A-ABORT unless the DUL had already aborted. The fault is typically a *ProtocolError,
-//     or a *DataSetDecodeError when the undecodable data set came with a command other than
-//     C-STORE.
+//     sent an A-ABORT unless the DUL had already aborted. The fault is typically a *ProtocolError
+//     (including a message over the AE's message size limit), or a *DataSetDecodeError when the
+//     undecodable data set came with a command other than C-STORE.
 //
 // A transport failure such as a peer resetting the connection is reported as a *ProtocolError,
 // because the DUL treats an unreadable PDU as a protocol fault. Negotiation failures, idle timeouts,
@@ -420,7 +423,7 @@ func (s *Server) serveConn(ctx context.Context, conn *dul.Conn) {
 		Authenticate: s.authenticate(conn.RemoteAddr()),
 	}
 	move := moveSupport{ae: s.ae, destinations: s.cfg.moveDestinations}
-	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.handler, move, s.reporter.report); err != nil {
+	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.ae.config().limits, s.handler, move, s.reporter.report); err != nil {
 		// The association ended on a fault (rejection, abort, protocol error, or a connection the
 		// peer or Shutdown closed under us); the connection is closed below regardless. Faults on an
 		// established association were already passed to the WithErrorHandler hook.

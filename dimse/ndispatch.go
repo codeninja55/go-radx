@@ -147,7 +147,7 @@ func serveNSetMessage(ctx context.Context, acc *acse.Acceptor, h NSetHandler, cm
 // without that grant a strict peer would abort the role-reversed N-EVENT-REPORT, so the dispatch
 // skips it (the commitment result then requires the separate-association report, which is deferred on
 // the provider side — see StorageCommitmentProvider). The skip is observable, not silent.
-func serveNActionMessage(ctx context.Context, acc *acse.Acceptor, h NActionHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, base OpInfo) error {
+func serveNActionMessage(ctx context.Context, acc *acse.Acceptor, h NActionHandler, limits receiveLimits, cmd CommandSet, ds *dicom.DataSet, pcID uint8, base OpInfo) error {
 	req := nRequestFromCommand(acc, cmd, ds, pcID, base)
 	status := h.NAction(ctx, req)
 
@@ -176,7 +176,7 @@ func serveNActionMessage(ctx context.Context, acc *acse.Acceptor, h NActionHandl
 		// no-op (no logger is wired into the package) and never an aborted association.
 		return nil
 	}
-	return reporter.ReportAfterAction(ctx, newNReportSender(acc, pcID, cmd.RequestedSOPClassUID, cmd.RequestedSOPInstanceUID), req)
+	return reporter.ReportAfterAction(ctx, newNReportSender(acc, limits, pcID, cmd.RequestedSOPClassUID, cmd.RequestedSOPInstanceUID), req)
 }
 
 // requestorHasReportRole reports whether SCP/SCU role selection granted the requestor the SCP role
@@ -199,7 +199,7 @@ func requestorHasReportRole(acc *acse.Acceptor, sopClass dicom.UID) bool {
 // N-EVENT-REPORT's Affected pair, PS3.4 J.3.3: the report references the same well-known SOP Instance
 // the N-ACTION targeted). Each call assigns a fresh non-zero Message ID, sends the N-EVENT-REPORT-RQ
 // with the supplied event-information data set, and reads the requestor's N-EVENT-REPORT-RSP status.
-func newNReportSender(acc *acse.Acceptor, pcID uint8, affectedSOPClass, affectedSOPInstance dicom.UID) NReportSender {
+func newNReportSender(acc *acse.Acceptor, limits receiveLimits, pcID uint8, affectedSOPClass, affectedSOPInstance dicom.UID) NReportSender {
 	var msgID uint16
 	return func(ctx context.Context, eventTypeID uint16, ds *dicom.DataSet) (Status, error) {
 		msgID++
@@ -231,7 +231,7 @@ func newNReportSender(acc *acse.Acceptor, pcID uint8, affectedSOPClass, affected
 			return Status{}, serr
 		}
 
-		reply, _, _, rerr := receiveMessage(ctx, conn, machine, newMessageReassembler(ts))
+		reply, _, _, rerr := receiveMessage(ctx, conn, machine, newMessageReassembler(ts).withLimits(limits))
 		if rerr != nil {
 			return Status{}, rerr
 		}

@@ -12,6 +12,13 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dimse.WithMaxElementLen`, `dimse.WithMaxMessageBytes(int64)` and `dimse.WithMaxInflatedBytes(int64)` set the
+  per-element, per-message and inflated-size receive limits of an AE, for its server and its outbound associations
+  alike; defaults are unchanged (256 MiB, 2 GiB and 4 GiB), and `NewAE` rejects an invalid combination. A message
+  limit set below 4 GiB also bounds the inflated size of a Deflated data set unless `WithMaxInflatedBytes` is set. A
+  server answers a C-STORE refused by the element or inflated limit with 0xA700 and keeps the association; a message
+  over the message limit still ends it with an A-ABORT. `ProtocolError` now unwraps to its cause, so `errors.As`
+  reaches a `*dicom.LimitExceededError`. (#173)
 - `dicom.DataSet.ReplaceUIDs` and `dicom.File.ReplaceUIDs` replace UIDs from a caller-supplied map at every
   nesting level, validate each replacement before any change, keep the File Meta SOP identity in step, and return
   the previous values as PS3.3 C.12.1.1.9 defines the Modified Attributes Sequence item.
@@ -156,6 +163,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   does not store answers such a C-STORE with 0x0122 (SOP Class not supported), as it does for one it can decode.
   `dimse.WithErrorHandler` reports these faults to the application with the AE titles, SOP Class UID and Message ID
   only; a panic in the handler is recovered, and no call is admitted after `Shutdown` has returned. (#172)
+- The DICOM reader allocates a value whose declared length it cannot check against the bytes remaining (a Deflated
+  data set, or any stream without a known size) only as its bytes arrive, so a declared length alone no longer sizes
+  an allocation. `ReadFile` checks a declared length against the file size before allocating. (#173)
 
 ## [0.11.0] - 2026-06-21
 

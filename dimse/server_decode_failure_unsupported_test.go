@@ -11,7 +11,7 @@ import (
 // readResponse reads the next DIMSE command the SCP sends on assoc.
 func readResponse(ctx context.Context, t *testing.T, assoc *Association) (CommandSet, error) {
 	t.Helper()
-	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine())
+	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine(), defaultReceiveLimits())
 	return rsp, err
 }
 

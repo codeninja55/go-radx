@@ -40,12 +40,13 @@ import (
 // the read returns context.DeadlineExceeded, the association ends, and the Server releases the slot.
 //
 // A C-STORE whose data set cannot be decoded is answered with a 0xC210 C-STORE-RSP ("Error: Cannot
-// understand" range, PS3.4 Table B.2-1) and the association continues. Any other fault after
+// understand" range, PS3.4 Table B.2-1), or 0xA700 when decoding stopped at a configured size limit,
+// and the association continues. Any other fault after
 // establishment that the DUL has not already aborted is ended with an A-ABORT (PS3.8 §9.3.8) before
 // the transport closes, so the peer learns the association failed rather than seeing a bare close.
 // Every such fault is passed to report; report must not be nil. Negotiation failures, timeouts and
 // cancellation are not reported.
-func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, h any, move moveSupport, report func(error, ServerErrorInfo)) error {
+func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, limits receiveLimits, h any, move moveSupport, report func(error, ServerErrorInfo)) error {
 	negotiateCtx := ctx
 	if acseTimeout > 0 {
 		var cancel context.CancelFunc
@@ -77,10 +78,10 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS)
+		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS, limits)
 		if err != nil {
 			if de, ok := errors.AsType[*DataSetDecodeError](err); ok && cmd.CommandField == CommandCStoreRQ {
-				if rerr := refuseUndecodableStore(ctx, acc, h, cmd, pcID); rerr != nil {
+				if rerr := refuseUndecodableStore(ctx, acc, h, cmd, pcID, de); rerr != nil {
 					return abortOnFault(ctx, acc, networkTimeout, rerr, infoFor(cmd), report)
 				}
 				report(de, infoFor(cmd))
@@ -107,7 +108,7 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			// The peer aborted or closed the transport in an orderly way; the association is over.
 			return conn.Close()
 		case inboundMessage:
-			if derr := dispatchMessage(ctx, acc, h, move, cmd, ds, pcID, calling, called); derr != nil {
+			if derr := dispatchMessage(ctx, acc, h, move, limits, cmd, ds, pcID, calling, called); derr != nil {
 				return abortOnFault(ctx, acc, networkTimeout, derr, infoFor(cmd), report)
 			}
 		}
@@ -147,14 +148,15 @@ func faultWriteContext(ctx context.Context, configured time.Duration) (context.C
 	return context.WithTimeout(ctx, configured)
 }
 
-// refuseUndecodableStore answers a C-STORE-RQ whose data set could not be decoded with a 0xC210
-// C-STORE-RSP, in the "Error: Cannot understand" Cxxx range of PS3.4 Table B.2-1 (the code
-// pynetdicom uses for a data set it could not decode). The whole message has been read, so the
-// association stays in step and can carry further operations. The checks run in the order the
-// decodable path runs them: a handler that does not store gets 0x0122 "Refused: SOP Class Not
-// Supported" as a decodable C-STORE would, because the data set is irrelevant to that refusal; and
-// a C-STORE on a context negotiated for another SOP Class is still a fault.
-func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, h any, cmd CommandSet, pcID uint8) error {
+// refuseUndecodableStore answers a C-STORE-RQ whose data set was not decoded with the failure status
+// storeRefusalStatus picks: 0xA700 when decoding stopped at a configured size limit, otherwise
+// 0xC210, in the "Error: Cannot understand" Cxxx range of PS3.4 Table B.2-1 (the code pynetdicom uses
+// for a data set it could not decode). The whole message has been read, so the association stays in
+// step and can carry further operations. The checks run in the order the decodable path runs them: a
+// handler that does not store gets 0x0122 "Refused: SOP Class Not Supported" as a decodable C-STORE
+// would, because the data set is irrelevant to that refusal; and a C-STORE on a context negotiated
+// for another SOP Class is still a fault.
+func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, h any, cmd CommandSet, pcID uint8, de *DataSetDecodeError) error {
 	if _, ok := h.(StoreHandler); !ok {
 		return refuseUnsupportedStore(ctx, acc, cmd, pcID)
 	}
@@ -168,9 +170,33 @@ func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, h any, cmd 
 		AffectedSOPInstanceUID:    cmd.AffectedSOPInstanceUID,
 		CommandDataSetType:        CommandDataSetNotPresent,
 		HasStatus:                 true,
-		Status:                    StatusStoreDecodeFailure.Code,
+		Status:                    storeRefusalStatus(de).Code,
 	}
 	return sendCommand(ctx, acc.Conn(), acc.Machine(), pcID, rsp)
+}
+
+// undefinedLengthMarker is the 0xFFFFFFFF length value that marks an undefined length (PS3.5 7.1).
+const undefinedLengthMarker = 0xFFFFFFFF
+
+// storeRefusalStatus picks the C-STORE failure status for a data set that was not decoded. Decoding
+// that stopped at a configured size limit (an element over WithMaxElementLen, or a Deflated data set
+// inflating past WithMaxInflatedBytes) is a resource refusal: 0xA700 "Refused: Out of Resources"
+// (PS3.4 Table B.2-1). Everything else is 0xC210, a data set that could not be decoded. The dicom
+// decoder reports an undefined length where none is allowed as an element-length limit error; that
+// is malformed input, not a size refusal, so it stays 0xC210.
+func storeRefusalStatus(de *DataSetDecodeError) Status {
+	lim, ok := errors.AsType[*dicom.LimitExceededError](de)
+	if !ok {
+		return StatusStoreDecodeFailure
+	}
+	switch {
+	case lim.Kind == "element-length" && lim.Actual != undefinedLengthMarker:
+		return StatusStoreOutOfResources
+	case lim.Kind == "inflated-bytes":
+		return StatusStoreOutOfResources
+	default:
+		return StatusStoreDecodeFailure
+	}
 }
 
 // inboundKind classifies what readInbound observed on the association.
@@ -203,10 +229,11 @@ func readInbound(
 	acc *acse.Acceptor,
 	networkTimeout time.Duration,
 	resolveTS func(pcID uint8) (dicom.TransferSyntax, error),
+	limits receiveLimits,
 ) (CommandSet, *dicom.DataSet, uint8, inboundKind, error) {
 	conn := acc.Conn()
 	m := acc.Machine()
-	r := newMessageReassemblerFunc(resolveTS)
+	r := newMessageReassemblerFunc(resolveTS).withLimits(limits)
 	for {
 		// Bound this single read by the idle timeout. The context is derived fresh per read and
 		// cancelled explicitly the moment DriveInbound returns (NOT deferred, which would accumulate
@@ -269,6 +296,7 @@ func dispatchMessage(
 	acc *acse.Acceptor,
 	h any,
 	move moveSupport,
+	limits receiveLimits,
 	cmd CommandSet,
 	ds *dicom.DataSet,
 	pcID uint8,
@@ -304,19 +332,19 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedFind(ctx, acc, cmd, pcID)
 		}
-		return serveFindMessage(ctx, acc, fh, cmd, ds, pcID, base)
+		return serveFindMessage(ctx, acc, fh, limits, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, mh, move, limits, cmd, ds, pcID, base)
 	case CommandCGetRQ:
 		gh, ok := h.(GetHandler)
 		if !ok {
 			return refuseUnsupportedGet(ctx, acc, cmd, pcID)
 		}
-		return serveGetMessage(ctx, acc, gh, cmd, ds, pcID, base)
+		return serveGetMessage(ctx, acc, gh, limits, cmd, ds, pcID, base)
 	case CommandCCancelRQ:
 		// A C-CANCEL-RQ that reaches the top-level dispatch refers to no in-flight operation: the
 		// query it would cancel either already terminated, or its terminal RSP raced ahead of the
@@ -373,7 +401,7 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedN(ctx, acc, CommandNActionRSP, cmd, pcID)
 		}
-		return serveNActionMessage(ctx, acc, nh, cmd, ds, pcID, base)
+		return serveNActionMessage(ctx, acc, nh, limits, cmd, ds, pcID, base)
 	case CommandNEventReportRQ:
 		if err := validateNContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), acc.Machine().CurrentState()); err != nil {
 			return err

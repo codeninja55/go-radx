@@ -76,11 +76,17 @@ type ProtocolError struct {
 	State State
 	// Detail names the violated constraint without any patient value.
 	Detail string
+	// Err is the underlying cause when there is one (for example a *dicom.LimitExceededError from
+	// decoding a received data set), so errors.As can reach it. It is nil otherwise.
+	Err error
 }
 
 func (e *ProtocolError) Error() string {
 	return fmt.Sprintf("dimse: protocol error in %s: %s", e.State, e.Detail)
 }
+
+// Unwrap returns the underlying cause, or nil.
+func (e *ProtocolError) Unwrap() error { return e.Err }
 
 // DataSetDecodeError reports an inbound DIMSE message whose command set was readable but whose
 // data set could not be decoded with the negotiated transfer syntax. Err is the dicom decode error;

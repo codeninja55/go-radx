@@ -129,7 +129,7 @@ func (m *MPPS) Create(ctx context.Context, attrs *dicom.DataSet) (dicom.UID, Sta
 		return "", Status{}, err
 	}
 
-	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts))
+	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts).withLimits(m.assoc.limits))
 	if err != nil {
 		return "", Status{}, err
 	}
@@ -208,7 +208,7 @@ func (m *MPPS) Set(ctx context.Context, instanceUID dicom.UID, attrs *dicom.Data
 		return Status{}, err
 	}
 
-	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts))
+	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts).withLimits(m.assoc.limits))
 	if err != nil {
 		return Status{}, err
 	}

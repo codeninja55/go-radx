@@ -117,7 +117,7 @@ func TestServerUndecodableStoreDataSetGetsFailureResponse(t *testing.T) {
 		pdu.PresentationDataValue{PresentationContextID: pcID, MessageControlHeader: pdu.MakeControlHeader(false, true), Data: overrunDataSet(t, ts)},
 	)
 
-	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine())
+	rsp, _, err := receiveCommand(ctx, assoc.requestor.Conn(), assoc.requestor.Machine(), defaultReceiveLimits())
 	if err != nil {
 		t.Fatalf("no C-STORE-RSP for the undecodable data set: %v", err)
 	}
