@@ -77,14 +77,19 @@ func postedFixCompressedFile() []byte {
 // postedFixPart10 wraps the main data set bytes, written as given, in a preamble and a
 // File Meta group naming postedFixSOPClass, postedFixSOPInstance and transfer syntax ts.
 func postedFixPart10(ts string, mainDataSet []byte) []byte {
-	bo := binary.LittleEndian
-	group := slices.Concat(
+	return postedFixPart10Group(slices.Concat(
 		postedFixElement(0x0002, 0x0001, "OB", 2, []byte{0x00, 0x01}),
 		postedFixUI(0x0002, 0x0002, postedFixSOPClass),
 		postedFixUI(0x0002, 0x0003, postedFixSOPInstance),
 		postedFixUI(0x0002, 0x0010, ts),
 		postedFixUI(0x0002, 0x0012, "1.2.826.0.1.3680043.8.498.1"),
-	)
+	), mainDataSet)
+}
+
+// postedFixPart10Group wraps File Meta group elements and main data set bytes, both
+// written as given, with a (0002,0000) group length that covers group exactly.
+func postedFixPart10Group(group, mainDataSet []byte) []byte {
+	bo := binary.LittleEndian
 	return slices.Concat(
 		make([]byte, 128), []byte("DICM"),
 		postedFixElement(0x0002, 0x0000, "UL", 4, bo.AppendUint32(nil, uint32(len(group)))),
@@ -279,6 +284,48 @@ func TestServerRefusesPostedObjectWithRepeatedOrOutOfOrderTags(t *testing.T) {
 			postedFixUI(0x0020, 0x000D, postedFixStudy),
 			postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
 		))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := &postedBackend{}
+			status, body := postObjects(t, backend, "/studies/"+postedFixStudy, tt.object, postedFixCompressedFile())
+			if status != http.StatusAccepted {
+				t.Errorf("status = %d, want 202: %s", status, body)
+			}
+			if !strings.Contains(body, failureReasonJSON(failureReasonCannotUnderstand)) {
+				t.Errorf("body has no Failure Reason 0x%04X: %s", failureReasonCannotUnderstand, body)
+			}
+			if len(backend.posted) != 1 || !bytes.Equal(backend.posted[0].Encoded, postedFixCompressedFile()) {
+				t.Errorf("backend got %d instances, want only the well-formed one", len(backend.posted))
+			}
+		})
+	}
+}
+
+// A parser that keeps the first value of a repeated File Meta element, or one that reads
+// group 0002 until the group changes instead of trusting (0002,0000), would see another
+// transfer syntax or identity in the bytes the backend stores.
+func TestServerRefusesPostedObjectWithAmbiguousFileMeta(t *testing.T) {
+	const explicitLE = "1.2.840.10008.1.2.1"
+	class := postedFixUI(0x0002, 0x0002, postedFixSOPClass)
+	instance := postedFixUI(0x0002, 0x0003, postedFixSOPInstance)
+	ts := postedFixUI(0x0002, 0x0010, explicitLE)
+	mainDataSet := slices.Concat(
+		postedFixUI(0x0008, 0x0016, postedFixSOPClass),
+		postedFixUI(0x0008, 0x0018, postedFixSOPInstance),
+		postedFixUI(0x0020, 0x000D, postedFixStudy),
+	)
+	tests := []struct {
+		name   string
+		object []byte
+	}{
+		{name: "repeated transfer syntax", object: postedFixPart10Group(
+			slices.Concat(class, instance, postedFixUI(0x0002, 0x0010, postedFixJPEG), ts), mainDataSet)},
+		{name: "out-of-order File Meta element", object: postedFixPart10Group(
+			slices.Concat(instance, class, ts), mainDataSet)},
+		{name: "group 0002 element after the declared group", object: postedFixPart10Group(
+			slices.Concat(class, instance, ts),
+			slices.Concat(postedFixUI(0x0002, 0x0010, postedFixJPEG), mainDataSet))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -289,9 +289,10 @@ const failureReasonNotInStudy uint16 = 0xC120
 
 // failureReasonCannotUnderstand is the STOW-RS Failure Reason (0008,1197) "Cannot
 // understand" (0xC000) for a posted object that two readers could take for different
-// instances: its File Meta names another object than its data set, or its data set
-// repeats a tag or has one out of ascending order. The server cannot tell which reading
-// the sender meant, so it does not pick one.
+// instances: its File Meta names another object than its data set, its File Meta group
+// or data set repeats a tag or has one out of ascending order, or its File Meta group
+// ends elsewhere for a parser that does not trust (0002,0000). The server cannot tell
+// which reading the sender meant, so it does not pick one.
 const failureReasonCannotUnderstand uint16 = 0xC000
 
 // handleStore reads a STOW-RS multipart/related body of application/dicom parts, stores
@@ -408,8 +409,8 @@ func (s *Server) storeDICOMParts(w http.ResponseWriter, r *http.Request, mr *Mul
 			// The backend is about to receive the posted bytes, but the checks here and
 			// in storeOne run on the parsed data set. An object that another reader could
 			// take for a different instance or study is refused before those checks:
-			// its File Meta names another object than its data set, or its data set
-			// repeats a tag (the parse kept the last value) or has one out of order.
+			// its File Meta names another object than its data set, or the read reported
+			// a repeated, out-of-order or misplaced tag (the parse kept the last value).
 			if len(tagOrderViolations) > 0 || requireFileMetaMatchesDataSet(inst.File) != nil {
 				b.reject(ds, failureReasonCannotUnderstand)
 				continue
