@@ -666,6 +666,7 @@ func WithMaxSequenceDepth(n int) ReadOption   // cap SQ nesting (default 64)
 func WithLenientDates() ReadOption            // accept partial DA forms
 func WithStopAtPixelData() ReadOption         // defer/skip the pixel-data element for partial reads
 func WithDefaultCharacterSet(cs ...string) ReadOption
+func WithTagOrderViolations(dst *[]Tag) ReadOption // report repeated or out-of-order top-level tags
 ```
 
 Two safety behaviours are mandatory and tested as regressions (PRD §9.2, §9.3):

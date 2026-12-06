@@ -275,6 +275,10 @@ type StoreBackend interface {
 
 // InstanceStoreBackend is optional. A StoreBackend that also implements it receives each posted
 // application/dicom part as it arrived, so it can store a compressed instance unchanged.
+// The server refuses one instance with Failure Reason 0xC000 (Cannot understand), and does not
+// call StoreInstance for it, when a reader could take the bytes for another instance: the File
+// Meta names another SOP Class or Instance than the data set, or the top-level data set repeats
+// a tag or has one out of ascending order. Other parts of the request are still stored.
 type InstanceStoreBackend interface {
     StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
 }
