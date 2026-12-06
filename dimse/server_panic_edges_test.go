@@ -207,6 +207,7 @@ func TestServerTLSCallbackPanicOnRejectPathIsContained(t *testing.T) {
 	assertReportedPanic(t, reported)
 
 	// The server still answers the next over-limit association with the usual rejection.
+	waitRejectionPoolIdle(t, srv)
 	_, err = scu.Associate(ctx, addr, AETitle("RADX-SCP"), VerificationContexts())
 	assertLocalLimitRejection(t, err)
 }

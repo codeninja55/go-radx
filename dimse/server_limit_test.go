@@ -34,6 +34,7 @@ func TestServerOverLimitRejectsWithLocalLimitExceeded(t *testing.T) {
 	}
 
 	for i := range 3 {
+		waitRejectionPoolIdle(t, srv)
 		assoc, err := scu.Associate(ctx, addr, AETitle("RADX-SCP"), VerificationContexts())
 		if err == nil {
 			_ = assoc.Abort(ctx)
@@ -51,6 +52,7 @@ func TestServerOverLimitRejectsWithLocalLimitExceeded(t *testing.T) {
 	var next *Association
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		waitRejectionPoolIdle(t, srv)
 		next, err = scu.Associate(ctx, addr, AETitle("RADX-SCP"), VerificationContexts())
 		if err == nil {
 			break
@@ -65,12 +67,28 @@ func TestServerOverLimitRejectsWithLocalLimitExceeded(t *testing.T) {
 		t.Fatalf("Echo on the association accepted after release = %v, %v; want success", status, err)
 	}
 
+	waitRejectionPoolIdle(t, srv)
 	_, err = scu.Associate(ctx, addr, AETitle("RADX-SCP"), VerificationContexts())
 	if err == nil {
 		t.Fatal("a second association was accepted with WithMaxAssociations(1); a rejected attempt leaked a slot")
 	}
 	assertLocalLimitRejection(t, err)
 	_ = next.Release(ctx)
+}
+
+// waitRejectionPoolIdle waits until no goroutine is answering an over-limit peer. A rejection
+// closes its connection before it returns its slot in the rejection pool, and a Server whose pool
+// is full drops the next over-limit connection with no reply. A test that expects a rejection for
+// its next attempt therefore waits for the previous one to return its slot.
+func waitRejectionPoolIdle(t *testing.T, srv *Server) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(srv.rejectSem) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the rejection pool did not become idle within 5s")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // TestServerOverLimitSilentPeerIsDropped proves a peer that connects while the server is at its
