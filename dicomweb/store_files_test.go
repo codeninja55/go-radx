@@ -374,6 +374,19 @@ func TestStoreFilesAcceptsNoPixelDataUnderEncapsulatedSyntax(t *testing.T) {
 	}
 }
 
+func TestStoreVariantsNameThemselvesWhenGivenNothing(t *testing.T) {
+	_, c := newStowRecorder(t)
+	if _, err := c.Store(t.Context()); err == nil || err.Error() != "dicomweb: Store requires at least one instance" {
+		t.Errorf("Store() error = %v, want the unchanged Store message", err)
+	}
+	if _, err := c.StoreFiles(t.Context()); err == nil || !strings.Contains(err.Error(), "StoreFiles requires at least one file") {
+		t.Errorf("StoreFiles() error = %v, want it to name StoreFiles", err)
+	}
+	if _, err := c.StoreEncoded(t.Context()); err == nil || !strings.Contains(err.Error(), "StoreEncoded requires at least one object") {
+		t.Errorf("StoreEncoded() error = %v, want it to name StoreEncoded", err)
+	}
+}
+
 func TestStoreFilesRejectsNilFile(t *testing.T) {
 	_, c := newStowRecorder(t)
 	if _, err := c.StoreFiles(t.Context(), nil); !errors.Is(err, ErrInvalidResource) {

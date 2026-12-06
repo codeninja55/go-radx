@@ -308,6 +308,9 @@ func (c *Client) StoreEncodedToStudy(ctx context.Context, study dicom.UID, objec
 
 // store encodes each instance as Explicit VR Little Endian and POSTs the objects to path.
 func (c *Client) store(ctx context.Context, path string, instances ...*dicom.DataSet) (*StoreResponse, error) {
+	if len(instances) == 0 {
+		return nil, fmt.Errorf("dicomweb: Store requires at least one instance")
+	}
 	return c.storeObjects(ctx, path, len(instances), func(i int) ([]byte, error) {
 		return encodeInstance(instances[i], defaultStorageTransferSyntax)
 	})
@@ -315,6 +318,9 @@ func (c *Client) store(ctx context.Context, path string, instances ...*dicom.Dat
 
 // storeFiles encodes each file in its own transfer syntax and POSTs the objects to path.
 func (c *Client) storeFiles(ctx context.Context, path string, files []*dicom.File) (*StoreResponse, error) {
+	if len(files) == 0 {
+		return nil, fmt.Errorf("dicomweb: StoreFiles requires at least one file")
+	}
 	return c.storeObjects(ctx, path, len(files), func(i int) ([]byte, error) {
 		return encodeFile(files[i])
 	})
@@ -323,6 +329,9 @@ func (c *Client) storeFiles(ctx context.Context, path string, files []*dicom.Fil
 // storeEncoded checks each pre-encoded object for the Part 10 prefix and POSTs the objects
 // to path unchanged.
 func (c *Client) storeEncoded(ctx context.Context, path string, objects [][]byte) (*StoreResponse, error) {
+	if len(objects) == 0 {
+		return nil, fmt.Errorf("dicomweb: StoreEncoded requires at least one object")
+	}
 	return c.storeObjects(ctx, path, len(objects), func(i int) ([]byte, error) {
 		return objects[i], requirePart10Prefix(objects[i])
 	})
@@ -333,14 +342,10 @@ func (c *Client) storeEncoded(ctx context.Context, path string, objects [][]byte
 // target), then parses and fail-closes on the application/dicom+json store response. object
 // yields the i-th object when its part is written, so an object that is encoded on demand is
 // held only until it is copied into the body. An error from object stops before anything is
-// sent.
+// sent. Each caller rejects a count of zero with a message that names its own method.
 func (c *Client) storeObjects(
 	ctx context.Context, path string, count int, object func(i int) ([]byte, error),
 ) (*StoreResponse, error) {
-	if count == 0 {
-		return nil, fmt.Errorf("dicomweb: Store requires at least one instance")
-	}
-
 	var body bytes.Buffer
 	mw := NewMultipartWriter(&body, mediaTypeDICOM)
 	for i := range count {
