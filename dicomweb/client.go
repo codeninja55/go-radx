@@ -242,12 +242,12 @@ func withClientCertificate(base http.RoundTripper, cert tls.Certificate) http.Ro
 
 // Store POSTs one or more instances as a multipart/related body of application/dicom
 // parts to the unconstrained /studies target and parses the application/dicom+json store
-// response. It is fail-closed (PRD §9.2): any failure the origin reports yields a non-nil
-// *StoreError, and the response returned with it depends on the body:
+// response. It is fail-closed (PRD §9.2): a 202 or 409, or a 200 whose store response
+// lists a failed instance, returns a non-nil *StoreError, and the response returned with
+// it depends on the body:
 //
-//   - A 200, 202 or 409 whose body is a PS3.18 store response returns the parsed
-//     StoreResponse together with the *StoreError, so the caller sees both the partial
-//     success and the failure.
+//   - A body that is a PS3.18 store response returns the parsed StoreResponse together
+//     with the *StoreError, so the caller sees both the partial success and the failure.
 //   - A 202 or 409 whose body is not a store response (a JSON error object, plain text,
 //     or nothing) returns a nil StoreResponse and a *StoreError that carries only Status.
 //
