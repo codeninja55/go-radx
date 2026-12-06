@@ -10,6 +10,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-06
+
 ### Added
 
 - `dimse.WithMaxElementLen`, `dimse.WithMaxMessageBytes(int64)` and `dimse.WithMaxInflatedBytes(int64)` set the
@@ -186,6 +188,8 @@ legacy codebase (`legacy-main`) and are not continued here.
   as a `*dimse.HandlerPanicError`; with no handler set, one log line names the panic value's type and the stack,
   never the value. An association over the `WithMaxAssociations` limit is answered with an A-ASSOCIATE-RJ
   (rejected-transient, local-limit-exceeded, PS3.8 Table 9-21) instead of a closed socket. (#174)
+- The `server` FHIR role tests no longer fail on Go 1.27 with `daemon did not stop within 5s`: each test cleanup
+  now closes the test client's idle connections before it waits for the daemon. (#171)
 
 ## [0.11.0] - 2026-06-21
 
@@ -824,7 +828,8 @@ legacy codebase (`legacy-main`) and are not continued here.
   unpinned tag. The interop-determinism section of the cross-cutting conformance statement now
   documents the contract.
 
-[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/codeninja55/go-radx/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/codeninja55/go-radx/releases/tag/v0.11.0
 [#34]: https://github.com/codeninja55/go-radx/pull/34
 [#35]: https://github.com/codeninja55/go-radx/pull/35
