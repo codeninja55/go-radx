@@ -121,3 +121,86 @@ func TestWithTagOrderViolationsIsCapped(t *testing.T) {
 		t.Errorf("recorded %d violations, want the cap %d", len(got), maxTagOrderViolations)
 	}
 }
+
+// part10WithRawGroup builds a Part 10 stream whose File Meta group and main data set are
+// the given element bytes, with a (0002,0000) group length that covers group exactly.
+func part10WithRawGroup(group, main []byte) []byte {
+	var out bytes.Buffer
+	out.Write(make([]byte, 128))
+	out.WriteString("DICM")
+	gl := []byte{0x02, 0x00, 0x00, 0x00, 'U', 'L', 4, 0, 0, 0, 0, 0}
+	gl[8], gl[9] = byte(len(group)), byte(len(group)>>8)
+	out.Write(gl)
+	out.Write(group)
+	out.Write(main)
+	return out.Bytes()
+}
+
+// A parser that keeps the first value of a repeated File Meta element, or one that reads
+// group 0002 until the group changes instead of trusting (0002,0000), sees a different
+// File Meta than this reader. The option reports all three shapes.
+func TestWithTagOrderViolationsCoversFileMeta(t *testing.T) {
+	explicit := uiElement(tagTransferSyntax, string(ExplicitVRLittleEndian))
+	implicit := uiElement(tagTransferSyntax, string(ImplicitVRLittleEndian))
+	sopClass := uiElement(tagMediaStorageSOPClass, "1.2.3")
+	sopInst := uiElement(tagMediaStorageSOPInst, "1.2.3.4")
+	main := uiElement(TagSOPInstanceUID, "1.2.3.4")
+	tests := []struct {
+		name  string
+		group []byte
+		main  []byte
+		want  []Tag
+	}{
+		{
+			name:  "repeated transfer syntax",
+			group: bytes.Join([][]byte{sopClass, sopInst, implicit, explicit}, nil),
+			main:  main,
+			want:  []Tag{tagTransferSyntax},
+		},
+		{
+			name:  "out-of-order File Meta element",
+			group: bytes.Join([][]byte{sopInst, sopClass, explicit}, nil),
+			main:  main,
+			want:  []Tag{tagMediaStorageSOPClass},
+		},
+		{
+			name:  "group 0002 element after the declared group",
+			group: bytes.Join([][]byte{sopClass, sopInst, explicit}, nil),
+			main:  bytes.Join([][]byte{implicit, main}, nil),
+			want:  []Tag{tagTransferSyntax},
+		},
+		{
+			name:  "other group inside the declared group",
+			group: bytes.Join([][]byte{sopClass, sopInst, explicit, uiElement(TagSOPClassUID, "1.2.3")}, nil),
+			main:  main,
+			want:  []Tag{TagSOPClassUID},
+		},
+		{
+			name: "second group length inside the group",
+			group: bytes.Join([][]byte{
+				{0x02, 0x00, 0x00, 0x00, 'U', 'L', 4, 0, 0, 0, 0, 0}, sopClass, sopInst, explicit,
+			}, nil),
+			main: main,
+			want: []Tag{tagFileMetaGroupLength},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := part10WithRawGroup(tt.group, tt.main)
+			var got []Tag
+			f, err := Read(bytes.NewReader(raw), WithTagOrderViolations(&got))
+			if err != nil {
+				t.Fatalf("Read: %v", err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("violations = %v, want %v", got, tt.want)
+			}
+			if f.Meta.TransferSyntaxUID != ExplicitVRLittleEndian {
+				t.Errorf("File Meta transfer syntax = %q, want the last value in the group", f.Meta.TransferSyntaxUID)
+			}
+			if _, err := Read(bytes.NewReader(raw)); err != nil {
+				t.Errorf("Read without the option: %v", err)
+			}
+		})
+	}
+}

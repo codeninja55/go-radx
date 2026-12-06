@@ -44,7 +44,7 @@ func readPreamble(br *boundedReader) ([]byte, error) {
 // required (Type 1) and read first; it bounds the group exactly, so the reader
 // consumes precisely the declared bytes and stops at the boundary before the main
 // dataset (PS3.10 Table 7.1-1).
-func readFileMeta(br *boundedReader) (*FileMeta, error) {
+func readFileMeta(br *boundedReader, tagOrderSink *[]Tag) (*FileMeta, error) {
 	h, err := readElementHeader(br, fileMetaTransferSyntax)
 	if err != nil {
 		return nil, midElementEOF(err)
@@ -78,13 +78,16 @@ func readFileMeta(br *boundedReader) (*FileMeta, error) {
 	}
 
 	inner := newBoundedReader(bytes.NewReader(groupBytes), defaultMaxElementLen)
-	elems, err := readDataSet(inner, fileMetaTransferSyntax, newReadConfig())
+	metaCfg := newReadConfig()
+	metaCfg.tagOrderSink = tagOrderSink
+	elems, err := readDataSet(inner, fileMetaTransferSyntax, metaCfg)
 	if err != nil {
 		return nil, err
 	}
 	if rem, _ := inner.remaining(); rem != 0 {
 		return nil, fmt.Errorf("dicom: file meta group length does not align with its elements: %d trailing bytes", rem)
 	}
+	metaCfg.recordFileMetaBoundaryViolations(elems, true)
 
 	return fileMetaFromDataSet(elems)
 }

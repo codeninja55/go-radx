@@ -57,10 +57,35 @@ type readConfig struct {
 // that repeats one tag many times cannot grow the caller's slice without bound.
 const maxTagOrderViolations = 64
 
+// fileMetaGroup is the group of every File Meta Information element (PS3.10 §7.1).
+const fileMetaGroup uint16 = 0x0002
+
 // recordTagOrderViolation appends t to the caller's sink, if any, up to the cap.
 func (c *readConfig) recordTagOrderViolation(t Tag) {
 	if c.tagOrderSink != nil && len(*c.tagOrderSink) < maxTagOrderViolations {
 		*c.tagOrderSink = append(*c.tagOrderSink, t)
+	}
+}
+
+// recordFileMetaBoundaryViolations reports the elements that would move the end of the
+// File Meta group for a parser that reads group 0002 until the group changes, or that
+// keeps the last (0002,0000), instead of trusting the first (0002,0000) as this reader
+// does. For the parsed File Meta group (fileMeta true) these are an element of another
+// group and a second (0002,0000); for the main data set, any group 0002 element. It does
+// nothing unless the caller asked for WithTagOrderViolations.
+func (c *readConfig) recordFileMetaBoundaryViolations(ds *DataSet, fileMeta bool) {
+	if c.tagOrderSink == nil {
+		return
+	}
+	for _, t := range ds.order {
+		switch {
+		case fileMeta && (t.Group() != fileMetaGroup || t == tagFileMetaGroupLength):
+			c.recordTagOrderViolation(t)
+		case !fileMeta && t.Group() == fileMetaGroup:
+			c.recordTagOrderViolation(t)
+		case !fileMeta && t.Group() > fileMetaGroup:
+			return
+		}
 	}
 }
 
@@ -182,9 +207,13 @@ func WithDefaultCharacterSet(cs ...string) ReadOption {
 
 // WithTagOrderViolations appends to *dst the tag of each element whose tag is not
 // greater than every tag read before it in the same data set: a repeated tag or a tag
-// out of ascending order, which PS3.5 §7.1 does not allow. It covers the top-level
-// data set, where the SOP and study identity live; the File Meta group and elements
-// inside sequence items are not checked. At most 64 tags are recorded.
+// out of ascending order, which PS3.5 §7.1 does not allow. It covers the File Meta group
+// and the top-level data set, where the transfer syntax and the SOP and study identity
+// live; elements inside sequence items are not checked. It also reports what would move
+// the end of the File Meta group for a parser that does not trust the first (0002,0000)
+// Group Length: an element of another group inside the declared group, a second
+// (0002,0000), and a group 0002 element in the main data set. At most 64 tags are
+// recorded.
 //
 // The read itself is unchanged: such a file is accepted, and for a repeated tag the
 // data set keeps the last value read. A caller that hands the original bytes onward
