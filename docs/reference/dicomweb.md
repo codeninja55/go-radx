@@ -142,11 +142,25 @@ Check the response for nil before you read it after matching `*StoreError`. In t
 because the origin listed no instance, not because it accepted none, and the error text omits the count. A body that
 cannot be read in full (over the response cap, or ended early) returns its own error, not a `*StoreError`.
 
+`Store` encodes every data set as Explicit VR Little Endian and rejects encapsulated pixel data. To send an instance in
+another transfer syntax, use `StoreFiles` with the transfer syntax in `File.Meta`, or `StoreEncoded` with bytes you
+already hold. `StoreFiles` rejects a file whose File Meta SOP Class or SOP Instance UID differs from its data set
+(trailing space or NUL padding is ignored), and a file that declares a compressed transfer syntax but carries native
+Pixel Data.
+
 ```go
 // Store POSTs one or more instances as multipart/related (application/dicom parts) to /studies
 // or /studies/{StudyInstanceUID}. Returns the parsed STOW-RS response document, or nil with a
 // *StoreError for a 202/409 whose body is not a store response.
 func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*StoreResponse, error)
+
+// StoreFiles POSTs Part 10 files, each encoded in its own File Meta transfer syntax, so an instance
+// read in a compressed transfer syntax is stored as it was read. StoreFilesToStudy targets one study.
+func (c *Client) StoreFiles(ctx context.Context, files ...*dicom.File) (*StoreResponse, error)
+
+// StoreEncoded POSTs pre-encoded Part 10 objects byte for byte, without decoding them.
+// StoreEncodedToStudy targets one study.
+func (c *Client) StoreEncoded(ctx context.Context, objects ...[]byte) (*StoreResponse, error)
 
 // StoreResponse models the application/dicom+json store response (PS3.18 §10.5).
 type StoreResponse struct {
