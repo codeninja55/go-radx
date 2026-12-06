@@ -46,7 +46,9 @@ type Sequence struct {
 	// unknownVR is true when the sequence was read from an explicit-VR element of VR
 	// UN with undefined length. The value field of such an element is Implicit VR
 	// Little Endian whatever the transfer syntax of the data set (PS3.5 §6.2.2), so
-	// the writer re-emits the UN header and encodes the items in that form.
+	// the writer re-emits the UN header and encodes the items in that form. Only
+	// the Part 10 writer reads this flag: the element itself holds VR SQ in memory,
+	// so Element.VR, DICOM JSON and Native DICOM XML report SQ for it.
 	unknownVR bool
 }
 

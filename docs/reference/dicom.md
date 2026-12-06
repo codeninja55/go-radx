@@ -332,6 +332,14 @@ whatever the transfer syntax of the data set (PS3.5 §6.2.2). The reader parses 
 `GetSequence` reaches them, and the writer re-emits the `UN` header and the implicit-VR items byte for byte. A `UN`
 element with a defined length stays opaque bytes.
 
+In memory, such an element holds VR `SQ`, not `UN`. `Element.VR` reports `SQ`, and DICOM JSON and Native DICOM XML
+encode it with VR `SQ`. Only the Part 10 writer restores the `UN` header.
+
+The reader does not guess the encoding of the value field. If a non-conformant writer encoded the items in the data
+set's explicit-VR transfer syntax, the parse fails. The error is a `*ValueError` that names the `UN` element and says
+its value field was parsed as Implicit VR Little Endian per PS3.5 Section 6.2.2. The underlying cause is reachable
+through `errors.Is` and `errors.As`, and its text is not part of the message.
+
 ### UID
 
 A `UID` is a dotted-numeric ISO OID of at most 64 characters (VR `UI`). It identifies SOP Classes and Instances,
@@ -970,6 +978,7 @@ type ValueError struct {
     Tag Tag
     VR  VR
     Msg string
+    Err error // underlying cause, if any; reachable through Unwrap, not included in Error()
 }
 ```
 
