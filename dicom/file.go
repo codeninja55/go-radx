@@ -74,6 +74,25 @@ func (c *readConfig) recordTagOrderViolation(t Tag) {
 	}
 }
 
+// recordMainDataSetFileMetaElements reports each group 0002 element in the parsed main
+// data set, which a parser may take for File Meta. The raw check after the File Meta
+// group does not see one under a deflated transfer syntax, where the bytes are a
+// deflate stream, or under Explicit VR Big Endian, where group 0002 is the bytes 00 02.
+// The walk stops at the first element past group 0002.
+func (c *readConfig) recordMainDataSetFileMetaElements(ds *DataSet) {
+	if c.tagOrder == nil {
+		return
+	}
+	for _, t := range ds.order {
+		if t.Group() > fileMetaGroup {
+			return
+		}
+		if t.Group() == fileMetaGroup {
+			c.recordTagOrderViolation(t)
+		}
+	}
+}
+
 // recordFileMetaGroupViolations reports the elements of the parsed File Meta group that
 // would move its end for a parser that reads group 0002 until the group changes, or
 // keeps the last (0002,0000), instead of trusting the first (0002,0000) as this reader
@@ -212,8 +231,10 @@ func WithDefaultCharacterSet(cs ...string) ReadOption {
 // live; elements inside sequence items are not checked. It also reports what would move
 // the end of the File Meta group for a parser that does not trust the first (0002,0000)
 // Group Length: an element of another group inside the declared group, a second
-// (0002,0000), and raw bytes after the declared group that start 02 00, checked before
-// any inflate and reported as the group 0002 tag a Little Endian parser would read there.
+// (0002,0000), raw bytes after the declared group that start 02 00 (checked before any
+// inflate and reported as the group 0002 tag a Little Endian parser would read there),
+// and a group 0002 element in the parsed main data set. One element can match both of
+// the last two and then appears twice.
 // At most 64 tags are recorded per read, in addition to what *dst already holds.
 //
 // The read itself is unchanged: such a file is accepted, and for a repeated tag the

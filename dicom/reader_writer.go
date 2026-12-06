@@ -89,6 +89,7 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.recordMainDataSetFileMetaElements(ds)
 
 	f := &File{Meta: meta, DataSet: ds}
 	copy(f.Preamble[:], preamble)

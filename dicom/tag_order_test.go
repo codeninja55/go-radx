@@ -164,10 +164,12 @@ func TestWithTagOrderViolationsCoversFileMeta(t *testing.T) {
 			want:  []Tag{tagMediaStorageSOPClass},
 		},
 		{
+			// Both the raw bytes after the group and the parsed main data set show it,
+			// so the tag is reported twice.
 			name:  "group 0002 element after the declared group",
 			group: bytes.Join([][]byte{sopClass, sopInst, explicit}, nil),
 			main:  bytes.Join([][]byte{implicit, main}, nil),
-			want:  []Tag{tagTransferSyntax},
+			want:  []Tag{tagTransferSyntax, tagTransferSyntax},
 		},
 		{
 			name:  "other group inside the declared group",
@@ -240,6 +242,16 @@ func TestWithTagOrderViolationsChecksRawBytesAfterFileMeta(t *testing.T) {
 			want: []Tag{tagTransferSyntax}},
 		{name: "ordinary big endian", ts: ExplicitVRBigEndian,
 			main: []byte{0x00, 0x08, 0x00, 0x18, 'U', 'I', 0x00, 0x04, '1', '.', '2', 0x00}},
+		// The raw bytes do not start 02 00 in the next two cases, but the parsed main data
+		// set opens with a group 0002 element that a parser may take for File Meta.
+		{name: "deflated data set opening with group 0002", ts: DeflatedExplicitVRLittleEndian,
+			main: deflate(t, slices.Concat(uiElement(tagTransferSyntax, string(ImplicitVRLittleEndian)), inflated)),
+			want: []Tag{tagTransferSyntax}},
+		{name: "big endian data set opening with group 0002", ts: ExplicitVRBigEndian,
+			main: slices.Concat(
+				[]byte{0x00, 0x02, 0x00, 0x10, 'U', 'I', 0x00, 0x04, '1', '.', '2', 0x00},
+				[]byte{0x00, 0x08, 0x00, 0x18, 'U', 'I', 0x00, 0x04, '1', '.', '2', 0x00}),
+			want: []Tag{tagTransferSyntax}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
