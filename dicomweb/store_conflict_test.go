@@ -5,6 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +53,41 @@ func TestStoreKeepsStatusWhenFailureBodyIsNotAStoreResponse(t *testing.T) {
 				t.Errorf("HTTP %d, %s: got a store response from a body that is not one", status, name)
 			}
 		}
+	}
+}
+
+// acceptedCount matches an accepted count printed in a store error.
+var acceptedCount = regexp.MustCompile(`accepted \d`)
+
+// When the origin reports no accepted and no failed instance, the error text must not
+// state an accepted count it was never given, and must not echo the response body.
+func TestStoreErrorDoesNotReportAnUnknownAcceptedCount(t *testing.T) {
+	const marker = "BODY-MARKER-must-not-appear"
+	for _, status := range []int{http.StatusAccepted, http.StatusConflict} {
+		for name, body := range map[string]string{"plain text": marker, "empty body": ``, "sparse store response": `{}`} {
+			_, err := storeAgainst(t, status, body)
+			if _, ok := errors.AsType[*StoreError](err); !ok {
+				t.Fatalf("HTTP %d, %s: error = %v, want a *StoreError", status, name, err)
+			}
+			msg := err.Error()
+			if acceptedCount.MatchString(msg) {
+				t.Errorf("HTTP %d, %s: error %q states an accepted count the origin did not report", status, name, msg)
+			}
+			if !strings.Contains(msg, strconv.Itoa(status)) {
+				t.Errorf("HTTP %d, %s: error %q does not carry the HTTP status", status, name, msg)
+			}
+			if strings.Contains(msg, marker) {
+				t.Errorf("HTTP %d, %s: error %q echoes the response body", status, name, msg)
+			}
+		}
+	}
+}
+
+// A reported accepted count is still printed when no per-instance failure is listed.
+func TestStoreErrorReportsAKnownAcceptedCount(t *testing.T) {
+	msg := (&StoreError{Status: http.StatusAccepted, Accepted: 2}).Error()
+	if !strings.Contains(msg, "accepted 2") {
+		t.Errorf("error %q does not report the accepted count", msg)
 	}
 }
 
