@@ -12,10 +12,29 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dicom.DataSet.ReplaceUIDs` and `dicom.File.ReplaceUIDs` replace UIDs from a caller-supplied map at every
+  nesting level, validate each replacement before any change, keep the File Meta SOP identity in step, and return
+  the previous values as PS3.3 C.12.1.1.9 defines the Modified Attributes Sequence item.
+  `dicom.DataSet.AppendOriginalAttributes` records them as a new Original Attributes Sequence (0400,0561) item
+  and preserves existing items. (#162)
+- `dicomweb.Client.StoreFiles` / `StoreFilesToStudy` post `*dicom.File` values over STOW-RS, each encoded in its
+  own File Meta transfer syntax, so an instance read in a compressed transfer syntax is stored with its fragment
+  stream unchanged; a File Meta that names a different instance than the data set is rejected before anything
+  is sent. `StoreEncoded` / `StoreEncodedToStudy` post pre-encoded Part 10 objects byte for byte. (#161)
+
 - `radx render` exports pixel frames to PNG or PPM through `dicom.RenderFrame` (dcm2pnm family):
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
   fail-closed on a pixel-less object, an unsupported photometric interpretation, or a codec this build
   cannot decode. Moves the dcm2pnm row to PARTIAL (TIFF/BMP/JPEG output and img2dcm import remain). (#158)
+- `dicomweb.InstanceStoreBackend` is an optional STOW-RS server backend interface that receives each posted
+  `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
+  the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
+  only `StoreBackend` are unaffected. The server refuses one posted instance with Failure Reason 0xC000, and still
+  stores the others in the request, when two DICOM parsers could read it as different objects: a repeated or
+  out-of-order tag in the File Meta group or the top-level data set, a File Meta group whose end is ambiguous, a
+  File Meta that names another instance than the data set, or a SOP Class, SOP Instance or Study Instance UID that
+  holds more than one value. The new read option `dicom.WithTagOrderViolations` reports the repeated, out-of-order
+  and misplaced tags of a read without changing what the read returns. (#164)
 - The user-facing CLI reference (`docs/reference/cli.md`, `servers.md`) now documents `radx transcode`,
   `compose`, `render`, the DIMSE TLS flag group, and `serve dimse`, and the corrected served-FHIR-interaction
   lists (update/patch/delete, search depth, batch). (#158)
@@ -67,6 +86,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- The toolchain every CI job builds with moves from Go 1.26.4 to Go 1.27.4, and golangci-lint from 2.12.2 to
+  2.15.0. The minimum supported Go stays 1.26.4 (the `go` directive), and a new `min-go` CI job builds and tests
+  on exactly that version. The codec job no longer puts unrelated system libraries on its library path. (#175)
+
 - The dicom parity matrix's ISO 2022 row is restored to MET: the per-item charset-in-sequences behaviour
   flagged as untested by the 2026-07-04 re-verification is now covered by reader tests (item-scoped
   (0008,0005) override applied inside the item, not leaked to siblings or top level). Aggregate is
@@ -99,6 +122,34 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
+- The DICOM reader accepts a DS or IS value with leading spaces, more than one trailing space, or an empty value
+  in a multi-valued field, as PS3.5 Table 6.2-1 and §6.4 permit, and writes the value field back byte for byte.
+  A value outside the lexical rules no longer fails the read: it keeps its text, `GetDecimal` and the numeric
+  accessors report no value, and the new `Decimals.Validate` and `DataSet.ValidateValues` report it by tag and
+  VR. `Decimal.IsValid` reports whether a value carries a number; the DICOM JSON and XML encoders reject a DS or
+  IS value that does not, and a value over the 16-byte cap or outside the DS repertoire is never parsed. (#159)
+- `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
+  resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
+  been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
+- `dicomweb.Client.Store` returns a `*StoreError` carrying the HTTP status when a 202 or 409 response body is
+  not a PS3.18 store response (a JSON error object, plain text, or nothing), instead of a generic parse error
+  that lost the status. (#165)
+- `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
+  deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
+  differs from the uncompressed encoding and inflates to exactly it. (#166)
+- A FHIR resource marshalled by value (`json.Marshal(patient)`), or held by value in a map or an interface, now
+  carries `resourceType` and its primitive `_field` siblings, the same as one marshalled by pointer: the
+  generator emits `MarshalJSON` on the value receiver for every R4 and R5 resource. The allocation count of a
+  marshal is unchanged; the bytes allocated grow by one copy of each resource. A direct call to `MarshalJSON` on a
+  nil resource pointer now panics for every resource type, as for any value-receiver method; before, a resource
+  type with no primitive `_field` sibling, such as `OperationOutcome`, returned an object that held only
+  `resourceType`. `json.Marshal` of a nil pointer still writes `null`. (#167)
+- The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
+  Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
+  header and the implicit-VR items byte for byte, including inside a defined-length item. A value field that
+  cannot be read in that form, such as one a non-conformant writer encoded in the data set's explicit-VR syntax,
+  returns a `*ValueError` that names the UN element. Earlier releases read such a value in the file's transfer
+  syntax. (#160)
 - The DIMSE server answers a C-STORE whose data set cannot be decoded with a 0xC210 C-STORE-RSP (in the "Cannot
   understand" range; `dimse.StatusStoreDecodeFailure`) and keeps the association open, and sends an A-ABORT before it
   closes on any other message it cannot process, instead of closing the socket with no reply. `dimse.WithErrorHandler`

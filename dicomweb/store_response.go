@@ -104,25 +104,37 @@ func usOrZero(v int64) uint16 {
 	return uint16(v)
 }
 
-// StoreError reports a STOW-RS transfer in which one or more instances were rejected. It
-// is the fail-closed signal (PRD §9.2): Store returns it alongside the parsed
-// StoreResponse so neither the partial success nor the failure is silently dropped. It
-// names each failed instance's Failure Reason by its registered name, never any patient
-// value (PRD §9.1).
+// StoreError reports a STOW-RS transfer that the origin did not complete: an HTTP 202 or
+// 409, or a 200 whose store response lists a failed instance. It is the fail-closed signal
+// (PRD §9.2). When the response body is a PS3.18 store response, Store returns the parsed
+// StoreResponse alongside this error, so neither the partial success nor the failure is
+// silently dropped. When a 202 or 409 body is not a store response (a JSON error object,
+// plain text, or nothing), Store returns a nil StoreResponse with this error, and only
+// Status is set. The error names each failed instance's Failure Reason by its registered
+// name, never any patient value or response body content (PRD §9.1).
 type StoreError struct {
-	// Failed is the list of rejected instances, copied from the response. It may be empty
-	// when the origin signalled failure through the HTTP status alone (a sparse store
-	// response); Status then records that status.
+	// Failed is the list of rejected instances, copied from the store response. It is
+	// empty when the origin signalled failure through the HTTP status alone: a store
+	// response with no Failed SOP Sequence, or a body that is not a store response.
 	Failed []dicom.FailedSOPInstance
-	// Accepted is the count of instances the origin did accept.
+	// Accepted is the number of instances the store response lists as accepted (the
+	// Referenced SOP Sequence). It counts listed instances, not stored ones. When Failed is
+	// also empty, 0 means the origin listed no instance, including when the body is not a
+	// store response; it does not mean the origin accepted none, and Error omits it.
 	Accepted int
-	// Status is the HTTP status the origin returned (202 partial, 409 none accepted).
+	// Status is the HTTP status the origin returned: 200 when the store response lists a
+	// failed instance, 202 when some instances were accepted, 409 when none were.
 	Status int
 }
 
 func (e *StoreError) Error() string {
 	if len(e.Failed) == 0 {
 		// The origin reported failure via the status with no per-instance detail.
+		if e.Accepted == 0 {
+			// No instance was listed either way, so there is no accepted count to report.
+			return fmt.Sprintf("dicomweb: STOW-RS store reported failure (HTTP %d) with no accepted or failed instance listed",
+				e.Status)
+		}
 		return fmt.Sprintf("dicomweb: STOW-RS store reported failure (HTTP %d, accepted %d) with no Failed SOP Sequence",
 			e.Status, e.Accepted)
 	}

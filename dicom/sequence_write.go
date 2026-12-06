@@ -12,6 +12,9 @@ import (
 // Delimitation Item (FFFE,E0DD). Each item re-emits the length form it was read with
 // so a sequence round-trips byte-identically (PS3.5 §7.5; Codex DCM-005).
 func encodeSequenceValue(w io.Writer, seq *Sequence, ts TransferSyntax) (uint32, error) {
+	if seq.unknownVR {
+		ts = ImplicitVRLittleEndian
+	}
 	var n uint32
 	for _, it := range seq.items {
 		written, err := encodeItem(w, it, ts)

@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3 # installs Go 1.26 + golangci-lint 2.12.2 per mise.toml [tools]
+      - uses: jdx/mise-action@v3 # installs Go 1.27 + golangci-lint 2.15.0 per mise.toml [tools]
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       # Pin the Go module and build caches to fixed runner-temp paths (OFF the checked-out workspace,
@@ -51,9 +51,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: pin-drift (reference tools + interop images pinned)
         # Fails if a reference tool or interop image floated back to an unpinned reference (a
         # `:latest` image tag, an `@latest` install, or an unpinned pip/apt install). Pins of record
@@ -108,6 +108,28 @@ jobs:
         # cross-cutting.md.
         run: tools/cover-critical.sh coverage.out
 
+  min-go:
+    # go.mod declares go 1.26.4 as the minimum a consumer needs. Every other job builds with the
+    # newer toolchain pinned in mise.toml, so nothing else proves the library still builds and
+    # passes its tests on the declared minimum. GOTOOLCHAIN=local stops the go command from
+    # downloading a newer toolchain and hiding a break.
+    name: Minimum supported Go (1.26.4 - build and tests)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "0"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26.4"
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Build (root module and cmd/radx through the workspace)
+        run: go build ./... ./cmd/radx/...
+      - name: Test (root module)
+        run: go test -count=1 ./...
+
   conformance:
     name: DICOM conformance (dciodvfy + pydicom, enforced)
     runs-on: ubuntu-latest
@@ -129,9 +151,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Install dicom3tools (provides dciodvfy) + pydicom
         run: |
           # dciodvfy is a David Clunie dicom3tools program (Ubuntu universe), NOT a dcmtk tool —
@@ -162,7 +184,7 @@ jobs:
       CI: "true" # flips tools/fhir-conformance/validate.sh from skip-locally to fail-if-absent
     steps:
       - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3 # installs Go 1.26 per mise.toml [tools]; the gate runs `go run` for the fixtures
+      - uses: jdx/mise-action@v3 # installs Go 1.27 per mise.toml [tools]; the gate runs `go run` for the fixtures
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       # Pin Go caches to runner-temp via a step (the runner context is invalid in a job-level env).
@@ -176,9 +198,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Install JDK 17 (the HL7 validator_cli.jar runs on the JDK)
         # The validator is the official HL7 validator_cli.jar (NOT a container) — the M6a
         # mechanism decision recorded in tools/versions. It is pinned by version AND SHA-256
@@ -232,9 +254,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-interop-${{ matrix.leg }}-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-interop-${{ matrix.leg }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-interop-${{ matrix.leg }}-
+            go-1.27.4-${{ runner.os }}-interop-${{ matrix.leg }}-
       - name: ${{ matrix.leg }} interop tests
         # GitHub-hosted ubuntu runners ship Docker; testcontainers manages the Orthanc,
         # dcm4chee-arc, python-hl7 MLLP peer, and HAPI FHIR stacks behind the pinned image
@@ -252,7 +274,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.4"
+          go-version: "1.27.4"
           # setup-go caches GOMODCACHE + GOCACHE keyed on the Go version and the named go.sum; scope
           # it to the root module so the scan of ./... reuses the module download and build objects.
           cache: true
@@ -281,7 +303,7 @@ jobs:
         working-directory: cmd/radx
     steps:
       - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3 # installs Go 1.26 + golangci-lint 2.12.2 per mise.toml [tools]
+      - uses: jdx/mise-action@v3 # installs Go 1.27 + golangci-lint 2.15.0 per mise.toml [tools]
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       # Pin the Go caches to runner-temp via a step (the runner context is invalid in a job-level env).
@@ -298,9 +320,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-cmd-radx-${{ hashFiles('cmd/radx/go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-cmd-radx-${{ hashFiles('cmd/radx/go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-cmd-radx-
+            go-1.27.4-${{ runner.os }}-cmd-radx-
       - name: build
         run: go build ./...
       - name: go vet
@@ -365,9 +387,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-codecs-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-codecs-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-codecs-
+            go-1.27.4-${{ runner.os }}-codecs-
       - name: Install build tooling
         run: sudo apt-get update && sudo apt-get install -y cmake build-essential pkg-config nasm curl
       # Cache the downloaded codec source tarballs keyed on the pinned versions (tools/versions). The
@@ -441,8 +463,12 @@ jobs:
       # disagree on (lib vs lib64 vs a multiarch dir).
       - name: Resolve pkg-config and linker paths
         run: |
-          pc="$(find /usr/local -type d -name pkgconfig 2>/dev/null | sort -u | paste -sd: -)"
-          libs="$(find /usr/local -type f -name 'lib*.so*' -printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)"
+          # Match only the three codec libraries this job built. A search for every lib*.so
+          # under /usr/local also finds libraries the runner image ships for its own tools,
+          # and putting those on LD_LIBRARY_PATH makes the system assembler and linker load
+          # them in place of the system copies.
+          pc="$(find /usr/local -type f \( -name 'libopenjp2.pc' -o -name 'libturbojpeg.pc' -o -name 'charls.pc' \) -printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)"
+          libs="$(find /usr/local -type f \( -name 'libopenjp2.so*' -o -name 'libturbojpeg.so*' -o -name 'libcharls.so*' \) -printf '%h\n' 2>/dev/null | sort -u | paste -sd: -)"
           echo "PKG_CONFIG_PATH=$pc" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=$libs" >> "$GITHUB_ENV"
       # Split into three steps so the job summary pinpoints which fails on Linux (the combined
@@ -577,9 +603,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: PHI sweep
         run: mise run phi-sweep
 
@@ -612,9 +638,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Fuzz targets (bounded, hang = failure)
         run: mise run fuzz
 
@@ -649,9 +675,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Replay malformed corpus under the memory cap
         run: mise run hostile:corpus
 
@@ -681,9 +707,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Run dicom + fhir benchmarks once
         run: mise run bench
       # ADVISORY benchstat comparison against the committed baselines (PRD 11.3: benchmarks are
@@ -738,9 +764,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.26.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
+          key: go-1.27.4-${{ runner.os }}-root-${{ hashFiles('go.sum') }}
           restore-keys: |
-            go-1.26.4-${{ runner.os }}-root-
+            go-1.27.4-${{ runner.os }}-root-
       - name: Conformance-drift
         run: mise run conformance-drift
 

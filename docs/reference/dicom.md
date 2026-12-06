@@ -253,7 +253,7 @@ func (ds *DataSet) GetString(t Tag) (string, bool)        // first value of a te
 func (ds *DataSet) GetStrings(t Tag) ([]string, bool)     // all backslash-separated values
 func (ds *DataSet) GetUID(t Tag) (UID, bool)
 func (ds *DataSet) GetInt(t Tag) (int64, bool)            // IS/SS/US/SL/UL/SV/UV
-func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS
+func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS; ok is false for an empty or non-decimal first value
 func (ds *DataSet) GetSequence(t Tag) (*Sequence, bool)   // SQ
 func (ds *DataSet) GetPersonName(t Tag) (PersonName, bool)
 ```
@@ -327,6 +327,19 @@ parses defined and undefined-length items recursively, honouring both encodings,
 loss. Recursion is bounded: a configurable maximum nesting depth (default 64) guards against a maliciously deep
 sequence, returning a typed error rather than overflowing the stack.
 
+An explicit-VR element of VR `UN` with undefined length is a sequence whose value field is Implicit VR Little Endian,
+whatever the transfer syntax of the data set (PS3.5 §6.2.2). The reader parses its items in that encoding, so
+`GetSequence` reaches them, and the writer re-emits the `UN` header and the implicit-VR items byte for byte. A `UN`
+element with a defined length stays opaque bytes.
+
+In memory, such an element holds VR `SQ`, not `UN`. `Element.VR` reports `SQ`, and DICOM JSON and Native DICOM XML
+encode it with VR `SQ`. Only the Part 10 writer restores the `UN` header.
+
+The reader does not guess the encoding of the value field. If a non-conformant writer encoded the items in the data
+set's explicit-VR transfer syntax, the parse fails. The error is a `*ValueError` that names the `UN` element and says
+its value field was parsed as Implicit VR Little Endian per PS3.5 Section 6.2.2. The underlying cause is reachable
+through `errors.Is` and `errors.As`, and its text is not part of the message.
+
 ### UID
 
 A `UID` is a dotted-numeric ISO OID of at most 64 characters (VR `UI`). It identifies SOP Classes and Instances,
@@ -353,6 +366,57 @@ func (u UID) Name() string
 The single validation path is `ParseUID`/`Validate`. The prototype's writer used a weaker local check that accepted
 consecutive dots and leading zeros, diverging from the package validator (Codex DCM-009); here the writer rejects an
 invalid UID through the same path before emitting any bytes.
+
+#### Replacing UIDs and recording the originals
+
+`ReplaceUIDs` replaces UIDs from a map you supply, at every nesting level. Apply the same map to every instance of a
+study to keep the references between instances intact. It differs from de-identification: it changes UIDs only, and it
+never changes the Original Attributes Sequence.
+
+```go
+// ReplaceUIDs replaces every UI value that is a key of uids, in the data set and in every sequence item.
+// It returns the previous values in the form of the single Modified Attributes Sequence item (PS3.3
+// C.12.1.1.9). Every replacement is validated first; on an error the data set is unmodified.
+func (ds *DataSet) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
+
+// ReplaceUIDs on a File also applies the map to the File Meta SOP Class and SOP Instance UIDs.
+func (f *File) ReplaceUIDs(uids map[UID]UID) (previous *DataSet, err error)
+
+// AppendOriginalAttributes adds one item to the Original Attributes Sequence (0400,0561), creating the
+// sequence when absent and preserving existing items. It rejects an empty Previous: nothing was modified.
+func (ds *DataSet) AppendOriginalAttributes(m OriginalAttributes) error
+
+type OriginalAttributes struct {
+    ModifiedAt             time.Time // (0400,0562), required
+    ModifyingSystem        string    // (0400,0563), required, one LO value (no backslash)
+    Reason                 string    // (0400,0565), required, one CS value; Defined Terms: ReasonCoerce,
+                                     // ReasonCorrect, ReasonConvert
+    SourceOfPreviousValues string    // (0400,0564), one LO value, written empty when ""
+    Previous               *DataSet  // the single Modified Attributes Sequence (0400,0550) item, required, not empty
+}
+```
+
+A replacement that matched nothing returns an empty `previous`. There is then no modification to record, so check
+for it before you append:
+
+```go
+previous, err := f.ReplaceUIDs(map[dicom.UID]dicom.UID{oldStudyUID: newStudyUID, oldSOPUID: newSOPUID})
+if err != nil {
+    return err
+}
+if previous.Len() == 0 {
+    return nil // no UID matched; the data set is unchanged
+}
+err = f.DataSet.AppendOriginalAttributes(dicom.OriginalAttributes{
+    ModifiedAt:      time.Now(),
+    ModifyingSystem: "MY_GATEWAY",
+    Reason:          dicom.ReasonCoerce,
+    Previous:        previous,
+})
+```
+
+`ReplaceUIDs` reaches an element only when its VR is `UI`. A private UID element read under an implicit-VR transfer
+syntax has an unknown VR and is not reached.
 
 UID generation mints a new UID under a configured organisation root. This is a deliberate fail-closed design: the
 prototype generated under PixelMed's registered root `1.2.826.0.1.3680043.10`, which mislabels go-radx output as another
@@ -434,6 +498,31 @@ func (d Decimal) BigFloat() *big.Float
 func (d Decimal) Int64() (n int64, ok bool)     // ok is false if d is not integral
 func (d Decimal) MarshalJSON() ([]byte, error)  // emits the preserved lexical form, unquoted for FHIR decimal
 func (d *Decimal) UnmarshalJSON(b []byte) error
+```
+
+The reader strips the leading and trailing spaces that PS3.5 Table 6.2-1 permits on a DS or IS value and accepts an
+empty value inside a multi-valued field (PS3.5 §6.4). A value outside the VR's lexical rules does not fail the read: it
+keeps its text and validation reports it.
+
+Two questions are separate. `Decimal.IsValid` and the numeric accessors answer "does this value have a number": false
+for an empty value, for text outside the DS repertoire, for a value over 16 bytes, and for an exponent too large for any
+finite number, such as `1e999999999`. `Validate` answers "does this
+value conform to its VR": an IS such as `1.5` has a number and still does not conform. The DICOM JSON and XML encoders
+reject a DS or IS value that has no number.
+
+An even-length value field that the unpadded values cannot reproduce is written back byte for byte. An odd-length
+value field is not valid DICOM and is not kept: the writer re-encodes it from its values and pads it to even length.
+
+```go
+// Validate reports the first value that breaks the DS or IS lexical rules.
+func (v *Decimals) Validate() error
+
+// ValidateValues reports every DS and IS element with a non-conformant value, sequence items included.
+// Each *ValueError names the tag and VR and never carries the value.
+func (ds *DataSet) ValidateValues() []*ValueError
+
+// IsValid reports whether d carries a numeric value.
+func (d Decimal) IsValid() bool
 ```
 
 ### PersonName
@@ -666,6 +755,8 @@ func WithMaxSequenceDepth(n int) ReadOption   // cap SQ nesting (default 64)
 func WithLenientDates() ReadOption            // accept partial DA forms
 func WithStopAtPixelData() ReadOption         // defer/skip the pixel-data element for partial reads
 func WithDefaultCharacterSet(cs ...string) ReadOption
+func WithTagOrderViolations(dst *[]Tag) ReadOption // report repeated, out-of-order and misplaced File Meta
+                                                   // or top-level tags; the read still succeeds
 ```
 
 Two safety behaviours are mandatory and tested as regressions (PRD §9.2, §9.3):
@@ -965,6 +1056,7 @@ type ValueError struct {
     Tag Tag
     VR  VR
     Msg string
+    Err error // underlying cause, if any; reachable through Unwrap, not included in Error()
 }
 ```
 

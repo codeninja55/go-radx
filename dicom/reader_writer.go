@@ -53,7 +53,7 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	meta, err := readFileMeta(br)
+	meta, err := readFileMeta(br, cfg.tagOrder)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +61,11 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	ts := meta.TransferSyntaxUID
 	if err := checkReadableTransferSyntax(ts); err != nil {
 		return nil, err
+	}
+	if cfg.tagOrder != nil {
+		if err := cfg.recordFileMetaContinuation(br); err != nil {
+			return nil, err
+		}
 	}
 
 	main := br
@@ -84,6 +89,7 @@ func read(r io.Reader, sourcePath string, opts ...ReadOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
+	cfg.recordMainDataSetFileMetaElements(ds)
 
 	f := &File{Meta: meta, DataSet: ds}
 	copy(f.Preamble[:], preamble)

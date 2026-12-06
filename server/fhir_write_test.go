@@ -955,6 +955,7 @@ func TestFHIRRoleConditionalWriteCountsBundleTotal(t *testing.T) {
 	runErr := make(chan error, 1)
 	go func() { runErr <- d.Run(runCtx) }()
 	defer func() {
+		releaseTestClientConnections()
 		cancelRun()
 		select {
 		case <-runErr:
