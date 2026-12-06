@@ -28,18 +28,16 @@ func (ds *DataSet) ReplaceUIDs(uids map[UID]UID) (*DataSet, error) {
 		if e.Tag == TagOriginalAttributesSequence {
 			continue
 		}
-		if sv, ok := e.Value.(*sequenceValue); ok {
-			if !sequenceHoldsUID(sv.seq, uids) {
-				continue
-			}
+		sv, isSeq := e.Value.(*sequenceValue)
+		switch {
+		case isSeq && sequenceHoldsUID(sv.seq, uids):
 			previous.Set(Element{Tag: e.Tag, VR: e.VR, Value: cloneValue(e.Value)})
 			replaceUIDsInSequence(sv.seq, uids)
+		case !isSeq && replaceUIDsInElement(ds, e, uids):
+			previous.Set(e)
+		default:
 			continue
 		}
-		if !replaceUIDsInElement(ds, e, uids) {
-			continue
-		}
-		previous.Set(e)
 		if creator, ok := privateCreatorOf(ds, e.Tag); ok {
 			previous.Set(creator)
 		}
@@ -50,8 +48,12 @@ func (ds *DataSet) ReplaceUIDs(uids map[UID]UID) (*DataSet, error) {
 // ReplaceUIDs replaces UIDs in the data set of f as DataSet.ReplaceUIDs does, and
 // applies the same map to the File Meta SOP Class and SOP Instance UIDs, so the File
 // Meta keeps naming the instance the data set holds. It returns the previous values
-// of the data set; the File Meta is not part of that record.
+// of the data set; the File Meta is not part of that record. A File without a data
+// set is rejected.
 func (f *File) ReplaceUIDs(uids map[UID]UID) (*DataSet, error) {
+	if f == nil || f.DataSet == nil {
+		return nil, fmt.Errorf("dicom: ReplaceUIDs requires a File with a DataSet")
+	}
 	previous, err := f.DataSet.ReplaceUIDs(uids)
 	if err != nil {
 		return nil, err
@@ -70,9 +72,9 @@ func (f *File) ReplaceUIDs(uids map[UID]UID) (*DataSet, error) {
 // checkUIDReplacements fails before any change when a replacement is not a
 // conformant UID, or when a UI value that would have to be inspected cannot be read.
 func checkUIDReplacements(ds *DataSet, uids map[UID]UID) error {
-	for from, to := range uids {
+	for _, to := range uids {
 		if err := to.Validate(); err != nil {
-			return fmt.Errorf("dicom: replacement for UID %s: %w", from, err)
+			return fmt.Errorf("dicom: a replacement value is not a valid UID: %w", err)
 		}
 	}
 	return checkUIDValuesReadable(ds)

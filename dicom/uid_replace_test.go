@@ -3,6 +3,7 @@ package dicom
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -389,6 +390,145 @@ func TestAppendOriginalAttributesRejectsIncompleteRecord(t *testing.T) {
 			t.Errorf("Source of Previous Values is absent, want present and empty")
 		}
 	}
+}
+
+// PS3.3 C.12.1.1.9.1: a private element in the Modified Attributes Sequence is
+// accompanied by its Private Creator, also when the element is a sequence.
+func TestReplaceUIDsRecordsThePrivateCreatorOfAChangedPrivateSequence(t *testing.T) {
+	creator := uidFixPad("SYNTH CREATOR", ' ')
+	item := uidFixDefinedItem(uidFixUI(0x0008, 0x1155, uidFixOldRef))
+	in := slices.Concat(
+		uidFixElement(0x0029, 0x0010, "LO", uint32(len(creator)), creator),
+		uidFixElement(0x0029, 0x1020, "SQ", uint32(len(item)), item),
+	)
+	ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	previous, err := ds.ReplaceUIDs(uidFixMap)
+	if err != nil {
+		t.Fatalf("ReplaceUIDs: %v", err)
+	}
+	var tags []Tag
+	for e := range previous.All() {
+		tags = append(tags, e.Tag)
+	}
+	if want := []Tag{NewTag(0x0029, 0x0010), NewTag(0x0029, 0x1020)}; !slices.Equal(tags, want) {
+		t.Fatalf("previous values hold %v, want %v", tags, want)
+	}
+	if got, _ := previous.GetString(NewTag(0x0029, 0x0010)); got != "SYNTH CREATOR" {
+		t.Errorf("recorded Private Creator = %q, want %q", got, "SYNTH CREATOR")
+	}
+}
+
+// UIDs can link back to a patient, so neither the source nor the replacement UID
+// appears in the error text.
+func TestReplaceUIDsErrorOmitsTheUIDs(t *testing.T) {
+	const bad = "1.2.826.0.1.3680043.8.498.0999"
+	_, err := uidFixRead(t).ReplaceUIDs(map[UID]UID{uidFixOldSOP: bad})
+	if err == nil {
+		t.Fatal("ReplaceUIDs accepted a replacement with a leading-zero component")
+	}
+	for _, uid := range []string{uidFixOldSOP, bad} {
+		if strings.Contains(err.Error(), uid) {
+			t.Errorf("error %q contains the UID %s", err, uid)
+		}
+	}
+	var ve *ValueError
+	if !errors.As(err, &ve) {
+		t.Errorf("error %q does not wrap the UID validation error", err)
+	}
+}
+
+func TestFileReplaceUIDsRejectsAFileWithoutADataSet(t *testing.T) {
+	for name, f := range map[string]*File{"nil file": nil, "no data set": {}} {
+		if _, err := f.ReplaceUIDs(uidFixMap); err == nil {
+			t.Errorf("%s: ReplaceUIDs returned nil error", name)
+		}
+	}
+
+	// The File Meta is optional: without it only the data set is changed.
+	ds := NewDataSet()
+	ds.SetString(TagStudyInstanceUID, uidFixOldStudy)
+	if _, err := (&File{DataSet: ds}).ReplaceUIDs(uidFixMap); err != nil {
+		t.Fatalf("ReplaceUIDs without File Meta: %v", err)
+	}
+	if got, _ := ds.GetString(TagStudyInstanceUID); got != uidFixNewStudy {
+		t.Errorf("Study Instance UID = %q, want %q", got, uidFixNewStudy)
+	}
+}
+
+// uidFixNestedOriginalAttributes decodes a data set whose Referenced Series Sequence
+// item holds outer, then an Original Attributes Sequence recording uidFixOldRef.
+func uidFixNestedOriginalAttributes(t *testing.T, outer []byte) *DataSet {
+	t.Helper()
+	recorded := uidFixDefinedItem(uidFixUI(0x0008, 0x1155, uidFixOldRef))
+	item := uidFixDefinedItem(slices.Concat(
+		outer,
+		uidFixElement(0x0400, 0x0561, "SQ", uint32(len(recorded)), recorded),
+	))
+	in := uidFixElement(0x0008, 0x1115, "SQ", uint32(len(item)), item)
+	ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	return ds
+}
+
+// nestedRecordedSOP returns the Referenced SOP Instance UID that the Original
+// Attributes Sequence inside the Referenced Series Sequence item records.
+func nestedRecordedSOP(t *testing.T, ds *DataSet) string {
+	t.Helper()
+	outer, _ := ds.GetSequence(uidFixReferencedSeries)
+	for item := range outer.Items() {
+		oas, ok := item.DataSet.GetSequence(TagOriginalAttributesSequence)
+		if !ok {
+			t.Fatal("nested Original Attributes Sequence not found")
+		}
+		for rec := range oas.Items() {
+			uid, _ := rec.DataSet.GetString(uidFixReferencedSOP)
+			return uid
+		}
+	}
+	t.Fatal("nested recorded Referenced SOP Instance UID not found")
+	return ""
+}
+
+// An Original Attributes Sequence records previous values wherever it is, so a match
+// inside one nested in a sequence item is neither replaced nor counted as a change.
+func TestReplaceUIDsLeavesANestedOriginalAttributesSequence(t *testing.T) {
+	t.Run("only match is recorded", func(t *testing.T) {
+		ds := uidFixNestedOriginalAttributes(t, nil)
+		previous, err := ds.ReplaceUIDs(uidFixMap)
+		if err != nil {
+			t.Fatalf("ReplaceUIDs: %v", err)
+		}
+		if previous.Len() != 0 {
+			t.Errorf("previous values hold %d attributes, want none", previous.Len())
+		}
+		if got := nestedRecordedSOP(t, ds); got != uidFixOldRef {
+			t.Errorf("recorded value = %q, want %q", got, uidFixOldRef)
+		}
+	})
+	t.Run("sibling match is replaced", func(t *testing.T) {
+		ds := uidFixNestedOriginalAttributes(t, uidFixUI(0x0020, 0x000E, uidFixOldSeries))
+		previous, err := ds.ReplaceUIDs(uidFixMap)
+		if err != nil {
+			t.Fatalf("ReplaceUIDs: %v", err)
+		}
+		if _, ok := previous.Get(uidFixReferencedSeries); !ok {
+			t.Errorf("previous values do not hold the changed sequence")
+		}
+		outer, _ := ds.GetSequence(uidFixReferencedSeries)
+		for item := range outer.Items() {
+			if got, _ := item.DataSet.GetString(TagSeriesInstanceUID); got != uidFixNewSeries {
+				t.Errorf("Series Instance UID = %q, want %q", got, uidFixNewSeries)
+			}
+		}
+		if got := nestedRecordedSOP(t, ds); got != uidFixOldRef {
+			t.Errorf("recorded value = %q, want %q", got, uidFixOldRef)
+		}
+	})
 }
 
 // Some writers pad a UID with SPACE in place of NULL. The padding is not part of the
