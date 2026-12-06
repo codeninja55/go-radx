@@ -136,20 +136,20 @@ func (c *readConfig) recordFileMetaContinuation(br *boundedReader) error {
 		}
 		c.recordTagOrderViolation(NewTag(fileMetaGroup, element))
 	}
-	pr := &prefixReader{prefix: head, r: br.r, ln: br.ln}
+	pr := &prefixReader{prefix: head, r: br.r}
 	br.r = pr
 	if br.ln != nil {
-		br.ln = pr
+		br.ln = prefixLen{pr: pr, ln: br.ln}
 	}
 	return nil
 }
 
-// prefixReader returns prefix and then reads from r. When r's remaining length is
-// knowable (ln non-nil) Len counts the prefix too.
+// prefixReader returns prefix and then reads from r. It has no Len method on purpose:
+// a reader with no knowable length must not satisfy lener, or newBoundedReader would
+// trust a length it cannot report.
 type prefixReader struct {
 	prefix []byte
 	r      io.Reader
-	ln     lener
 }
 
 func (p *prefixReader) Read(b []byte) (int, error) {
@@ -161,4 +161,11 @@ func (p *prefixReader) Read(b []byte) (int, error) {
 	return p.r.Read(b)
 }
 
-func (p *prefixReader) Len() int { return len(p.prefix) + p.ln.Len() }
+// prefixLen is the remaining length of a prefixReader whose source length is knowable:
+// the unread prefix plus what the source still holds.
+type prefixLen struct {
+	pr *prefixReader
+	ln lener
+}
+
+func (p prefixLen) Len() int { return len(p.pr.prefix) + p.ln.Len() }

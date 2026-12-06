@@ -2,6 +2,7 @@ package dicom
 
 import (
 	"bytes"
+	"io"
 	"slices"
 	"testing"
 )
@@ -281,5 +282,109 @@ func TestWithTagOrderViolationsCapCountsOnlyThisRead(t *testing.T) {
 	}
 	if len(got) != maxTagOrderViolations+1 || got[maxTagOrderViolations] != TagSOPInstanceUID {
 		t.Errorf("recorded %v after the %d existing entries, want one (0008,0018)", got[maxTagOrderViolations:], maxTagOrderViolations)
+	}
+}
+
+// Setting the option must not change what a read returns. The raw check after the File
+// Meta group reads four bytes ahead and puts them back, so the bytes remaining in a
+// source of known length must still count them: the reader compares each declared
+// length against that figure before it allocates. The cases are data sets of a few
+// bytes, where four bytes decide whether a length fits.
+func TestWithTagOrderViolationsDoesNotChangeTheRead(t *testing.T) {
+	group := bytes.Join([][]byte{
+		uiElement(tagMediaStorageSOPClass, "1.2.3"),
+		uiElement(tagMediaStorageSOPInst, "1.2.3.4"),
+		uiElement(tagTransferSyntax, string(ExplicitVRLittleEndian)),
+	}, nil)
+	emptyValue := []byte{0x08, 0x00, 0x18, 0x00, 'U', 'I', 0x00, 0x00}
+	twoBytes := []byte{0x08, 0x00, 0x18, 0x00, 'U', 'I', 0x02, 0x00, '1', 0x00}
+
+	tests := []struct {
+		name    string
+		main    []byte
+		wantErr bool
+		wantLen int
+	}{
+		{name: "no main data set", main: nil, wantLen: 0},
+		{name: "one element with an empty value", main: emptyValue, wantLen: 1},
+		{name: "one element with a two-byte value", main: twoBytes, wantLen: 1},
+		{name: "two elements with empty values",
+			main: slices.Concat(emptyValue, []byte{0x08, 0x00, 0x50, 0x00, 'S', 'H', 0x00, 0x00}), wantLen: 2},
+		{name: "value one byte short", main: twoBytes[:len(twoBytes)-1], wantErr: true},
+		{name: "header cut after the tag", main: emptyValue[:4], wantErr: true},
+		{name: "header cut inside the tag", main: emptyValue[:3], wantErr: true},
+		{name: "header cut after the VR", main: emptyValue[:6], wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := part10WithRawGroup(group, tt.main)
+
+			plain, plainErr := Read(bytes.NewReader(raw))
+			var violations []Tag
+			reported, reportedErr := Read(bytes.NewReader(raw), WithTagOrderViolations(&violations))
+
+			if (plainErr != nil) != tt.wantErr {
+				t.Fatalf("Read without the option: err = %v, wantErr = %v", plainErr, tt.wantErr)
+			}
+			if (reportedErr != nil) != tt.wantErr {
+				t.Fatalf("Read with the option: err = %v, wantErr = %v", reportedErr, tt.wantErr)
+			}
+			if len(violations) != 0 {
+				t.Errorf("violations = %v, want none", violations)
+			}
+			if tt.wantErr {
+				return
+			}
+			if got := plain.DataSet.Len(); got != tt.wantLen {
+				t.Errorf("without the option: %d elements, want %d", got, tt.wantLen)
+			}
+			if got := reported.DataSet.Len(); got != tt.wantLen {
+				t.Errorf("with the option: %d elements, want %d", got, tt.wantLen)
+			}
+		})
+	}
+}
+
+// The raw check after the File Meta group reads ahead and puts the bytes back. The
+// reader must then yield the same bytes and report the same number remaining as before.
+// A source with no knowable length must stay that way: the wrapper must not satisfy
+// lener, or a later newBoundedReader would trust a length that does not exist.
+func TestFileMetaContinuationCheckLeavesTheReaderUnchanged(t *testing.T) {
+	src := []byte{0x08, 0x00, 0x18, 0x00, 'U', 'I', 0x02, 0x00, '1', 0x00}
+	check := func(t *testing.T, br *boundedReader) {
+		t.Helper()
+		var violations []Tag
+		cfg := newReadConfig(WithTagOrderViolations(&violations))
+		if err := cfg.recordFileMetaContinuation(br); err != nil {
+			t.Fatalf("recordFileMetaContinuation: %v", err)
+		}
+		if len(violations) != 0 {
+			t.Errorf("violations = %v, want none", violations)
+		}
+	}
+
+	for _, n := range []int{0, 1, 3, 4, len(src)} {
+		br := newBoundedReader(bytes.NewReader(src[:n]), defaultMaxElementLen)
+		check(t, br)
+		if rem, ok := br.remaining(); !ok || rem != int64(n) {
+			t.Errorf("%d-byte source of known length: remaining = %d, %v; want %d, true", n, rem, ok, n)
+		}
+		got, err := io.ReadAll(br.r)
+		if err != nil || !bytes.Equal(got, src[:n]) {
+			t.Errorf("%d-byte source of known length: read back % X, %v; want % X", n, got, err, src[:n])
+		}
+	}
+
+	br := newBoundedReader(io.MultiReader(bytes.NewReader(src)), defaultMaxElementLen)
+	check(t, br)
+	if rem, ok := br.remaining(); ok {
+		t.Errorf("source of unknown length: remaining = %d, true; want not knowable", rem)
+	}
+	if _, ok := br.r.(lener); ok {
+		t.Error("source of unknown length: the reader after the check reports a length")
+	}
+	got, err := io.ReadAll(br.r)
+	if err != nil || !bytes.Equal(got, src) {
+		t.Errorf("source of unknown length: read back % X, %v; want % X", got, err, src)
 	}
 }
