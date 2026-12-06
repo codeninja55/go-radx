@@ -76,6 +76,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- The toolchain every CI job builds with moves from Go 1.26.4 to Go 1.27.4, and golangci-lint from 2.12.2 to
+  2.15.0. The minimum supported Go stays 1.26.4 (the `go` directive), and a new `min-go` CI job builds and tests
+  on exactly that version. The codec job no longer puts unrelated system libraries on its library path. (#175)
+
 - The dicom parity matrix's ISO 2022 row is restored to MET: the per-item charset-in-sequences behaviour
   flagged as untested by the 2026-07-04 re-verification is now covered by reader tests (item-scoped
   (0008,0005) override applied inside the item, not leaked to siblings or top level). Aggregate is
@@ -108,6 +112,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
+- `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
+  resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
+  been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
+- `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
+  deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
+  differs from the uncompressed encoding and inflates to exactly it. (#166)
 - The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
   Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
   header and the implicit-VR items byte for byte, including inside a defined-length item. (#160)
