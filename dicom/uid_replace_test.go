@@ -358,12 +358,26 @@ func TestOriginalAttributesSurviveALaterReplacement(t *testing.T) {
 }
 
 func TestAppendOriginalAttributesRejectsIncompleteRecord(t *testing.T) {
-	complete := uidFixModification(NewDataSet())
+	previous := NewDataSet()
+	previous.SetString(TagStudyInstanceUID, uidFixOldStudy)
+	complete := uidFixModification(previous)
+	if err := NewDataSet().AppendOriginalAttributes(complete); err != nil {
+		t.Fatalf("AppendOriginalAttributes rejected the complete record: %v", err)
+	}
 	cases := map[string]func(*OriginalAttributes){
-		"no modification time": func(m *OriginalAttributes) { m.ModifiedAt = time.Time{} },
-		"no modifying system":  func(m *OriginalAttributes) { m.ModifyingSystem = "" },
-		"no reason":            func(m *OriginalAttributes) { m.Reason = "" },
-		"no previous values":   func(m *OriginalAttributes) { m.Previous = nil },
+		"no modification time":            func(m *OriginalAttributes) { m.ModifiedAt = time.Time{} },
+		"no modifying system":             func(m *OriginalAttributes) { m.ModifyingSystem = "" },
+		"blank modifying system":          func(m *OriginalAttributes) { m.ModifyingSystem = "   " },
+		"multi-valued modifying system":   func(m *OriginalAttributes) { m.ModifyingSystem = `SYNTH\GATEWAY` },
+		"no reason":                       func(m *OriginalAttributes) { m.Reason = "" },
+		"blank reason":                    func(m *OriginalAttributes) { m.Reason = " " },
+		"multi-valued reason":             func(m *OriginalAttributes) { m.Reason = `COERCE\CORRECT` },
+		"lower-case reason":               func(m *OriginalAttributes) { m.Reason = "coerce" },
+		"reason over 16 bytes":            func(m *OriginalAttributes) { m.Reason = "COERCE_COERCE_COE" },
+		"reason outside the repertoire":   func(m *OriginalAttributes) { m.Reason = "COERCE-1" },
+		"multi-valued source of previous": func(m *OriginalAttributes) { m.SourceOfPreviousValues = `SYNTH\SOURCE` },
+		"no previous values":              func(m *OriginalAttributes) { m.Previous = nil },
+		"empty previous values":           func(m *OriginalAttributes) { m.Previous = NewDataSet() },
 	}
 	for name, breakIt := range cases {
 		m := complete
@@ -389,6 +403,40 @@ func TestAppendOriginalAttributesRejectsIncompleteRecord(t *testing.T) {
 		if _, ok := item.DataSet.Get(TagSourceOfPreviousValues); !ok {
 			t.Errorf("Source of Previous Values is absent, want present and empty")
 		}
+	}
+}
+
+// PS3.3 C.12.1.1.9 lists Defined Terms for the reason, so another CS value is allowed.
+func TestAppendOriginalAttributesAcceptsAReasonOutsideTheDefinedTerms(t *testing.T) {
+	previous := NewDataSet()
+	previous.SetString(TagStudyInstanceUID, uidFixOldStudy)
+	m := uidFixModification(previous)
+	m.Reason = "SITE MERGE 2_ABC"
+	ds := NewDataSet()
+	if err := ds.AppendOriginalAttributes(m); err != nil {
+		t.Fatalf("AppendOriginalAttributes: %v", err)
+	}
+	seq, _ := ds.GetSequence(TagOriginalAttributesSequence)
+	for item := range seq.Items() {
+		if got, _ := item.DataSet.GetString(TagReasonForTheAttributeModification); got != m.Reason {
+			t.Errorf("reason = %q, want %q", got, m.Reason)
+		}
+	}
+}
+
+// A replacement that matched nothing changed nothing, so there is no modification to
+// record: the documented ReplaceUIDs then AppendOriginalAttributes sequence fails.
+func TestAppendOriginalAttributesRejectsAReplacementThatMatchedNothing(t *testing.T) {
+	f := uidFixRead(t)
+	previous, err := f.ReplaceUIDs(map[UID]UID{"1.2.3": "1.2.4"})
+	if err != nil {
+		t.Fatalf("ReplaceUIDs: %v", err)
+	}
+	if err := f.DataSet.AppendOriginalAttributes(uidFixModification(previous)); err == nil {
+		t.Fatal("AppendOriginalAttributes recorded a modification that did not happen")
+	}
+	if !bytes.Equal(uidFixWrite(t, f), uidFixFile()) {
+		t.Errorf("file changed although the record was rejected")
 	}
 }
 

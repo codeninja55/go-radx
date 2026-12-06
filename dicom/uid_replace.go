@@ -14,7 +14,8 @@ import (
 // of the Modified Attributes Sequence (0400,0550): each changed top-level attribute
 // with its previous value, the entire prior value of each top-level sequence that
 // holds a change, and the Private Creator of each changed private element. Pass it
-// to AppendOriginalAttributes to record the change. It is empty when nothing matched.
+// to AppendOriginalAttributes to record the change. It is empty when nothing matched;
+// there is then no change to record, and AppendOriginalAttributes rejects it.
 //
 // The Original Attributes Sequence (0400,0561) is never changed: it records previous
 // values. Every replacement is checked as a conformant UID before anything changes,
