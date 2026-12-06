@@ -12,10 +12,6 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
-- `dicomweb.InstanceStoreBackend` is an optional STOW-RS server backend interface that receives each posted
-  `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
-  the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
-  only `StoreBackend` are unaffected. (#164)
 - `dicomweb.Client.StoreFiles` / `StoreFilesToStudy` post `*dicom.File` values over STOW-RS, each encoded in its
   own File Meta transfer syntax, so an instance read in a compressed transfer syntax is stored with its fragment
   stream unchanged; a File Meta that names a different instance than the data set is rejected before anything
@@ -25,6 +21,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   `--output-dir`, `--image-format png|ppm`, `--frame`/`--all-frames`, `-R`; atomic per-frame writes,
   fail-closed on a pixel-less object, an unsupported photometric interpretation, or a codec this build
   cannot decode. Moves the dcm2pnm row to PARTIAL (TIFF/BMP/JPEG output and img2dcm import remain). (#158)
+- `dicomweb.InstanceStoreBackend` is an optional STOW-RS server backend interface that receives each posted
+  `application/dicom` part as a `PostedInstance`: the decoded file with its File Meta, the transfer syntax, and
+  the byte-exact Part 10 object, so a backend can store a compressed instance unchanged. Backends that implement
+  only `StoreBackend` are unaffected. (#164)
 - The user-facing CLI reference (`docs/reference/cli.md`, `servers.md`) now documents `radx transcode`,
   `compose`, `render`, the DIMSE TLS flag group, and `serve dimse`, and the corrected served-FHIR-interaction
   lists (update/patch/delete, search depth, batch). (#158)
@@ -120,7 +120,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   differs from the uncompressed encoding and inflates to exactly it. (#166)
 - The DICOM reader parses an explicit-VR element of VR UN with undefined length as a sequence whose items are
   Implicit VR Little Endian, as PS3.5 §6.2.2 requires, instead of failing the read. The writer re-emits the UN
-  header and the implicit-VR items byte for byte, including inside a defined-length item. (#160)
+  header and the implicit-VR items byte for byte, including inside a defined-length item. A value field that
+  cannot be read in that form, such as one a non-conformant writer encoded in the data set's explicit-VR syntax,
+  returns a `*ValueError` that names the UN element. Earlier releases read such a value in the file's transfer
+  syntax. (#160)
 
 ## [0.11.0] - 2026-06-21
 
