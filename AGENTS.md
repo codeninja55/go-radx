@@ -132,7 +132,7 @@ You must understand these healthcare standards and workflows:
 
 ### Development Environment
 
-- **Go Version**: 1.26.x (managed via mise - see `mise.toml`)
+- **Go Version**: toolchain 1.27.x (managed via mise - see `mise.toml`); minimum supported 1.26.4 (`go.mod`)
 - **Module**: `github.com/codeninja55/go-radx`
 
 ### Coding Best Practices

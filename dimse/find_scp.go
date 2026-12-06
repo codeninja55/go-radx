@@ -22,7 +22,7 @@ import (
 // The dispatcher honours a C-CANCEL-RQ arriving mid-drain by cancelling the handler's context (so its
 // iterator stops) and sending a 0xFE00 Cancel terminal RSP (PS3.7 §9.3.2.3). The handler's context is
 // derived from ctx, so Server.Shutdown also stops an in-flight query.
-func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, limits receiveLimits, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateFindContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -75,7 +75,7 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, cm
 	// of the drain. A C-FIND occupies the association until it terminates, so the only valid inbound
 	// message is a C-CANCEL-RQ; the watcher's context is the drain's, so ending the query cancels its
 	// blocking read (no dangling goroutine, PRD §9.4).
-	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, cmd.MessageID, nil)
+	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, limits, cmd.MessageID, nil)
 	defer watcher.stop()
 
 	for {
@@ -154,14 +154,14 @@ type findCancelWatcher struct {
 // re-checked before the result was queued, miscounting the interruption as a peer failure and
 // letting a Pending follow the cancel. The C-FIND drain passes nil: its select is never blocked
 // outside the watcher.
-func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMachine, msgID uint16, onCancel func()) *findCancelWatcher {
+func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMachine, limits receiveLimits, msgID uint16, onCancel func()) *findCancelWatcher {
 	ctx, cancel := context.WithCancel(parent) // #nosec G118 -- cancel is stored on the watcher and invoked via stopOnce in stop()
 	w := &findCancelWatcher{
 		result: make(chan findCancelResult, 1),
 		cancel: cancel,
 	}
 	go func() {
-		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian))
+		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
 		if err != nil {
 			// A context cancellation is the normal end-of-query teardown, not a fault: exit silently.
 			if ctx.Err() != nil {

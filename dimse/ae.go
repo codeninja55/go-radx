@@ -2,6 +2,7 @@ package dimse
 
 import (
 	"crypto/tls"
+	"fmt"
 	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
@@ -33,6 +34,19 @@ type aeConfig struct {
 	// with no WithTLS runs over plaintext TCP, unchanged. The config is never mutated in place;
 	// each transport clones it before adjusting per-connection fields.
 	tlsConfig *tls.Config
+
+	// maxElementLen, maxMessageBytes and maxInflatedBytes hold the receive limits a caller set; the
+	// matching *Set flag is false when the option was not given, so NewAE validates only what the
+	// caller asked for.
+	maxElementLen       uint32
+	maxElementLenSet    bool
+	maxMessageBytes     int64
+	maxMessageBytesSet  bool
+	maxInflatedBytes    int64
+	maxInflatedBytesSet bool
+	// limits is the resolved form NewAE builds once from the fields above. Every association the AE
+	// opens or accepts copies it, so no receive path re-derives it per PDU or per message.
+	limits receiveLimits
 }
 
 // AEOption configures an AE at construction.
@@ -100,6 +114,113 @@ func WithTLS(cfg *tls.Config) AEOption {
 	}
 }
 
+// WithMaxElementLen sets the largest single data element value, in bytes, that this AE decodes from
+// an inbound DIMSE data set (default 256 MiB, the dicom package default). It applies to every data
+// set the AE receives: a C-STORE on its Server, and the C-FIND, C-GET and C-MOVE responses and
+// C-STORE sub-operations its associations receive. A longer element fails the message before its
+// value is allocated. A Server answers such a C-STORE with 0xA700 "Refused: Out of Resources"
+// (PS3.4 Table B.2-1) and the association continues, because the whole message has been read; on
+// any other message the association ends. For encapsulated pixel data the limit applies to the
+// whole fragment stream, not to each fragment. For a Deflated data set it applies to the inflated
+// element.
+//
+// The check runs when the data set is decoded, after the whole message has been received, so this
+// limit does not bound the bytes a message holds while it arrives: WithMaxMessageBytes does. Set
+// both on a small receiver. Raising this limit lets the decoder copy a larger value out of
+// the reassembled message, so one in-flight message uses at least twice its size (the reassembled
+// bytes plus the decoded values), plus buffer-growth slack. Each concurrent association can hold
+// one such message. n must be greater than zero and no greater than the message limit (see
+// WithMaxMessageBytes); NewAE returns a *ValidationError otherwise.
+func WithMaxElementLen(n uint32) AEOption {
+	return func(c *aeConfig) {
+		c.maxElementLen = n
+		c.maxElementLenSet = true
+	}
+}
+
+// WithMaxMessageBytes sets the largest reassembled DIMSE message, in bytes as received on the wire
+// (command set plus data set), that this AE accepts (default 2 GiB). It applies to every message the
+// AE receives, on its Server and on its outbound associations. A peer that sends more is refused
+// before the extra bytes are stored. The rest of that message is never read, so the association
+// cannot stay in step and ends: a Server sends an A-ABORT.
+//
+// For a Deflated Explicit VR Little Endian data set the bytes on the wire are compressed, so this
+// limit alone would not bound the decoded data set. When n is below the dicom package's 4 GiB
+// inflated-size default and WithMaxInflatedBytes is not given, the inflated size of a deflated data
+// set is limited to n as well, so a data set this limit would refuse uncompressed is not accepted
+// because the peer deflated it. WithMaxInflatedBytes overrides that.
+//
+// Lower it to bound the bytes a small receiver holds. A message up to n bytes is held in memory and
+// then decoded, and a decoded value is allocated only as its bytes arrive, never from a declared
+// length alone. One in-flight message therefore uses at least its size on the wire plus its decoded
+// size. The decoded size is not bounded by n: a decoded data set can be several times larger than
+// its encoded form, and a value read from an inflated stream grows its buffer as the bytes arrive.
+// Size a receiver by measurement with its own data. Each concurrent association can hold one such
+// message. n must be greater than zero, and no smaller than an element limit set with
+// WithMaxElementLen; NewAE returns a *ValidationError otherwise.
+func WithMaxMessageBytes(n int64) AEOption {
+	return func(c *aeConfig) {
+		c.maxMessageBytes = n
+		c.maxMessageBytesSet = true
+	}
+}
+
+// WithMaxInflatedBytes sets the largest size, in bytes after inflation, of a Deflated Explicit VR
+// Little Endian data set this AE decodes (default: the dicom package's 4 GiB, or the message limit
+// when WithMaxMessageBytes sets one below that). It has no effect on the other transfer syntaxes,
+// which are not compressed in transit. A data set that inflates past n is refused with a
+// *dicom.LimitExceededError before the excess is decoded. A Server answers such a C-STORE with 0xA700
+// "Refused: Out of Resources" (PS3.4 Table B.2-1) and the association continues, because the whole
+// message has been read; on any other message the association ends. n must be greater than zero;
+// NewAE returns a *ValidationError otherwise.
+func WithMaxInflatedBytes(n int64) AEOption {
+	return func(c *aeConfig) {
+		c.maxInflatedBytes = n
+		c.maxInflatedBytesSet = true
+	}
+}
+
+// dicomDefaultMaxInflatedBytes mirrors the dicom package's default inflated-size bound for a Deflated
+// data set. A message limit is derived as the inflated limit only when it is lower, so setting
+// WithMaxMessageBytes can tighten that bound but never loosen it.
+const dicomDefaultMaxInflatedBytes int64 = 4 << 30
+
+// resolveLimits validates the receive limits a caller set and builds the receiveLimits every
+// association of the AE copies. It checks after all options are applied, so option order does not
+// matter.
+func (c *aeConfig) resolveLimits() error {
+	if c.maxElementLenSet && c.maxElementLen == 0 {
+		return &ValidationError{Detail: "maximum element length must be greater than zero"}
+	}
+	if c.maxMessageBytesSet && c.maxMessageBytes <= 0 {
+		return &ValidationError{Detail: "maximum message size must be greater than zero"}
+	}
+	// dicom.WithMaxInflatedBytes treats a non-positive value as unbounded, so it is refused here.
+	if c.maxInflatedBytesSet && c.maxInflatedBytes <= 0 {
+		return &ValidationError{Detail: "maximum inflated size must be greater than zero"}
+	}
+	limits := defaultReceiveLimits()
+	if c.maxMessageBytesSet {
+		limits.maxMessageBytes = c.maxMessageBytes
+	}
+	if c.maxElementLenSet {
+		if int64(c.maxElementLen) > limits.maxMessageBytes {
+			return &ValidationError{Detail: fmt.Sprintf(
+				"maximum element length %d exceeds the maximum message size %d",
+				c.maxElementLen, limits.maxMessageBytes)}
+		}
+		limits.readOpts = append(limits.readOpts, dicom.WithMaxElementLen(c.maxElementLen))
+	}
+	switch {
+	case c.maxInflatedBytesSet:
+		limits.readOpts = append(limits.readOpts, dicom.WithMaxInflatedBytes(c.maxInflatedBytes))
+	case c.maxMessageBytesSet && c.maxMessageBytes < dicomDefaultMaxInflatedBytes:
+		limits.readOpts = append(limits.readOpts, dicom.WithMaxInflatedBytes(c.maxMessageBytes))
+	}
+	c.limits = limits
+	return nil
+}
+
 // AE is a local DICOM Application Entity: the factory for outbound associations (SCU) and
 // inbound listeners (SCP). It carries no global mutable state; every knob is per-AE and set
 // with functional options. Safe for concurrent use (the config is immutable after NewAE).
@@ -123,6 +244,9 @@ func NewAE(title AETitle, opts ...AEOption) (*AE, error) {
 	}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if err := cfg.resolveLimits(); err != nil {
+		return nil, err
 	}
 	return &AE{title: title, cfg: cfg}, nil
 }

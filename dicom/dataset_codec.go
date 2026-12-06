@@ -63,7 +63,7 @@ func readDataSet(br *boundedReader, ts TransferSyntax, cfg readConfig) (*DataSet
 			// An SQ (by VR) or any other undefined-length value is a sequence delimited
 			// by a Sequence Delimitation Item, parsed structurally into nested datasets
 			// so it is never dropped (Codex DCM-005).
-			seq, err := decodeSequence(br, elementHeader{tag: h.tag, vr: VRSQ, length: h.length}, ts, cfg, 1)
+			seq, err := decodeSequenceElement(br, h, ts, cfg, 1)
 			if err != nil {
 				return nil, err
 			}
@@ -81,7 +81,9 @@ func readDataSet(br *boundedReader, ts TransferSyntax, cfg readConfig) (*DataSet
 				return nil, err
 			}
 		}
-		ds.Set(Element{Tag: h.tag, VR: h.vr, Value: v})
+		if !ds.setAppending(Element{Tag: h.tag, VR: h.vr, Value: v}) {
+			cfg.recordTagOrderViolation(h.tag)
+		}
 
 		if h.tag == TagSpecificCharacterSet {
 			cs, err := charsetFromElement(v)
@@ -195,9 +197,15 @@ func writeSequenceElement(w io.Writer, tag Tag, seq *Sequence, ts TransferSyntax
 		}
 		headerLen = n
 	}
+	// A sequence read from a VR UN element is written back under VR UN: its items stay
+	// Implicit VR Little Endian (PS3.5 §6.2.2), which an SQ header would misdescribe.
+	vr := VRSQ
+	if seq.unknownVR {
+		vr = VRUN
+	}
 	// An SQ header carries the concrete VRSQ, so the US-or-SS disambiguation does not
 	// apply: signed is false.
-	if err := writeElementHeader(w, elementHeader{tag: tag, vr: VRSQ, length: headerLen}, ts, false); err != nil {
+	if err := writeElementHeader(w, elementHeader{tag: tag, vr: vr, length: headerLen}, ts, false); err != nil {
 		return err
 	}
 	_, err := encodeSequenceValue(w, seq, ts)

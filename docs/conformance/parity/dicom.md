@@ -180,7 +180,7 @@ so this area exceeds the pydicom reference surface.
 
 | Feature | pydicom anchor | Status | go-radx evidence | Size | Notes |
 |---------|---------------|--------|------------------|------|-------|
-| Read/write validation modes | `settings.reading_validation_mode` (RAISE/WARN/IGNORE) | PARTIAL | strict by default; per-call opt-outs dicom/file.go:106 WithLenientDates, :114 WithDefaultCharacterSet | S | Deliberate fail-closed posture; no warn-and-continue mode for sloppy files |
+| Read/write validation modes | `settings.reading_validation_mode` (RAISE/WARN/IGNORE) | PARTIAL | strict by default; per-call opt-outs dicom/file.go:106 WithLenientDates, :114 WithDefaultCharacterSet | S | Deliberate fail-closed posture; no general warn-and-continue mode. DS/IS lexical faults are the exception: the value is kept and reported by `DataSet.ValidateValues` |
 | Global debug logging | `config.debug` | N-A | structured logging is the caller's concern (zap upstream) | - | |
 | Raw-element conversion hooks | `pydicom.hooks` | N-A | typed errors and functional options replace callback hooks | - | |
 | Future-behaviour switch | `config._use_future` | N-A | versioned Go module API | - | |

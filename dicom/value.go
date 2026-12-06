@@ -154,6 +154,7 @@ func (v *Floats) EncodedLen(binary.ByteOrder) uint32 {
 type Decimals struct {
 	vr   VR
 	vals []Decimal
+	raw  []byte // the verbatim value field, or nil to re-encode from vals
 }
 
 // NewDecimals constructs a DS/IS value under vr.
@@ -175,6 +176,9 @@ func (v *Decimals) Decimals() []Decimal {
 // EncodedLen joins the preserved lexical forms with backslash and pads to even with
 // SPACE (DS/IS pad with SPACE per PS3.5; see Task 1.2 note).
 func (v *Decimals) EncodedLen(binary.ByteOrder) uint32 {
+	if v.raw != nil {
+		return uint32(len(v.raw)) // #nosec G115 -- raw is only set on the read path from a 32-bit length field
+	}
 	if len(v.vals) == 0 {
 		return 0
 	}

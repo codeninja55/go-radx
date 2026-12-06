@@ -87,6 +87,9 @@ func (br *boundedReader) readN(n uint32) ([]byte, error) {
 	if n == 0 {
 		return nil, nil
 	}
+	if br.ln == nil && n > unknownSizeReadStep {
+		return br.readGrowing(n)
+	}
 	buf := make([]byte, n)
 	got, err := io.ReadFull(br.r, buf)
 	br.pos += int64(got)
@@ -95,6 +98,40 @@ func (br *boundedReader) readN(n uint32) ([]byte, error) {
 			return nil, io.ErrUnexpectedEOF
 		}
 		return nil, err
+	}
+	return buf, nil
+}
+
+// unknownSizeReadStep is the first allocation readGrowing makes for a value whose declared length
+// cannot be checked against the bytes remaining. Values up to this size are allocated whole.
+const unknownSizeReadStep = 64 << 10
+
+// readGrowing reads exactly n bytes from a source whose remaining size is unknown: an inflated
+// Deflated data set, or any io.Reader without Len (a network body, a multipart part). checkLen
+// cannot compare n with the bytes present there, so a declared length is not trusted as an
+// allocation size: the buffer starts at unknownSizeReadStep and doubles only as bytes actually
+// arrive, up to exactly n. Memory therefore follows the bytes read, at most about twice them, and a
+// length the source never delivers costs only what it did deliver. Sources of known size (an
+// in-memory reader, ReadFile's sized reader) keep the single exact allocation.
+func (br *boundedReader) readGrowing(n uint32) ([]byte, error) {
+	total := int64(n)
+	buf := make([]byte, 0, unknownSizeReadStep)
+	for int64(len(buf)) < total {
+		if len(buf) == cap(buf) {
+			grown := make([]byte, len(buf), min(2*int64(cap(buf)), total))
+			copy(grown, buf)
+			buf = grown
+		}
+		// The capacity never exceeds total, so filling it reads at most the declared length.
+		got, err := io.ReadFull(br.r, buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+got]
+		br.pos += int64(got)
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
 	}
 	return buf, nil
 }

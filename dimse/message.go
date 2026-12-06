@@ -101,9 +101,19 @@ func maxPayloadPerPDV(sendCap MaxPDULength) int {
 // streams PDVs without ever setting the last-fragment bit, or that declares an enormous dataset,
 // must not grow memory unboundedly — the reassembler refuses to accumulate past this cap and the
 // receive path aborts the association instead of allocating. The 2 GiB bound is generous (no
-// legitimate single DIMSE message approaches it) yet finite; it is intended to become configurable
-// via the Server/AE in a later increment.
+// legitimate single DIMSE message approaches it) yet finite; WithMaxMessageBytes overrides it per AE.
 const defaultMaxMessageBytes = 1 << 31 // 2 GiB
+
+// receiveLimits bounds one inbound DIMSE message. NewAE resolves it once; each reassembler copies it,
+// so the receive path reads no option per PDU. A nil readOpts decodes with the dicom package defaults.
+type receiveLimits struct {
+	maxMessageBytes int64
+	readOpts        []dicom.ReadOption
+}
+
+func defaultReceiveLimits() receiveLimits {
+	return receiveLimits{maxMessageBytes: defaultMaxMessageBytes}
+}
 
 // messageReassembler is the inbound DIMSE message state machine (DIMSE-002). It collects command
 // PDVs until command-last, decodes the command set, reads CommandDataSetType to learn whether a
@@ -117,7 +127,9 @@ type messageReassembler struct {
 	// the context); the SCP resolves it from the accepted contexts by the inbound context ID.
 	resolveTS func(pcID uint8) (dicom.TransferSyntax, error)
 	// maxBytes caps the total reassembled command+dataset size, the receive-side DoS bound.
-	maxBytes       int
+	maxBytes int64
+	// readOpts are passed to dicom.DecodeDataSet; nil keeps the dicom defaults.
+	readOpts       []dicom.ReadOption
 	pcID           uint8
 	commandBytes   []byte
 	datasetBytes   []byte
@@ -126,6 +138,10 @@ type messageReassembler struct {
 
 	command *CommandSet
 	dataset *dicom.DataSet
+	// datasetErr holds the dicom decode error when the command set decoded but the data set did
+	// not. The SCP uses it to answer that message with a failure status instead of aborting,
+	// because the whole message has been consumed and the association is still in step.
+	datasetErr error
 }
 
 // newMessageReassembler builds a reassembler that decodes the dataset with the fixed transfer
@@ -140,6 +156,16 @@ func newMessageReassembler(ts dicom.TransferSyntax) *messageReassembler {
 // context the C-STORE-RQ arrived on).
 func newMessageReassemblerFunc(resolveTS func(pcID uint8) (dicom.TransferSyntax, error)) *messageReassembler {
 	return &messageReassembler{resolveTS: resolveTS, maxBytes: defaultMaxMessageBytes}
+}
+
+// withLimits applies an AE's resolved receive limits to r and returns r. A zero receiveLimits (an AE
+// not built by NewAE) keeps the defaults rather than refusing every message.
+func (r *messageReassembler) withLimits(l receiveLimits) *messageReassembler {
+	if l.maxMessageBytes > 0 {
+		r.maxBytes = l.maxMessageBytes
+	}
+	r.readOpts = l.readOpts
+	return r
 }
 
 // add folds one PDV into the message and reports whether the message is complete. A PDV arriving
@@ -190,9 +216,10 @@ func (r *messageReassembler) add(item pdu.PresentationDataValue) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		ds, err := dicom.DecodeDataSet(bytes.NewReader(r.datasetBytes), ts)
+		ds, err := dicom.DecodeDataSet(bytes.NewReader(r.datasetBytes), ts, r.readOpts...)
 		if err != nil {
-			return false, &ProtocolError{State: Sta6, Detail: "decoding C-STORE dataset with the negotiated transfer syntax: " + err.Error()}
+			r.datasetErr = err
+			return false, &ProtocolError{State: Sta6, Detail: "decoding C-STORE dataset with the negotiated transfer syntax: " + err.Error(), Err: err}
 		}
 		r.dataset = ds
 	}
@@ -205,7 +232,7 @@ func (r *messageReassembler) add(item pdu.PresentationDataValue) (bool, error) {
 // enormous dataset, never allocates past the cap; the receive path surfaces the error and the
 // association aborts. The message names the cap, never any patient value (PRD §9.1).
 func (r *messageReassembler) checkCap(incoming int) error {
-	if len(r.commandBytes)+len(r.datasetBytes)+incoming > r.maxBytes {
+	if int64(len(r.commandBytes)+len(r.datasetBytes)+incoming) > r.maxBytes {
 		return &ProtocolError{
 			State: Sta6,
 			Detail: fmt.Sprintf("reassembled DIMSE message would exceed the %d-byte maximum message size",
@@ -253,8 +280,8 @@ func sendCommand(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, pcID 
 // DriveInbound against the association's own machine so the provider A-ABORT on an
 // unexpected/invalid PDU and the clean-close distinction are never reimplemented (the architect's
 // DUL-ownership decision).
-func receiveCommand(ctx context.Context, conn *dul.Conn, m *dul.StateMachine) (CommandSet, uint8, error) {
-	cmd, _, pcID, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian))
+func receiveCommand(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, limits receiveLimits) (CommandSet, uint8, error) {
+	cmd, _, pcID, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
 	if err != nil {
 		return CommandSet{}, 0, err
 	}

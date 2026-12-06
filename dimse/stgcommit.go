@@ -214,7 +214,7 @@ func (sc *StorageCommitment) Request(ctx context.Context, transactionUID string,
 		return Status{}, err
 	}
 
-	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts))
+	rsp, _, _, err := receiveMessage(opCtx, conn, machine, newMessageReassembler(ts).withLimits(sc.assoc.limits))
 	if err != nil {
 		return Status{}, err
 	}
@@ -424,7 +424,7 @@ func (r *CommitmentReceiver) serveReport(ctx context.Context, acc *acse.Acceptor
 	// actually arrived on, and answer on that same context: when the reporter negotiated more than
 	// one Storage Commitment context and sent on a later one, fixing on the first context would
 	// mis-decode the data set or reply on the wrong context (mirrors the C-service dispatch path).
-	cmd, ds, pcID, err := receiveMessage(ctx, conn, machine, newMessageReassemblerFunc(acceptedTransferSyntaxResolver(acc)))
+	cmd, ds, pcID, err := receiveMessage(ctx, conn, machine, newMessageReassemblerFunc(acceptedTransferSyntaxResolver(acc)).withLimits(r.ae.config().limits))
 	if err != nil {
 		return err
 	}

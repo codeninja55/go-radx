@@ -30,6 +30,36 @@ type WarnableStoreBackend interface {
 	StoreWithResult(ctx context.Context, ds *dicom.DataSet) (StoreResult, error)
 }
 
+// PostedInstance is one instance posted to STOW-RS as a whole Part 10 object
+// (an application/dicom part), as it arrived.
+type PostedInstance struct {
+	// File is the decoded object: its File Meta and its data set.
+	File *dicom.File
+	// TransferSyntax is the transfer syntax the object arrived in, from File Meta
+	// (0002,0010). A backend needs it to write the data set back unchanged: an
+	// encapsulated (compressed) data set cannot be written under any other syntax.
+	TransferSyntax dicom.TransferSyntax
+	// Encoded is the byte-exact Part 10 object as posted. A backend that persists
+	// these bytes stores exactly what the client sent.
+	Encoded []byte
+}
+
+// InstanceStoreBackend is the optional STOW-RS backend that receives each whole-object
+// instance as it arrived: the decoded file, its transfer syntax and the posted bytes.
+// The base StoreBackend receives the data set only, which is not enough to store a
+// compressed instance, because the transfer syntax and the File Meta are lost.
+//
+// The server uses StoreInstance in place of Store and StoreWithResult for every
+// application/dicom part, and keeps the posted bytes only when the backend implements this
+// interface. Because the backend may persist the posted bytes, the server first rejects the
+// request with 400 when the File Meta SOP Class or SOP Instance UID differs from the data
+// set's. The metadata-plus-bulkdata variant has no Part 10 object, so its instances
+// still arrive through StoreBackend. The returned StoreResult is meaningful only when the
+// error is nil.
+type InstanceStoreBackend interface {
+	StoreInstance(ctx context.Context, inst PostedInstance) (StoreResult, error)
+}
+
 // storeInstance stores ds through the richer WarnableStoreBackend when the backend implements
 // it, so an accept can carry a Warning Reason; a base StoreBackend reports a clean accept. The
 // returned StoreResult is meaningful only when err is nil.

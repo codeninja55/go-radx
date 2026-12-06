@@ -21,7 +21,7 @@ func TestWriteFileMetaRoundTrip(t *testing.T) {
 	if _, err := readPreamble(br); err != nil {
 		t.Fatalf("readPreamble: %v", err)
 	}
-	got, err := readFileMeta(br)
+	got, err := readFileMeta(br, nil)
 	if err != nil {
 		t.Fatalf("readFileMeta: %v", err)
 	}
