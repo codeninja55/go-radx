@@ -117,3 +117,75 @@ func TestStoreSuccessStatusWithUnreadableBodyIsNotAStoreError(t *testing.T) {
 		t.Errorf("error is a *StoreError for a 200 response: %v", err)
 	}
 }
+
+// storeWith stores one synthetic instance on an origin served by handler, with the
+// given client options, and returns what Client.Store returned.
+func storeWith(t *testing.T, handler http.HandlerFunc, opts ...ClientOption) (*StoreResponse, error) {
+	t.Helper()
+	hs := httptest.NewServer(handler)
+	t.Cleanup(hs.Close)
+	c, err := NewClient(hs.URL, append([]ClientOption{WithHTTPClient(hs.Client())}, opts...)...)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	return c.Store(t.Context(), sampleInstance("1.2.3", "1.2.3.4", "1.2.3.4.5"))
+}
+
+// A 409 body larger than the response cap is not read in full, so it is not known to be
+// anything but too large: the caller gets the limit error, not a store error.
+func TestStoreConflictBodyOverCapReturnsLimitError(t *testing.T) {
+	resp, err := storeWith(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":{"code":409,"message":"already exists, and a long explanation"}}`))
+	}, WithMaxResponseBytes(16))
+	if resp != nil {
+		t.Errorf("got a store response from a body over the cap")
+	}
+	if !errors.Is(err, ErrLimitExceeded) {
+		t.Errorf("error = %v, want ErrLimitExceeded", err)
+	}
+	if _, ok := errors.AsType[*StoreError](err); ok {
+		t.Errorf("error is a *StoreError for a body over the cap: %v", err)
+	}
+}
+
+// A 409 body that ends before its declared end was not received in full, so the caller
+// gets the read error, not a store error built from a partial body.
+func TestStoreConflictTruncatedBodyReturnsReadError(t *testing.T) {
+	const partial = `{"error":{"code":409,`
+	handlers := map[string]http.HandlerFunc{
+		"Content-Length longer than the body": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", strconv.Itoa(len(partial)+64))
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(partial))
+		},
+		"connection closed mid chunked body": func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			conn, buf, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = buf.WriteString("HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\n" +
+				"Transfer-Encoding: chunked\r\n\r\n" + strconv.FormatInt(int64(len(partial)), 16) + "\r\n" + partial + "\r\n")
+			_ = buf.Flush()
+		},
+	}
+	for name, handler := range handlers {
+		resp, err := storeWith(t, handler)
+		if resp != nil {
+			t.Errorf("%s: got a store response from a truncated body", name)
+		}
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("%s: error = %v, want io.ErrUnexpectedEOF", name, err)
+		}
+		if _, ok := errors.AsType[*StoreError](err); ok {
+			t.Errorf("%s: error is a *StoreError for a truncated body: %v", name, err)
+		}
+	}
+}
