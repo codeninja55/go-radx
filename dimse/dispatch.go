@@ -80,7 +80,7 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS)
 		if err != nil {
 			if de, ok := errors.AsType[*DataSetDecodeError](err); ok && cmd.CommandField == CommandCStoreRQ {
-				if rerr := refuseUndecodableStore(ctx, acc, cmd, pcID); rerr != nil {
+				if rerr := refuseUndecodableStore(ctx, acc, h, cmd, pcID); rerr != nil {
 					return abortOnFault(ctx, acc, networkTimeout, rerr, infoFor(cmd), report)
 				}
 				report(de, infoFor(cmd))
@@ -150,9 +150,14 @@ func faultWriteContext(ctx context.Context, configured time.Duration) (context.C
 // refuseUndecodableStore answers a C-STORE-RQ whose data set could not be decoded with a 0xC210
 // C-STORE-RSP, in the "Error: Cannot understand" Cxxx range of PS3.4 Table B.2-1 (the code
 // pynetdicom uses for a data set it could not decode). The whole message has been read, so the
-// association stays in step and can carry further operations. The context check matches the one the
-// decodable path runs, so a C-STORE on a context negotiated for another SOP Class is still a fault.
-func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, cmd CommandSet, pcID uint8) error {
+// association stays in step and can carry further operations. The checks run in the order the
+// decodable path runs them: a handler that does not store gets 0x0122 "Refused: SOP Class Not
+// Supported" as a decodable C-STORE would, because the data set is irrelevant to that refusal; and
+// a C-STORE on a context negotiated for another SOP Class is still a fault.
+func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, h any, cmd CommandSet, pcID uint8) error {
+	if _, ok := h.(StoreHandler); !ok {
+		return refuseUnsupportedStore(ctx, acc, cmd, pcID)
+	}
 	if err := validateStoreContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), acc.Machine().CurrentState()); err != nil {
 		return err
 	}

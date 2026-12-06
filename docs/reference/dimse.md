@@ -309,7 +309,8 @@ The Server answers inbound faults on the wire as follows:
 - A C-STORE whose command set decodes but whose data set does not decode with the negotiated transfer syntax gets a
   C-STORE-RSP with status `0xC210` (`StatusStoreDecodeFailure`, in the "Error: Cannot understand" range of PS3.4
   Table B.2-1; pynetdicom uses the same code for this case). The handler is not called. The association stays open for
-  further operations.
+  further operations. When the handler does not implement `StoreHandler`, the C-STORE gets `0x0122` ("Refused: SOP
+  Class Not Supported") instead, as a decodable one would.
 - Any other message the Server cannot process gets an A-ABORT (PS3.8 §9.3.8, service-user source) before the transport
   closes. This includes an undecodable data set on a command other than C-STORE. When the DUL layer detects the fault
   (a malformed or unexpected PDU), it has already sent a provider A-ABORT, and the Server sends no second one. The
