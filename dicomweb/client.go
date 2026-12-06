@@ -242,11 +242,20 @@ func withClientCertificate(base http.RoundTripper, cert tls.Certificate) http.Ro
 
 // Store POSTs one or more instances as a multipart/related body of application/dicom
 // parts to the unconstrained /studies target and parses the application/dicom+json store
-// response. It is fail-closed (PRD §9.2): when any instance failed it returns the parsed
-// StoreResponse together with a non-nil *StoreError, so the caller sees both the partial
-// success and the failure. A transport error returns a nil response and the transport
-// error. To target a specific study so the origin rejects instances from a different
-// StudyInstanceUID, use StoreToStudy.
+// response. It is fail-closed (PRD §9.2): any failure the origin reports yields a non-nil
+// *StoreError, and the response returned with it depends on the body:
+//
+//   - A 200, 202 or 409 whose body is a PS3.18 store response returns the parsed
+//     StoreResponse together with the *StoreError, so the caller sees both the partial
+//     success and the failure.
+//   - A 202 or 409 whose body is not a store response (a JSON error object, plain text,
+//     or nothing) returns a nil StoreResponse and a *StoreError that carries only Status.
+//
+// A caller that reads the response after matching *StoreError must check it for nil.
+// Every other error returns a nil response: an invalid argument, a transport error, a
+// status other than 200, 202 or 409, a body that cannot be read in full or exceeds the
+// response cap, and a 200 whose body is not a store response. To target a specific study
+// so the origin rejects instances from a different StudyInstanceUID, use StoreToStudy.
 func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*StoreResponse, error) {
 	return c.store(ctx, "/studies", instances...)
 }
@@ -255,8 +264,10 @@ func (c *Client) Store(ctx context.Context, instances ...*dicom.DataSet) (*Store
 // the origin constrains the request to that StudyInstanceUID (PS3.18 §10.5): an instance
 // whose StudyInstanceUID differs is rejected rather than silently accepted under the root
 // target. The study UID is validated as a conformant DICOM UID before it is interpolated,
-// so a malformed identifier can never inject path segments. The fail-closed semantics
-// match Store.
+// so a malformed identifier can never inject path segments; a malformed one returns a nil
+// response and an error before any request. The response and error semantics otherwise
+// match Store, including a nil response with a *StoreError for a 202 or 409 whose body is
+// not a store response.
 func (c *Client) StoreToStudy(ctx context.Context, study dicom.UID, instances ...*dicom.DataSet) (*StoreResponse, error) {
 	path, err := NewStudy(study).Path()
 	if err != nil {
