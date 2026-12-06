@@ -257,6 +257,11 @@ func marshalXMLDecimalValues(vr dicom.VR, vals []dicom.Decimal) ([]xmlValue, err
 		if d.String() == "" {
 			return nil, &EncodeError{VR: vr, Msg: "decimal value is empty"}
 		}
+		if !d.IsValid() {
+			// Text read from a value field that is not a decimal. The decoder rejects
+			// it, so the encoder must not emit it.
+			return nil, &EncodeError{VR: vr, Msg: "value is not a decimal string"}
+		}
 		if vr == dicom.VRIS {
 			if _, ok := d.Int64(); !ok {
 				return nil, &EncodeError{VR: vr, Msg: "IS value is not an integer"}

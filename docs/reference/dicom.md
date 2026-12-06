@@ -253,7 +253,7 @@ func (ds *DataSet) GetString(t Tag) (string, bool)        // first value of a te
 func (ds *DataSet) GetStrings(t Tag) ([]string, bool)     // all backslash-separated values
 func (ds *DataSet) GetUID(t Tag) (UID, bool)
 func (ds *DataSet) GetInt(t Tag) (int64, bool)            // IS/SS/US/SL/UL/SV/UV
-func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS
+func (ds *DataSet) GetDecimal(t Tag) (Decimal, bool)      // DS; ok is false for an empty or non-decimal first value
 func (ds *DataSet) GetSequence(t Tag) (*Sequence, bool)   // SQ
 func (ds *DataSet) GetPersonName(t Tag) (PersonName, bool)
 ```
@@ -447,6 +447,31 @@ func (d Decimal) BigFloat() *big.Float
 func (d Decimal) Int64() (n int64, ok bool)     // ok is false if d is not integral
 func (d Decimal) MarshalJSON() ([]byte, error)  // emits the preserved lexical form, unquoted for FHIR decimal
 func (d *Decimal) UnmarshalJSON(b []byte) error
+```
+
+The reader strips the leading and trailing spaces that PS3.5 Table 6.2-1 permits on a DS or IS value and accepts an
+empty value inside a multi-valued field (PS3.5 §6.4). A value outside the VR's lexical rules does not fail the read: it
+keeps its text and validation reports it.
+
+Two questions are separate. `Decimal.IsValid` and the numeric accessors answer "does this value have a number": false
+for an empty value, for text outside the DS repertoire, for a value over 16 bytes, and for an exponent too large for any
+finite number, such as `1e999999999`. `Validate` answers "does this
+value conform to its VR": an IS such as `1.5` has a number and still does not conform. The DICOM JSON and XML encoders
+reject a DS or IS value that has no number.
+
+An even-length value field that the unpadded values cannot reproduce is written back byte for byte. An odd-length
+value field is not valid DICOM and is not kept: the writer re-encodes it from its values and pads it to even length.
+
+```go
+// Validate reports the first value that breaks the DS or IS lexical rules.
+func (v *Decimals) Validate() error
+
+// ValidateValues reports every DS and IS element with a non-conformant value, sequence items included.
+// Each *ValueError names the tag and VR and never carries the value.
+func (ds *DataSet) ValidateValues() []*ValueError
+
+// IsValid reports whether d carries a numeric value.
+func (d Decimal) IsValid() bool
 ```
 
 ### PersonName
