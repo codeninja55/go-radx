@@ -790,7 +790,7 @@ func TestServeFindReturnsOnContextCancelWhileHandlerBlocked(t *testing.T) {
 		}
 		// Serve under the cancellable parent context; this is the call under test.
 		info := OpInfo{CallingAETitle: AETitle("FINDSCU"), CalledAETitle: AETitle("RADX-SCP")}
-		scpDone <- serveFindMessage(parentCtx, acc, handler, defaultReceiveLimits(), cmd, identifier, pcID, info)
+		scpDone <- serveFindMessage(parentCtx, acc, handler, defaultReceiveLimits(), faultSink{}, cmd, identifier, pcID, info)
 	}()
 
 	// SCU side: associate and send a C-FIND-RQ, read the first Pending, then HOLD the connection open.

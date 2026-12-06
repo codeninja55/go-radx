@@ -22,7 +22,7 @@ import (
 // The dispatcher honours a C-CANCEL-RQ arriving mid-drain by cancelling the handler's context (so its
 // iterator stops) and sending a 0xFE00 Cancel terminal RSP (PS3.7 §9.3.2.3). The handler's context is
 // derived from ctx, so Server.Shutdown also stops an in-flight query.
-func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, limits receiveLimits, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateFindContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -68,7 +68,7 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, li
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	matches := newFindMatchPump(handlerCtx, h.Find(handlerCtx, query, level, info))
+	matches := newFindMatchPump(handlerCtx, h.Find(handlerCtx, query, level, info), sink, errorInfoFor(info))
 	defer matches.stop()
 
 	// A single inbound watcher reads the association for an interleaved C-CANCEL-RQ for the lifetime
@@ -100,6 +100,9 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, li
 			matches.stop()
 			return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
 		case match := <-matches.ch:
+			if match.panicked != nil {
+				panic(match.panicked)
+			}
 			if !match.ok {
 				// The handler exhausted its matches without a terminal of its own: send the terminal
 				// Success RSP, the no-hang contract (zero matches still terminates). Stop the cancel
@@ -195,11 +198,13 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
 // findMatch is one yield pulled from a FindHandler's iterator: a status, its identifier (Pending
-// only), and ok=false once the iterator is exhausted.
+// only), and ok=false once the iterator is exhausted. panicked is non-nil when the iterator panicked;
+// the consumer re-panics with it on the association goroutine, where it is reported and aborted.
 type findMatch struct {
 	status     Status
 	identifier *dicom.DataSet
 	ok         bool
+	panicked   *HandlerPanicError
 }
 
 // findMatchPump drives a FindHandler's iter.Seq2 in a tracked goroutine, delivering each yield over a
@@ -214,12 +219,32 @@ type findMatchPump struct {
 }
 
 // newFindMatchPump starts the pump goroutine draining seq under ctx.
-func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]) *findMatchPump {
+//
+// The handler's iterator runs on the pump goroutine, out of reach of the association goroutine's
+// recover, so the pump recovers a panic itself. It hands the panic to the consumer when the consumer is
+// still waiting (it is then reported once, by the association), and reports it here with info
+// otherwise. The goroutine is started through sink so Server.Shutdown joins it: an iterator that
+// ignores its context keeps Shutdown from reporting a clean stop, as any other handler does.
+func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet], sink faultSink, info ServerErrorInfo) *findMatchPump {
 	p := &findMatchPump{
 		ch:   make(chan findMatch),
 		quit: make(chan struct{}),
 	}
-	go func() {
+	sink.spawn(func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				return
+			}
+			hp := newHandlerPanicError(r)
+			select {
+			case p.ch <- findMatch{panicked: hp}:
+			case <-ctx.Done():
+				sink.reportFault(hp, info)
+			case <-p.quit:
+				sink.reportFault(hp, info)
+			}
+		}()
 		for status, identifier := range seq {
 			select {
 			case p.ch <- findMatch{status: status, identifier: identifier, ok: true}:
@@ -235,7 +260,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		case <-ctx.Done():
 		case <-p.quit:
 		}
-	}()
+	})
 	return p
 }
 

@@ -169,6 +169,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 - The DICOM reader allocates a value whose declared length it cannot check against the bytes remaining (a Deflated
   data set, or any stream without a known size) only as its bytes arrive, so a declared length alone no longer sizes
   an allocation. `ReadFile` checks a declared length against the file size before allocating. (#173)
+- A panic in a DIMSE server handler, match iterator, negotiation hook or `tls.Config` callback no longer ends the
+  process: a panicking C-STORE handler is answered with a 0xC211 C-STORE-RSP (`dimse.StatusStoreHandlerPanic`) and
+  any other panic ends only its own association or connection. `dimse.WithErrorHandler` receives each recovered panic
+  as a `*dimse.HandlerPanicError`; with no handler set, one log line names the panic value's type and the stack,
+  never the value. An association over the `WithMaxAssociations` limit is answered with an A-ASSOCIATE-RJ
+  (rejected-transient, local-limit-exceeded, PS3.8 Table 9-21) instead of a closed socket. (#174)
 
 ## [0.11.0] - 2026-06-21
 

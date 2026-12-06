@@ -49,7 +49,7 @@ func (s moveSupport) resolveDestination(dest AETitle) (string, bool) {
 // Pending (PS3.4 C.4.2.2.3, PS3.7 §9.3.2.3). It reuses the C-FIND cancel watcher: the sub-operation
 // C-STOREs ride the separate destination association, so the only valid inbound message while a move
 // is in flight is a C-CANCEL-RQ.
-func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, move moveSupport, limits receiveLimits, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, move moveSupport, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateMoveContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -120,7 +120,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	matches := newFindMatchPump(handlerCtx, h.Move(handlerCtx, query, level, dest, info))
+	matches := newFindMatchPump(handlerCtx, h.Move(handlerCtx, query, level, dest, info), sink, errorInfoFor(info))
 	defer matches.stop()
 
 	// A single inbound watcher reads the inbound association for an interleaved C-CANCEL-RQ for the
@@ -157,6 +157,9 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 			matches.stop()
 			return sendMoveResponse(ctx, acc, cmd, pcID, StatusMoveCancel, counts)
 		case match := <-matches.ch:
+			if match.panicked != nil {
+				panic(match.panicked)
+			}
 			if !match.ok {
 				// All matches exhausted: send the terminal C-MOVE-RSP carrying the final counts. The
 				// status is faithful — Success only when nothing failed, the all-failed 0xA702 when

@@ -44,6 +44,12 @@ const (
 	AssociateRJSourceServiceUser                 uint8 = 1
 	AssociateRJSourceServiceProviderACSE         uint8 = 2
 	AssociateRJSourceServiceProviderPresentation uint8 = 3
+
+	// AssociateRJReasonLocalLimitExceeded is the Reason/Diag. value 2 for Source 3 (service-provider,
+	// presentation related function), PS3.8 Table 9-21. Value 2 means local-limit-exceeded only with
+	// Source 3: with Source 1 (service-user) it means application-context-name-not-supported, and
+	// with Source 2 (service-provider, ACSE related function) it means protocol-version-not-supported.
+	AssociateRJReasonLocalLimitExceeded uint8 = 2
 )
 
 // insignificantTransferSyntax is the placeholder transfer syntax a rejected

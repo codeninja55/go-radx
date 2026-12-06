@@ -44,16 +44,33 @@ import (
 // and the association continues. Any other fault after
 // establishment that the DUL has not already aborted is ended with an A-ABORT (PS3.8 §9.3.8) before
 // the transport closes, so the peer learns the association failed rather than seeing a bare close.
-// Every such fault is passed to report; report must not be nil. Negotiation failures, timeouts and
-// cancellation are not reported.
-func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, limits receiveLimits, h any, move moveSupport, report func(error, ServerErrorInfo)) error {
+// Every such fault is passed to sink. Negotiation failures, timeouts and cancellation are not
+// reported.
+//
+// A panic in a handler or negotiation hook on this goroutine (or relayed to it by the match pump) is
+// recovered here, once per association: it is reported as a *HandlerPanicError with the identity of
+// the operation being served (zero before negotiation completes), the peer receives an A-ABORT, and
+// only this association ends. The deferred recover is set up once per association, not per message.
+func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, limits receiveLimits, h any, move moveSupport, sink faultSink) (err error) {
+	var acc *acse.Acceptor
+	var serving ServerErrorInfo
+	defer func() {
+		if r := recover(); r != nil {
+			hp := newHandlerPanicError(r)
+			sink.reportFault(hp, serving)
+			abortAfterPanic(ctx, conn, acc, acseTimeout)
+			err = hp
+		}
+	}()
+	report := sink.reportFault
+
 	negotiateCtx := ctx
 	if acseTimeout > 0 {
 		var cancel context.CancelFunc
 		negotiateCtx, cancel = context.WithTimeout(ctx, acseTimeout)
 		defer cancel()
 	}
-	acc, err := acse.Accept(negotiateCtx, conn, params)
+	acc, err = acse.Accept(negotiateCtx, conn, params)
 	if err != nil {
 		return err
 	}
@@ -73,6 +90,7 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			MessageID:      cmd.MessageID,
 		}
 	}
+	serving = ServerErrorInfo{CallingAETitle: calling, CalledAETitle: called}
 
 	for {
 		if err := ctx.Err(); err != nil {
@@ -108,11 +126,29 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			// The peer aborted or closed the transport in an orderly way; the association is over.
 			return conn.Close()
 		case inboundMessage:
-			if derr := dispatchMessage(ctx, acc, h, move, limits, cmd, ds, pcID, calling, called); derr != nil {
+			serving = infoFor(cmd)
+			if derr := dispatchMessage(ctx, acc, h, move, limits, sink, cmd, ds, pcID, calling, called); derr != nil {
 				return abortOnFault(ctx, acc, networkTimeout, derr, infoFor(cmd), report)
 			}
 		}
 	}
+}
+
+// abortAfterPanic sends a service-user A-ABORT (PS3.8 Table 9-26: source 0, reason 0) after a
+// recovered panic. Once negotiation has completed it goes through the acceptor so the state machine
+// records the abort. A panic during negotiation (an authorizer or authenticator hook) happens after
+// the A-ASSOCIATE-RQ was read and before any reply, where an A-ABORT is also valid (PS3.8 AA-1), so
+// the PDU is written directly. The write is bounded by acseTimeout, or by defaultFaultIOTimeout when
+// that is 0, so a peer that has stopped reading cannot hold the goroutine; the caller closes the
+// connection.
+func abortAfterPanic(ctx context.Context, conn *dul.Conn, acc *acse.Acceptor, acseTimeout time.Duration) {
+	ctx, cancel := faultIOContext(ctx, acseTimeout)
+	defer cancel()
+	if acc != nil {
+		_ = acc.Abort(ctx)
+		return
+	}
+	_ = conn.WritePDU(ctx, &pdu.Abort{Source: pdu.AbortSourceServiceUser, Reason: pdu.AbortReasonNotSpecified})
 }
 
 // abortOnFault ends an established association that faulted, reports the fault, and returns err.
@@ -120,13 +156,13 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 // detected has already sent the provider A-ABORT and left Sta6, so no second abort follows. A
 // context error (Shutdown, or the idle network timeout) is returned unchanged and unreported, so
 // those paths keep closing the transport as before. The abort write is bounded (see
-// faultWriteContext) so a peer that stops reading cannot hold the goroutine.
+// faultIOContext) so a peer that stops reading cannot hold the goroutine.
 func abortOnFault(ctx context.Context, acc *acse.Acceptor, networkTimeout time.Duration, err error, info ServerErrorInfo, report func(error, ServerErrorInfo)) error {
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
 	if acc.Machine().CurrentState() == Sta6 {
-		abortCtx, cancel := faultWriteContext(ctx, networkTimeout)
+		abortCtx, cancel := faultIOContext(ctx, networkTimeout)
 		_ = acc.Abort(abortCtx)
 		cancel()
 	}
@@ -134,16 +170,18 @@ func abortOnFault(ctx context.Context, acc *acse.Acceptor, networkTimeout time.D
 	return err
 }
 
-// defaultFaultWriteTimeout bounds a write the Server makes only because something went wrong (an
-// A-ABORT after a fault) when the AE has no timeout configured for it. Such a write is a few bytes;
-// it blocks only when the peer has stopped reading, and then nothing is gained by waiting longer.
-const defaultFaultWriteTimeout = 2 * time.Second
+// defaultFaultIOTimeout bounds I/O the Server performs only because something went wrong (an
+// A-ABORT after a fault or a panic, or reading an over-limit peer's A-ASSOCIATE-RQ to reject it)
+// when the AE has no timeout configured for it. An A-ABORT is a few bytes and blocks only when the
+// peer has stopped reading; an A-ASSOCIATE-RQ follows the connection at once. Nothing is gained by
+// waiting longer in either case.
+const defaultFaultIOTimeout = 2 * time.Second
 
-// faultWriteContext derives the context for a fault-path write: bounded by configured when it is
-// positive, otherwise by defaultFaultWriteTimeout, so the write never blocks indefinitely.
-func faultWriteContext(ctx context.Context, configured time.Duration) (context.Context, context.CancelFunc) {
+// faultIOContext derives the context for fault-path I/O: bounded by configured when it is positive,
+// otherwise by defaultFaultIOTimeout, so the I/O never blocks indefinitely.
+func faultIOContext(ctx context.Context, configured time.Duration) (context.Context, context.CancelFunc) {
 	if configured <= 0 {
-		configured = defaultFaultWriteTimeout
+		configured = defaultFaultIOTimeout
 	}
 	return context.WithTimeout(ctx, configured)
 }
@@ -297,6 +335,7 @@ func dispatchMessage(
 	h any,
 	move moveSupport,
 	limits receiveLimits,
+	sink faultSink,
 	cmd CommandSet,
 	ds *dicom.DataSet,
 	pcID uint8,
@@ -325,20 +364,20 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedStore(ctx, acc, cmd, pcID)
 		}
-		_, err := serveStoreMessage(ctx, acc, sh, cmd, ds, pcID, base)
+		_, err := serveStoreMessage(ctx, acc, sh, cmd, ds, pcID, base, sink.reportFault)
 		return err
 	case CommandCFindRQ:
 		fh, ok := h.(FindHandler)
 		if !ok {
 			return refuseUnsupportedFind(ctx, acc, cmd, pcID)
 		}
-		return serveFindMessage(ctx, acc, fh, limits, cmd, ds, pcID, base)
+		return serveFindMessage(ctx, acc, fh, limits, sink, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, limits, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, mh, move, limits, sink, cmd, ds, pcID, base)
 	case CommandCGetRQ:
 		gh, ok := h.(GetHandler)
 		if !ok {

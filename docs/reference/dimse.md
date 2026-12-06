@@ -182,6 +182,7 @@ const (
 	StatusStoreDataSetMismatch Status = /* 0xA900, ServiceClassStorage */
 	StatusStoreCannotUnderstand Status = /* 0xC000, ServiceClassStorage */
 	StatusStoreDecodeFailure    Status = /* 0xC210, ServiceClassStorage: data set could not be decoded */
+	StatusStoreHandlerPanic     Status = /* 0xC211, ServiceClassStorage: the StoreHandler panicked */
 
 	// Query/Retrieve FIND
 	StatusFindPending Status = /* 0xFF00, ServiceClassFind */
@@ -378,22 +379,47 @@ The Server answers inbound faults on the wire as follows:
   A-ABORT write is bounded by the AE's network timeout, or by 2 seconds when that timeout is 0, so a peer that has
   stopped reading cannot hold the association.
 
+A panic in application code does not stop the server:
+
+- A panicking `StoreHandler` is answered with a C-STORE-RSP of `0xC211` (`StatusStoreHandlerPanic`, in the "Error:
+  Cannot understand" range of PS3.4 Table B.2-1; pynetdicom uses the same code for this case). The association
+  continues.
+- A panic in any other handler, in a C-FIND or C-MOVE match iterator, or in an authorizer or authenticator hook ends
+  only that association with an A-ABORT (service-user source, PS3.8 Table 9-26). The write is bounded by the AE's ACSE
+  timeout, or by 2 seconds when that timeout is 0.
+- A panic in a `tls.Config` callback during the server-side handshake closes only that connection. Nothing is sent,
+  because the handshake did not complete.
+
 `WithErrorHandler` lets the embedding application see these faults:
 
-- For the C-STORE cases, the handler receives a `*DataSetDecodeError` and the association continues. For a size
+- For the C-STORE refusals, the handler receives a `*DataSetDecodeError` and the association continues. For a size
   refusal, `errors.As` finds the `*dicom.LimitExceededError` inside it.
 - For the A-ABORT case, the handler receives the fault and the association ends. The fault is typically a
   `*ProtocolError`. It is a `*DataSetDecodeError` when the undecodable data set came with a command other than C-STORE.
+- For a recovered panic, the handler receives a `*HandlerPanicError` that carries the panic value and stack, never a
+  data set. `ServerErrorInfo` names the operation that panicked when it is known; it is zero for a panic during
+  negotiation or the TLS handshake.
 - A transport failure such as a peer reset also arrives as a `*ProtocolError`, because the DUL treats an unreadable PDU
   as a protocol fault. Do not count every reported error as a refused instance.
 
+The panic value may hold patient data, so `HandlerPanicError.Error()` names only its Go type, and an application reads
+`Value` only by deliberate choice. The stack shows function arguments only as raw machine words, not string contents.
+
 The handler does not receive negotiation failures, idle timeouts, a peer A-ABORT or release, an orderly close, or
-Shutdown. It runs on the association's goroutine and must be safe for concurrent use. A panic inside the handler is
-recovered: the association carries on, and one line naming the panic value's Go type (never the value) and the stack
-goes to the standard library logger. No call to the handler is admitted after `Shutdown` has returned, even when its
-deadline expired with associations still running. A call admitted just before `Shutdown` returned may still be running
+Shutdown. It runs on the goroutine that met the fault (the association's, or a C-FIND or C-MOVE match iterator's) and
+must be safe for concurrent use. A panic inside the handler is recovered: the association carries on, and one line
+naming the panic value's Go type (never the value) and the stack goes to the standard library logger.
+
+With no handler set, decode failures and protocol faults are not reported anywhere. A recovered handler panic is never
+silent: the server writes one line to the standard library logger with the panic value's Go type and the stack, never
+the value.
+
+No call to the handler, and no default log line, is admitted after `Shutdown` has returned, even when its deadline
+expired with associations still running. A call admitted just before `Shutdown` returned may still be running
 afterwards: `Shutdown` does not wait on the handler past its deadline. Do not call `Shutdown` from the handler without a
-deadline: `Shutdown` waits for the goroutine the handler runs on, so such a call never returns.
+deadline: `Shutdown` waits for the goroutine the handler runs on, so such a call never returns. A C-FIND or C-MOVE
+match iterator that ignores its context keeps `Shutdown` from returning nil until it finishes, as any other handler
+does.
 
 ```go
 srv := dimse.NewServer(ae, dimse.StorageContexts(), h,
@@ -403,6 +429,14 @@ srv := dimse.NewServer(ae, dimse.StorageContexts(), h,
 	}),
 )
 ```
+
+When every `WithMaxAssociations` slot (default 10) is in use, the server reads the next peer's A-ASSOCIATE-RQ and
+answers it with an A-ASSOCIATE-RJ: result 2 (rejected-transient), source 3 (service-provider, presentation related
+function), reason 2 (local-limit-exceeded), as PS3.8 Table 9-21 defines. Any TLS handshake and the RQ read together
+are bounded by the AE's ACSE timeout, or by 2 seconds when that timeout is 0, so a peer that connects and sends nothing
+is dropped. A rejected association never holds an association slot. The goroutines that read and reject are capped at
+the same number as the limit; past that cap the connection is closed with no reply. The SCU sees an
+`*AssociationError` with `Kind` `AssociationRejected` and `Result` 2, so it can retry later.
 
 ## Negotiation primitives
 
@@ -893,7 +927,7 @@ DIMSE-016).
 
 ## Error model
 
-Errors are values (PRD §8.2). Four typed error categories cover the protocol surface, all compatible with
+Errors are values (PRD §8.2). Five typed error categories cover the protocol surface, all compatible with
 `errors.Is` / `errors.As`:
 
 ```go
@@ -901,10 +935,20 @@ Errors are values (PRD §8.2). Four typed error categories cover the protocol su
 // during establishment. Rendered with the rejection reason by name, never bare codes.
 type AssociationError struct {
 	Kind   AssociationErrorKind // Rejected, Aborted, ProviderAborted, Timeout
+	Result uint8                // A-ASSOCIATE-RJ result: 1 rejected-permanent, 2 rejected-transient
 	Source uint8                // PS3.8 rejection/abort source
 	Reason uint8                // PS3.8 reason
 }
 func (e *AssociationError) Error() string
+
+// HandlerPanicError reports a panic the Server recovered from a handler or hook. It is passed to the
+// WithErrorHandler function and carries the panic value and stack, never a data set. Error() names
+// only the value's Go type.
+type HandlerPanicError struct {
+	Value any    // may hold patient data: do not log it without deciding that is acceptable
+	Stack []byte // arguments appear as raw machine words, never string contents
+}
+func (e *HandlerPanicError) Error() string
 
 // AbortError reports an A-ABORT (user) or A-P-ABORT (provider) on an established association.
 type AbortError struct {

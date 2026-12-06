@@ -49,9 +49,10 @@ type serverConfig struct {
 	// identity DICOM itself negotiates. It is nil by default (no user-identity authentication: an
 	// identity a peer presents is accepted without challenge).
 	authenticator func(id *UserIdentity, peer net.Addr) ([]byte, error)
-	// errorHandler, when non-nil, receives each fault on an established association: a data set
-	// that could not be decoded, or a protocol error that ended the association. It is nil by
-	// default (faults are handled on the wire and not surfaced).
+	// errorHandler, when non-nil, receives each fault the Server meets: a data set that could not be
+	// decoded, a protocol error that ended the association, or a recovered handler panic. It is nil
+	// by default: faults are then handled on the wire and not surfaced, except a recovered panic,
+	// which is written to the standard library logger.
 	errorHandler func(err error, info ServerErrorInfo)
 }
 
@@ -65,8 +66,8 @@ type ServerErrorInfo struct {
 	MessageID      uint16
 }
 
-// WithErrorHandler registers handle to receive the faults the Server meets on an established
-// association, so the embedding application can log or count refused instances. It is called:
+// WithErrorHandler registers handle to receive the faults the Server meets, so the embedding
+// application can log or count refused instances and recovered panics. It is called:
 //   - with a *DataSetDecodeError when a C-STORE data set cannot be decoded; the Server has answered
 //     with a 0xC210 C-STORE-RSP (StatusStoreDecodeFailure) and the association continues;
 //   - with a *DataSetDecodeError wrapping a *dicom.LimitExceededError when decoding a C-STORE data
@@ -75,21 +76,30 @@ type ServerErrorInfo struct {
 //   - with the fault when a message cannot be processed and the association ends; the Server has
 //     sent an A-ABORT unless the DUL had already aborted. The fault is typically a *ProtocolError
 //     (including a message over the AE's message size limit), or a *DataSetDecodeError when the
-//     undecodable data set came with a command other than C-STORE.
+//     undecodable data set came with a command other than C-STORE;
+//   - with a *HandlerPanicError when a handler, a C-FIND or C-MOVE match iterator, an authorizer or
+//     authenticator hook, or a tls.Config callback panicked. A panicking StoreHandler is answered
+//     with 0xC211 (StatusStoreHandlerPanic) and the association continues; any other panic ends only
+//     that association with an A-ABORT, or closes the connection when it happened during the TLS
+//     handshake. info names the operation that panicked, and is zero during negotiation or the
+//     handshake.
 //
 // A transport failure such as a peer resetting the connection is reported as a *ProtocolError,
 // because the DUL treats an unreadable PDU as a protocol fault. Negotiation failures, idle timeouts,
 // a peer A-ABORT or release, an orderly close, and Shutdown are not reported.
 // The errors carry no data set values (the dicom decode errors name structure only), but handle
-// receives them as-is, so it must not attach data set content of its own. handle runs on the
-// association's goroutine, concurrently across associations, so it must be safe for concurrent use
-// and should return promptly. A panic inside handle is recovered: it ends neither the process nor
+// receives them as-is, so it must not attach data set content of its own. A *HandlerPanicError's
+// Value may hold patient data; its Error text names only the value's Go type. handle runs on the
+// goroutine that met the fault (the association's, or a C-FIND or C-MOVE match iterator's),
+// concurrently across associations, so it must be safe for concurrent use and should return promptly. A panic inside handle is recovered: it ends neither the process nor
 // the association, and one line naming the panic value's Go type (never the value) and the stack
 // goes to the standard library logger. No call to handle is admitted after Shutdown has returned,
 // even when Shutdown's deadline expired with associations still running; a call admitted just before
 // Shutdown returned may still be running afterwards, because Shutdown does not wait on handle past
 // its deadline. handle must not call Shutdown without a deadline: Shutdown waits for the goroutine
-// handle runs on, so such a call never returns. A nil handle restores the default (no reporting).
+// handle runs on, so such a call never returns. A nil handle restores the default: decode failures
+// and protocol faults are not reported, and a recovered panic writes one line with the value's Go
+// type and the stack (never the value) to the standard library logger.
 func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption {
 	return func(c *serverConfig) { c.errorHandler = handle }
 }
@@ -98,9 +108,14 @@ func WithErrorHandler(handle func(err error, info ServerErrorInfo)) ServerOption
 type ServerOption func(*serverConfig)
 
 // WithMaxAssociations bounds the number of concurrently served inbound associations. A further
-// inbound connection is refused (its transport closed) before any handler goroutine is spawned for
-// it, so capacity is enforced ahead of work, never after N+1 goroutines already exist (Codex
-// DIMSE-013). A value <= 0 restores the default.
+// inbound association is refused before any handler goroutine is spawned for it, so capacity is
+// enforced ahead of work, never after N+1 handlers already exist (Codex DIMSE-013). The refusal is an
+// A-ASSOCIATE-RJ with result rejected-transient, source service-provider (presentation related
+// function) and reason local-limit-exceeded (PS3.8 Table 9-21), sent once the peer's
+// A-ASSOCIATE-RQ is read. Reading that RQ is bounded by the AE's ACSE timeout (2 seconds when that
+// timeout is 0) and uses a separate pool of at most n rejection slots; when that pool is full too,
+// the connection is closed with no reply. A rejected association never holds or releases an
+// association slot. A value <= 0 restores the default.
 func WithMaxAssociations(n int) ServerOption {
 	return func(c *serverConfig) {
 		if n <= 0 {
@@ -215,6 +230,10 @@ type Server struct {
 	// spawned and released when it returns, so WithMaxAssociations bounds concurrency ahead of
 	// work (Codex DIMSE-013).
 	sem chan struct{}
+	// rejectSem bounds the goroutines that read an over-limit peer's A-ASSOCIATE-RQ to answer it
+	// with an A-ASSOCIATE-RJ, so a connection flood past the limit cannot spawn unbounded
+	// goroutines either. It is separate from sem so a rejection never occupies an association slot.
+	rejectSem chan struct{}
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -260,6 +279,7 @@ func NewServer(ae *AE, supported []PresentationContext, h any, opts ...ServerOpt
 		handler:   h,
 		cfg:       cfg,
 		sem:       make(chan struct{}, cfg.maxAssociations),
+		rejectSem: make(chan struct{}, cfg.maxAssociations),
 		conns:     make(map[*dul.Conn]struct{}),
 		joined:    make(chan struct{}),
 		reporter:  newFaultReporter(cfg.errorHandler),
@@ -311,8 +331,8 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 
 // acceptLoop accepts connections until the listener is closed (Shutdown) or ctx is cancelled. For
 // each accepted connection it acquires a capacity slot BEFORE spawning the per-association
-// goroutine (Codex DIMSE-013): if no slot is available the connection is refused (closed) without a
-// goroutine ever being created for it. Every spawned goroutine is tracked on the WaitGroup so
+// goroutine (Codex DIMSE-013): if no slot is available the connection is handed to rejectOverLimit,
+// which answers it with an A-ASSOCIATE-RJ and never runs a handler for it. Every spawned goroutine is tracked on the WaitGroup so
 // Shutdown joins it. A tracked watcher closes the listener on ctx cancellation so the documented
 // "serves until ctx is cancelled" contract is honoured promptly, not only on the next accept.
 func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
@@ -338,11 +358,11 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
 		}
 
 		// Acquire capacity before spawning. A full semaphore means every slot is in use, so the
-		// connection is refused (closed) here — no per-association goroutine is created for it.
+		// connection is refused here — no per-association handler goroutine is created for it.
 		select {
 		case s.sem <- struct{}{}:
 		default:
-			_ = nc.Close()
+			s.rejectOverLimit(ctx, nc)
 			continue
 		}
 
@@ -360,6 +380,9 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
 			defer s.wg.Done()
 			defer func() { <-s.sem }()
 			defer s.untrackConn(conn)
+			// Registered after the bookkeeping defers so it runs first: a panic in a tls.Config
+			// callback during the handshake ends only this connection, and the slot is still released.
+			defer s.recoverConn(conn)
 			// Complete a TLS handshake (when this is a TLS listener) before any PDU is read. The
 			// handshake runs in this per-association goroutine, not the accept loop, so a slow peer
 			// cannot stall the listener; it is bounded explicitly because the read-deadline the PDU
@@ -373,6 +396,58 @@ func (s *Server) acceptLoop(ctx context.Context, ln net.Listener) error {
 			}
 			s.serveConn(ctx, conn)
 		}()
+	}
+}
+
+// rejectOverLimit refuses a connection that arrived while every association slot is in use. PS3.8
+// AE-6 allows an A-ASSOCIATE-RJ only in reply to a received A-ASSOCIATE-RQ, so a tracked goroutine
+// reads the RQ (after any TLS handshake) and answers with rejected-transient / service-provider
+// (presentation) / local-limit-exceeded (PS3.8 Table 9-21). The handshake and the read together are
+// bounded by the ACSE timeout, or by defaultFaultIOTimeout when it is 0, so a silent peer cannot hold
+// the goroutine. Those goroutines are bounded by rejectSem; when it is full the connection is closed
+// with no reply, as before. The rejection never touches sem, so it neither consumes nor releases an
+// association slot.
+func (s *Server) rejectOverLimit(ctx context.Context, nc net.Conn) {
+	select {
+	case s.rejectSem <- struct{}{}:
+	default:
+		_ = nc.Close()
+		return
+	}
+	conn := dul.NewConn(nc, s.ae.config().acseTimeout)
+	if !s.trackConn(conn) {
+		_ = conn.Close()
+		<-s.rejectSem
+		return
+	}
+	go func() {
+		defer s.wg.Done()
+		defer func() { <-s.rejectSem }()
+		defer s.untrackConn(conn)
+		defer func() { _ = conn.Close() }()
+		defer s.recoverConn(conn)
+		rejectCtx, cancel := faultIOContext(ctx, s.ae.config().acseTimeout)
+		defer cancel()
+		if err := s.ae.handshakeAccepted(rejectCtx, nc); err != nil {
+			return
+		}
+		_, _ = acse.Accept(rejectCtx, conn, acse.AcceptParams{Reject: &pdu.AssociateRJ{
+			Result: pdu.AssociateRJResultTransient,
+			Source: pdu.AssociateRJSourceServiceProviderPresentation,
+			Reason: pdu.AssociateRJReasonLocalLimitExceeded,
+		}})
+	}()
+}
+
+// recoverConn, deferred at the top of each per-connection goroutine, recovers a panic raised outside
+// the association's own recover: in practice a tls.Config callback (GetCertificate,
+// GetConfigForClient, VerifyPeerCertificate, VerifyConnection) during the server-side handshake. The
+// panic is reported and the connection closed; nothing can be sent on it because the handshake did
+// not complete. The Server and its other associations keep running.
+func (s *Server) recoverConn(conn *dul.Conn) {
+	if r := recover(); r != nil {
+		s.reporter.report(newHandlerPanicError(r), ServerErrorInfo{})
+		_ = conn.Close()
 	}
 }
 
@@ -423,7 +498,8 @@ func (s *Server) serveConn(ctx context.Context, conn *dul.Conn) {
 		Authenticate: s.authenticate(conn.RemoteAddr()),
 	}
 	move := moveSupport{ae: s.ae, destinations: s.cfg.moveDestinations}
-	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.ae.config().limits, s.handler, move, s.reporter.report); err != nil {
+	sink := faultSink{report: s.reporter.report, goTracked: s.wg.Go}
+	if err := dispatchAssociation(ctx, conn, params, s.ae.config().acseTimeout, s.ae.config().networkTimeout, s.ae.config().limits, s.handler, move, sink); err != nil {
 		// The association ended on a fault (rejection, abort, protocol error, or a connection the
 		// peer or Shutdown closed under us); the connection is closed below regardless. Faults on an
 		// established association were already passed to the WithErrorHandler hook.

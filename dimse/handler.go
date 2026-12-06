@@ -196,7 +196,7 @@ func serveStore(ctx context.Context, acc *acse.Acceptor, calling, called AETitle
 		return Status{}, err
 	}
 	info := OpInfo{CallingAETitle: calling, CalledAETitle: called}
-	return serveStoreMessage(ctx, acc, h, cmd, ds, pcID, info)
+	return serveStoreMessage(ctx, acc, h, cmd, ds, pcID, info, newFaultReporter(nil).report)
 }
 
 // serveStoreMessage dispatches an already-read C-STORE-RQ (command set plus dataset) to the
@@ -209,7 +209,7 @@ func serveStore(ctx context.Context, acc *acse.Acceptor, calling, called AETitle
 // dispatch never launders a non-success status into success (PRD §9.2 fail-closed). A C-STORE-RQ
 // that arrives with no dataset (CommandDataSetType not present) is malformed — a C-STORE always
 // carries the composite SOP Instance.
-func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) (Status, error) {
+func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo, report func(error, ServerErrorInfo)) (Status, error) {
 	m := acc.Machine()
 	if cmd.CommandField != CommandCStoreRQ {
 		return Status{}, &ProtocolError{
@@ -246,7 +246,7 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 	if cmd.HasMoveOriginator {
 		info.MoveOriginatorAETitle = cmd.MoveOriginatorAETitle
 	}
-	status := h.Store(ctx, ds, info)
+	status := callStore(ctx, h, ds, info, report)
 
 	rsp := CommandSet{
 		CommandField:              CommandCStoreRSP,
@@ -261,6 +261,21 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 		return Status{}, err
 	}
 	return status, nil
+}
+
+// callStore runs the StoreHandler and turns a panic into StatusStoreHandlerPanic (0xC211, in the
+// "Error: Cannot understand" range of PS3.4 Table B.2-1; PS3.7 9.1.1.1.9 lists no general
+// processing-failure status for C-STORE), after reporting it. Nothing has been written for this
+// message yet, so the RSP can still be sent and the association can carry on. The defer is
+// open-coded by the compiler, so the cost on the normal path is a few instructions per C-STORE.
+func callStore(ctx context.Context, h StoreHandler, ds *dicom.DataSet, info OpInfo, report func(error, ServerErrorInfo)) (status Status) {
+	defer func() {
+		if r := recover(); r != nil {
+			report(newHandlerPanicError(r), errorInfoFor(info))
+			status = StatusStoreHandlerPanic
+		}
+	}()
+	return h.Store(ctx, ds, info)
 }
 
 // acceptedTransferSyntaxResolver maps a presentation context ID to the transfer syntax the

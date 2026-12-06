@@ -154,6 +154,11 @@ var (
 	// with the negotiated transfer syntax, the same code pynetdicom uses for that case. The range is
 	// implementation specific, so another SCP may use 0xC210 for a different reason.
 	StatusStoreDecodeFailure = NewStatus(0xC210, ServiceClassStorage)
+	// StatusStoreHandlerPanic is the Storage failure 0xC211, in the "Error: Cannot understand" Cxxx
+	// range of PS3.4 Table B.2-1. The Server sends it when the StoreHandler panicked, the same code
+	// pynetdicom uses when its C-STORE handler raises. The range is implementation specific, so another
+	// SCP may use 0xC211 for a different reason.
+	StatusStoreHandlerPanic = NewStatus(0xC211, ServiceClassStorage)
 	// StatusStoreCoercionOfDataElements is the Storage warning "Coercion of Data Elements"
 	// (0xB000): the instance was stored, but some elements were coerced.
 	StatusStoreCoercionOfDataElements = NewStatus(0xB000, ServiceClassStorage)
@@ -364,9 +369,10 @@ var storageStatusTable = mergeGeneral(map[uint16]statusEntry{
 	0xA700: {StatusCategoryFailure, "Refused: Out of Resources"},
 	0xA900: {StatusCategoryFailure, "Data Set Does Not Match SOP Class"},
 	0xC000: {StatusCategoryFailure, "Cannot Understand"},
-	// 0xC210 renders as "Cannot Understand" because that is true whichever SCP sent it; the more
-	// specific meaning is go-radx's and pynetdicom's, not the standard's.
+	// 0xC210 and 0xC211 render as "Cannot Understand" because that is true whichever SCP sent them;
+	// the more specific meanings are go-radx's and pynetdicom's, not the standard's.
 	0xC210: {StatusCategoryFailure, "Cannot Understand"},
+	0xC211: {StatusCategoryFailure, "Cannot Understand"},
 	0xB000: {StatusCategoryWarning, "Coercion of Data Elements"},
 	0xB006: {StatusCategoryWarning, "Element Discarded"},
 	0xB007: {StatusCategoryWarning, "Data Set Does Not Match SOP Class"},

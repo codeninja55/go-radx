@@ -213,7 +213,7 @@ func TestAbortOnFaultBoundedWithoutNetworkTimeout(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- dispatchAssociation(context.Background(), dul.NewConn(serverSide, 0), params,
-			5*time.Second, 0, defaultReceiveLimits(), h, moveSupport{}, func(error, ServerErrorInfo) {})
+			5*time.Second, 0, defaultReceiveLimits(), h, moveSupport{}, faultSink{report: func(error, ServerErrorInfo) {}})
 	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
