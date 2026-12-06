@@ -97,9 +97,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   #165, #167, #172, #173 and #174: tolerant DS/IS reads and the UN undefined-length sequence, bounded allocation for
   unverifiable declared lengths, UID replacement with the Original Attributes record, the STOW-RS client forms,
   posted-object backend and 409 status, FHIR marshal by value, the DIMSE fault responses, receive limits, panic
-  recovery and over-limit A-ASSOCIATE-RJ, and the retired Group Length recompute on write. Evidence line numbers
-  that these changes moved are corrected, or replaced with the file name where #163 or #174 moves them again. No row
-  changes status; the aggregate stays 281 MET / 44 PARTIAL / 74 NOT-MET / 15 N-A across 414 rows. (#NNN)
+  recovery and over-limit A-ASSOCIATE-RJ, and the retired Group Length recompute on write. Evidence citations that
+  these changes moved are corrected. The statement on bounds-checked lengths now covers value, sequence and PDU
+  lengths in the reader. No row changes status; the aggregate stays 281 MET / 44 PARTIAL / 74 NOT-MET / 15 N-A across
+  414 rows. (#NNN)
 - The toolchain every CI job builds with moves from Go 1.26.4 to Go 1.27.4, and golangci-lint from 2.12.2 to
   2.15.0. The minimum supported Go stays 1.26.4 (the `go` directive), and a new `min-go` CI job builds and tests
   on exactly that version. The codec job no longer puts unrelated system libraries on its library path. (#175)

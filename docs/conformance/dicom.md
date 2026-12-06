@@ -522,12 +522,11 @@ guarantees are:
 - **Truncation is failure.** A Part 10 reader distinguishes a clean dataset-boundary EOF from a short read mid-value
   and propagates `io.ErrUnexpectedEOF`; a truncated file is never accepted as complete (PRD §9.2). Missing file-meta,
   absent `DICM` magic, or a truncated preamble is an error.
-- **Bounds-checked length math.** Every value, sequence, PDU, and pixel-frame length is checked before it sizes an
-  allocation; attacker-controlled lengths never reach `make([]byte, n)` unchecked (PRD §9.3). Where the reader knows
-  the bytes remaining (a bounded reader, or `ReadFile` against the file size), it checks a declared length against
-  them before allocation. Where it cannot know them (a Deflated data set, or a stream without a known size), it
-  allocates a value only as the value's bytes arrive, so a declared length alone never sizes an allocation. Undefined
-  length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation size.
+- **Bounds-checked length math.** Every value, sequence and PDU length the reader meets is checked before it sizes
+  an allocation (PRD §9.3). Where the reader knows the bytes remaining (a bounded reader, or `ReadFile` against the
+  file size), it checks a declared length against them before allocation. Where it cannot know them (a Deflated data
+  set, or a stream without a known size), it allocates a value only as the value's bytes arrive, so a declared length
+  alone never sizes an allocation. Undefined length (`0xFFFFFFFF`) is delimiter-terminated, never an allocation size.
 - **Numeric strings are read tolerantly.** The reader accepts a DS or IS value with the leading and trailing spaces
   PS3.5 Table 6.2-1 permits and an empty value in a multi-valued field (PS3.5 Section 6.4), and writes an even-length
   value field back byte for byte. A value that breaks the DS or IS lexical rules does not fail the read: it keeps its
@@ -542,7 +541,7 @@ guarantees are:
   (gggg,0000) in group 0008 or above from the elements of its group as they are encoded, including inside a sequence
   item, so it stays consistent with the data set (PS3.5 Section 7.2). A stored value that disagrees with its group is
   replaced with the correct count, so such a data set is not written back byte for byte. An element at (gggg,0000)
-  that is not a single 4-byte UL count is written as it was read.
+  that does not hold a single 4-byte count is written as it was read.
 - **Codec-unavailable is typed, not fatal.** Compressed pixel decode/encode without a built-in codec returns
   `dicom.ErrCodecUnavailable` naming the transfer syntax; the rest of the dataset and the wire transport are
   unaffected (PRD §7.3).
