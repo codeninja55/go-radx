@@ -331,6 +331,12 @@ A retired Group Length element (gggg,0000) in group 0008 or above is kept, and t
 elements of its group as they are encoded. PS3.5 §7.2 requires a Group Length element that is present to be consistent
 with the encoding of the data set, and it would otherwise go stale when a value in the group changes length.
 
+A data set is written back byte for byte only when each stored Group Length value already matches its group. A Group
+Length value that disagrees with its group is replaced with the correct count, as PS3.5 §7.2 requires of a Group Length
+element that is present. This applies even when nothing in the data set changed: a `(0020,0000)` value of 999 in front
+of a 16-byte group is written as 16. A Group Length element held as VR `UN` keeps its little-endian count under Explicit
+VR Big Endian, because a `UN` value field is not byte-swapped (PS3.5 §6.2.2).
+
 ### UID
 
 A `UID` is a dotted-numeric ISO OID of at most 64 characters (VR `UI`). It identifies SOP Classes and Instances,
@@ -982,7 +988,8 @@ Three invariants the model guarantees:
 - A successfully read `*File` is structurally complete: no truncation was tolerated, all sequences closed, all lengths
   validated against bytes present.
 - A successful `Write` produced bytes that re-read to an equal dataset under the same transfer syntax (round-trip
-  stability), and the file-meta group length is exact.
+  stability), and the file-meta group length is exact. The one exception is a retired Group Length value that disagrees
+  with its group: the writer replaces it with the correct count.
 - `Deidentify` never mutates its input and never reports success while leaving a Table E.1-1-listed attribute in place
   at any nesting level; burned-in pixel PHI is fail-closed.
 
