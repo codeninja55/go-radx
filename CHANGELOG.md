@@ -102,6 +102,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `fhir.MarshalSummary` no longer fails on Go 1.27 with `splice read key: unexpected end of JSON input` for a
   resource without a `meta` element: the SUBSETTED tag was spliced into an object whose closing brace had not
   been written yet, which the Go 1.26 JSON decoder tolerated and the Go 1.27 decoder reports. (#170)
+- `TestRegressionDCM002Deflated` no longer fails on Go 1.27: it asserted that plaintext never appears in a
+  deflated data set, which a stored DEFLATE block legitimately violates. It now checks that the main data set
+  differs from the uncompressed encoding and inflates to exactly it. (#166)
 
 ## [0.11.0] - 2026-06-21
 
