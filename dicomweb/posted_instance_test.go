@@ -362,7 +362,7 @@ func TestServerStoresRepeatedTagObjectInDataSetBackend(t *testing.T) {
 // server does not re-encode, so a space-padded File Meta UID is accepted too.
 func TestServerAcceptsPostedObjectWithDifferentUIDPadding(t *testing.T) {
 	tests := []struct {
-		name              string
+		name                string
 		metaPad, dataSetPad byte
 	}{
 		{name: "NUL in File Meta, space in data set", metaPad: 0x00, dataSetPad: ' '},
