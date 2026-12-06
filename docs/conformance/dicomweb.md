@@ -218,6 +218,14 @@ In the metadata-plus-bulkdata variant the metadata part is a DICOM-JSON array of
 bulk-data parts, reassembles each instance by resolving its references, and stores the result. A reference that names
 no part fails that instance closed (the instance is not stored), never stored with a partial value.
 
+The client posts whole objects in three forms. `Store` and `StoreToStudy` encode each `*dicom.DataSet` as Explicit VR
+Little Endian and reject an instance with encapsulated pixel data. `StoreFiles` and `StoreFilesToStudy` encode each
+`*dicom.File` in the transfer syntax its File Meta names, so an instance read in a compressed transfer syntax is sent
+with its fragment stream unchanged; a File Meta that names another SOP Class or SOP Instance than its data set, or
+native Pixel Data under an encapsulated transfer syntax, is rejected before anything is sent. `StoreEncoded` and
+`StoreEncodedToStudy` send Part 10 objects the caller already encoded, byte for byte, and reject bytes that lack the
+Part 10 preamble and `DICM` prefix.
+
 ### Store response
 
 The store response is an `application/dicom+json` document (PS3.18 §10.5.3) carrying:
@@ -234,10 +242,21 @@ host when none is set (set the option behind a reverse proxy that rewrites the p
 URL the response carries resolves to the stored instance through the same origin. The HTTP status follows PS3.18
 §10.5.3: `200 OK` when every instance was accepted, `202 Accepted` for a partial store, and `409 Conflict` when none
 was accepted. The client is fail-closed (PRD §9.2): a `202`/`409`, or a parsed response with any failure, returns a
-`*StoreError` alongside the parsed response so neither the partial success nor the failure is silently dropped.
+`*StoreError` alongside the parsed response so neither the partial success nor the failure is silently dropped. A
+`202`/`409` whose body is not a store response (a JSON error object, plain text, or nothing) returns a nil response
+and a `*StoreError` that carries the HTTP status, so a conflict is still told apart from a transport fault.
 
 A backend reports a per-instance Warning Reason through the optional `WarnableStoreBackend`; a backend that implements
 only the base `StoreBackend` reports a clean accept.
+
+A backend that also implements the optional `InstanceStoreBackend` receives each posted `application/dicom` part as a
+`PostedInstance`: the decoded file with its File Meta, its transfer syntax, and the Part 10 object byte for byte, so
+it can store a compressed instance unchanged. For such a backend the server refuses an instance with Failure Reason
+`0xC000`, and still stores the other instances in the request, when another reader could take its bytes for a
+different object: a repeated or out-of-order tag in the File Meta group or the top-level data set, a File Meta group
+whose end is ambiguous, or a File Meta that names another SOP Class or SOP Instance than the data set or holds more
+than one value for either. For every backend, an instance whose SOP Class UID, SOP Instance UID or Study Instance UID
+is present but does not hold exactly one value is refused the same way.
 
 ### Failure and warning reasons
 
@@ -253,7 +272,7 @@ diagnostics, never by any patient value. The reasons the package names:
 | `0xA700` | Failure | Out of resources |
 | `0xA730` | Failure | Intended recipient not supported |
 | `0xA800` / `0xA900` | Failure | Data set does not match SOP Class |
-| `0xC000` | Failure | Cannot understand |
+| `0xC000` | Failure | Cannot understand (also an instance another reader could take for a different object) |
 | `0xC120` | Failure | Referenced SOP Instance is not in the requested Study (the study-mismatch rejection) |
 | `0xC122` | Failure | Transfer syntax not supported |
 
@@ -273,7 +292,7 @@ origin-rooted Retrieve URLs, never a patient value (PRD §9.1).
 
 | Service | Server | Client |
 |---------|--------|--------|
-| STOW-RS store (whole object) | Implemented (`StoreBackend`; `WarnableStoreBackend` for a per-instance warning) | Implemented (`Store`) |
+| STOW-RS store (whole object) | Implemented (`StoreBackend`; `WarnableStoreBackend` for a per-instance warning; `InstanceStoreBackend` for the posted object) | Implemented (`Store`, `StoreFiles`, `StoreEncoded`, and their `...ToStudy` forms) |
 | STOW-RS store (metadata + bulk data) | Implemented | Deferred — the client posts whole objects today |
 
 ## WADO-URI
@@ -421,6 +440,9 @@ searching it back:
 The STOW-RS store-response completeness, the metadata-plus-bulkdata variant, the per-instance Retrieve URL and Warning
 Reason, the Other-failures path, the q=0 negotiation refusal, and every client authentication mode (bearer, basic,
 OAuth2 token source, mutual TLS, custom RoundTripper) are unit-tested in `dicomweb` (`store_test.go`, `auth_test.go`).
+The client store forms (`store_files_test.go`), the `*StoreError` for a `202`/`409` body that is not a store response
+(`store_conflict_test.go`), and the `InstanceStoreBackend` hand-over and `0xC000` refusals (`posted_instance_test.go`)
+are unit-tested the same way.
 A dcm4chee-arc DICOMweb leg is not yet wired (the WADO/STOW interop is Orthanc-only today) and is recorded as a
 follow-up.
 
