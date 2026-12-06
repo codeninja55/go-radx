@@ -131,7 +131,7 @@ func serveEcho(ctx context.Context, acc *acse.Acceptor, calling, called AETitle,
 	conn := acc.Conn()
 	m := acc.Machine()
 
-	cmd, pcID, err := receiveCommand(ctx, conn, m)
+	cmd, pcID, err := receiveCommand(ctx, conn, m, defaultReceiveLimits())
 	if err != nil {
 		return Status{}, err
 	}
@@ -196,7 +196,7 @@ func serveStore(ctx context.Context, acc *acse.Acceptor, calling, called AETitle
 		return Status{}, err
 	}
 	info := OpInfo{CallingAETitle: calling, CalledAETitle: called}
-	return serveStoreMessage(ctx, acc, h, cmd, ds, pcID, info)
+	return serveStoreMessage(ctx, acc, h, cmd, ds, pcID, info, newFaultReporter(nil).report)
 }
 
 // serveStoreMessage dispatches an already-read C-STORE-RQ (command set plus dataset) to the
@@ -209,7 +209,7 @@ func serveStore(ctx context.Context, acc *acse.Acceptor, calling, called AETitle
 // dispatch never launders a non-success status into success (PRD §9.2 fail-closed). A C-STORE-RQ
 // that arrives with no dataset (CommandDataSetType not present) is malformed — a C-STORE always
 // carries the composite SOP Instance.
-func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) (Status, error) {
+func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo, report func(error, ServerErrorInfo)) (Status, error) {
 	m := acc.Machine()
 	if cmd.CommandField != CommandCStoreRQ {
 		return Status{}, &ProtocolError{
@@ -246,7 +246,7 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 	if cmd.HasMoveOriginator {
 		info.MoveOriginatorAETitle = cmd.MoveOriginatorAETitle
 	}
-	status := callStore(ctx, h, ds, info)
+	status := callStore(ctx, h, ds, info, report)
 
 	rsp := CommandSet{
 		CommandField:              CommandCStoreRSP,
@@ -263,16 +263,16 @@ func serveStoreMessage(ctx context.Context, acc *acse.Acceptor, h StoreHandler, 
 	return status, nil
 }
 
-// callStore runs the StoreHandler and turns a panic into StatusStoreCannotUnderstand (0xC000, a
-// C-STORE failure in PS3.4 Table B.2-1; PS3.7 9.1.1.1.9 lists no general processing-failure status
-// for C-STORE), after reporting it. Nothing has been written for this message yet, so the RSP can
-// still be sent and the association can carry on. The defer is open-coded by the compiler, so the
-// cost on the normal path is a few instructions per C-STORE.
-func callStore(ctx context.Context, h StoreHandler, ds *dicom.DataSet, info OpInfo) (status Status) {
+// callStore runs the StoreHandler and turns a panic into StatusStoreHandlerPanic (0xC211, in the
+// "Error: Cannot understand" range of PS3.4 Table B.2-1; PS3.7 9.1.1.1.9 lists no general
+// processing-failure status for C-STORE), after reporting it. Nothing has been written for this
+// message yet, so the RSP can still be sent and the association can carry on. The defer is
+// open-coded by the compiler, so the cost on the normal path is a few instructions per C-STORE.
+func callStore(ctx context.Context, h StoreHandler, ds *dicom.DataSet, info OpInfo, report func(error, ServerErrorInfo)) (status Status) {
 	defer func() {
 		if r := recover(); r != nil {
-			reportHandlerPanic(ctx, newHandlerPanicError(r))
-			status = StatusStoreCannotUnderstand
+			report(newHandlerPanicError(r), errorInfoFor(info))
+			status = StatusStoreHandlerPanic
 		}
 	}()
 	return h.Store(ctx, ds, info)
@@ -515,9 +515,9 @@ func nSOPClassUID(cmd CommandSet) (sopClass dicom.UID, service, field string) {
 func validateStoreInstance(cmd CommandSet, ds *dicom.DataSet, state State) error {
 	dsInstance, _ := ds.GetString(tagSOPInstanceUID)
 	if cmd.AffectedSOPInstanceUID == "" || string(cmd.AffectedSOPInstanceUID) != dsInstance {
-		return &ProtocolError{State: state, Detail: fmt.Sprintf(
-			"C-STORE Affected SOP Instance UID %q does not match the dataset SOP Instance UID %q",
-			cmd.AffectedSOPInstanceUID, dsInstance)}
+		// The UIDs stay out of the detail: this error reaches the WithErrorHandler hook, which must
+		// not receive instance identifiers.
+		return &ProtocolError{State: state, Detail: "C-STORE Affected SOP Instance UID is empty or does not match the dataset SOP Instance UID"}
 	}
 	return nil
 }

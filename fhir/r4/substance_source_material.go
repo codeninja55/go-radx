@@ -39,20 +39,26 @@ func (r *SubstanceSourceMaterial) ResourceType() string { return SubstanceSource
 // serialises an empty "resourceType". The primitive "_field" siblings are folded in
 // afterwards: a scalar sibling is dropped when it carries no id or extension, and a
 // repeating sibling's array is null-aligned with its value array so positions line
-// up on the wire.
-func (r *SubstanceSourceMaterial) MarshalJSON() ([]byte, error) {
+// up on the wire. The receiver is a value so that a SubstanceSourceMaterial marshalled by value,
+// or held by value in a map, a slice or an interface, is encoded the same way as one
+// marshalled by pointer; encoding/json cannot take the address of such a value to
+// reach a pointer-receiver method.
+func (r SubstanceSourceMaterial) MarshalJSON() ([]byte, error) {
 	type alias SubstanceSourceMaterial
-	encoded, err := json.Marshal(struct {
+	// The copy of r lives inside the wrapper, so the wrapper is the only allocation.
+	// It is marshalled by pointer to keep its fields addressable for encoding/json.
+	wrapped := struct {
 		ResourceType string `json:"resourceType"`
-		*alias
+		alias
 	}{
 		ResourceType: SubstanceSourceMaterialResourceType,
-		alias:        (*alias)(r),
-	})
+		alias:        alias(r),
+	}
+	encoded, err := json.Marshal(&wrapped)
 	if err != nil {
 		return nil, err
 	}
-	return marshalSubstanceSourceMaterialSiblings(r, encoded)
+	return marshalSubstanceSourceMaterialSiblings((*SubstanceSourceMaterial)(&wrapped.alias), encoded)
 }
 
 // marshalSubstanceSourceMaterialSiblings appends the primitive "_field" siblings to the

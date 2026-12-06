@@ -49,7 +49,7 @@ func (s moveSupport) resolveDestination(dest AETitle) (string, bool) {
 // Pending (PS3.4 C.4.2.2.3, PS3.7 §9.3.2.3). It reuses the C-FIND cancel watcher: the sub-operation
 // C-STOREs ride the separate destination association, so the only valid inbound message while a move
 // is in flight is a C-CANCEL-RQ.
-func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, move moveSupport, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, move moveSupport, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateMoveContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -120,7 +120,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	matches := newFindMatchPump(handlerCtx, h.Move(handlerCtx, query, level, dest, info))
+	matches := newFindMatchPump(handlerCtx, h.Move(handlerCtx, query, level, dest, info), sink, errorInfoFor(info))
 	defer matches.stop()
 
 	// A single inbound watcher reads the inbound association for an interleaved C-CANCEL-RQ for the
@@ -131,7 +131,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 	// handlerCtx the moment a C-CANCEL arrives: the sub-operation C-STORE below rides handlerCtx, so
 	// an IN-FLIGHT store to a slow destination is aborted promptly rather than the cancel waiting for
 	// the store to finish (PS3.4 C.4.2.2.3 "as soon as possible").
-	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, cmd.MessageID, cancel)
+	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, limits, cmd.MessageID, cancel)
 	defer watcher.stop()
 
 	var counts SubOperationCounts

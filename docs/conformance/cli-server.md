@@ -223,7 +223,8 @@ exercised entry points; the four swept sinks are the stable contract.
 
 `cmd/radx` lives in its own Go module (`github.com/codeninja55/go-radx/cmd/radx`) so that consumers importing the
 library packages do not inherit the CLI's dependency graph. Both the CLI module and the library root module declare the
-same pinned Go toolchain, `go 1.26.4`, in agreement with `mise.toml`. A committed `go.work` at the repository root
+same minimum supported Go version, `go 1.26.4`, in their `go` directives. The pinned toolchain that CI builds with,
+Go 1.27.4, is declared in `mise.toml`. A committed `go.work` at the repository root
 (`use (. ./cmd/radx)`) composes the two modules into one Go workspace for local builds and editor tooling; the
 `go.work.sum` lock file stays git-ignored. The workspace is a development convenience and does not change how either
 module is built in isolation.

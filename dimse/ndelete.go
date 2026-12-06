@@ -61,7 +61,7 @@ func (a *Association) NDelete(ctx context.Context, sopClassUID dicom.SOPClassUID
 		return Status{}, err
 	}
 
-	rsp, _, err := receiveCommand(opCtx, conn, machine)
+	rsp, _, err := receiveCommand(opCtx, conn, machine, a.limits)
 	if err != nil {
 		return Status{}, err
 	}

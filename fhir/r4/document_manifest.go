@@ -39,20 +39,26 @@ func (r *DocumentManifest) ResourceType() string { return DocumentManifestResour
 // serialises an empty "resourceType". The primitive "_field" siblings are folded in
 // afterwards: a scalar sibling is dropped when it carries no id or extension, and a
 // repeating sibling's array is null-aligned with its value array so positions line
-// up on the wire.
-func (r *DocumentManifest) MarshalJSON() ([]byte, error) {
+// up on the wire. The receiver is a value so that a DocumentManifest marshalled by value,
+// or held by value in a map, a slice or an interface, is encoded the same way as one
+// marshalled by pointer; encoding/json cannot take the address of such a value to
+// reach a pointer-receiver method.
+func (r DocumentManifest) MarshalJSON() ([]byte, error) {
 	type alias DocumentManifest
-	encoded, err := json.Marshal(struct {
+	// The copy of r lives inside the wrapper, so the wrapper is the only allocation.
+	// It is marshalled by pointer to keep its fields addressable for encoding/json.
+	wrapped := struct {
 		ResourceType string `json:"resourceType"`
-		*alias
+		alias
 	}{
 		ResourceType: DocumentManifestResourceType,
-		alias:        (*alias)(r),
-	})
+		alias:        alias(r),
+	}
+	encoded, err := json.Marshal(&wrapped)
 	if err != nil {
 		return nil, err
 	}
-	return marshalDocumentManifestSiblings(r, encoded)
+	return marshalDocumentManifestSiblings((*DocumentManifest)(&wrapped.alias), encoded)
 }
 
 // marshalDocumentManifestSiblings appends the primitive "_field" siblings to the

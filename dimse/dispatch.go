@@ -39,19 +39,30 @@ import (
 // slot and a goroutine forever (a slot-exhaustion DoS — Codex/concurrency review). On the timeout
 // the read returns context.DeadlineExceeded, the association ends, and the Server releases the slot.
 //
+// A C-STORE whose data set cannot be decoded is answered with a 0xC210 C-STORE-RSP ("Error: Cannot
+// understand" range, PS3.4 Table B.2-1), or 0xA700 when decoding stopped at a configured size limit,
+// and the association continues. Any other fault after
+// establishment that the DUL has not already aborted is ended with an A-ABORT (PS3.8 §9.3.8) before
+// the transport closes, so the peer learns the association failed rather than seeing a bare close.
+// Every such fault is passed to sink. Negotiation failures, timeouts and cancellation are not
+// reported.
+//
 // A panic in a handler or negotiation hook on this goroutine (or relayed to it by the match pump) is
-// recovered here, once per association: it is reported, the peer receives an A-ABORT, and only this
-// association ends. The deferred recover is set up once per association, not per message.
-func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, h any, move moveSupport) (err error) {
+// recovered here, once per association: it is reported as a *HandlerPanicError with the identity of
+// the operation being served (zero before negotiation completes), the peer receives an A-ABORT, and
+// only this association ends. The deferred recover is set up once per association, not per message.
+func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.AcceptParams, acseTimeout, networkTimeout time.Duration, limits receiveLimits, h any, move moveSupport, sink faultSink) (err error) {
 	var acc *acse.Acceptor
+	var serving ServerErrorInfo
 	defer func() {
 		if r := recover(); r != nil {
 			hp := newHandlerPanicError(r)
-			reportHandlerPanic(ctx, hp)
+			sink.reportFault(hp, serving)
 			abortAfterPanic(ctx, conn, acc, acseTimeout)
 			err = hp
 		}
 	}()
+	report := sink.reportFault
 
 	negotiateCtx := ctx
 	if acseTimeout > 0 {
@@ -66,14 +77,35 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 	calling := AETitle(acc.CallingAETitle())
 	called := AETitle(acc.CalledAETitle())
 	resolveTS := acceptedTransferSyntaxResolver(acc)
+	infoFor := func(cmd CommandSet) ServerErrorInfo {
+		// N-GET, N-SET, N-ACTION and N-DELETE name their SOP Class in Requested, not Affected.
+		sopClass := cmd.AffectedSOPClassUID
+		if sopClass == "" {
+			sopClass = cmd.RequestedSOPClassUID
+		}
+		return ServerErrorInfo{
+			CallingAETitle: calling,
+			CalledAETitle:  called,
+			SOPClassUID:    dicom.SOPClassUID(sopClass),
+			MessageID:      cmd.MessageID,
+		}
+	}
+	serving = ServerErrorInfo{CallingAETitle: calling, CalledAETitle: called}
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS)
+		cmd, ds, pcID, kind, err := readInbound(ctx, acc, networkTimeout, resolveTS, limits)
 		if err != nil {
-			return err
+			if de, ok := errors.AsType[*DataSetDecodeError](err); ok && cmd.CommandField == CommandCStoreRQ {
+				if rerr := refuseUndecodableStore(ctx, acc, h, cmd, pcID, de); rerr != nil {
+					return abortOnFault(ctx, acc, networkTimeout, rerr, infoFor(cmd), report)
+				}
+				report(de, infoFor(cmd))
+				continue
+			}
+			return abortOnFault(ctx, acc, networkTimeout, err, infoFor(cmd), report)
 		}
 		switch kind {
 		case inboundReleased:
@@ -94,8 +126,9 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 			// The peer aborted or closed the transport in an orderly way; the association is over.
 			return conn.Close()
 		case inboundMessage:
-			if derr := dispatchMessage(ctx, acc, h, move, cmd, ds, pcID, calling, called); derr != nil {
-				return derr
+			serving = infoFor(cmd)
+			if derr := dispatchMessage(ctx, acc, h, move, limits, sink, cmd, ds, pcID, calling, called); derr != nil {
+				return abortOnFault(ctx, acc, networkTimeout, derr, infoFor(cmd), report)
 			}
 		}
 	}
@@ -105,18 +138,103 @@ func dispatchAssociation(ctx context.Context, conn *dul.Conn, params acse.Accept
 // recovered panic. Once negotiation has completed it goes through the acceptor so the state machine
 // records the abort. A panic during negotiation (an authorizer or authenticator hook) happens after
 // the A-ASSOCIATE-RQ was read and before any reply, where an A-ABORT is also valid (PS3.8 AA-1), so
-// the PDU is written directly. The write is bounded by acseTimeout; the caller closes the connection.
+// the PDU is written directly. The write is bounded by acseTimeout, or by defaultFaultIOTimeout when
+// that is 0, so a peer that has stopped reading cannot hold the goroutine; the caller closes the
+// connection.
 func abortAfterPanic(ctx context.Context, conn *dul.Conn, acc *acse.Acceptor, acseTimeout time.Duration) {
-	if acseTimeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, acseTimeout)
-		defer cancel()
-	}
+	ctx, cancel := faultIOContext(ctx, acseTimeout)
+	defer cancel()
 	if acc != nil {
 		_ = acc.Abort(ctx)
 		return
 	}
 	_ = conn.WritePDU(ctx, &pdu.Abort{Source: pdu.AbortSourceServiceUser, Reason: pdu.AbortReasonNotSpecified})
+}
+
+// abortOnFault ends an established association that faulted, reports the fault, and returns err.
+// It sends a service-user A-ABORT only while the machine is still in Sta6: a fault DriveInbound
+// detected has already sent the provider A-ABORT and left Sta6, so no second abort follows. A
+// context error (Shutdown, or the idle network timeout) is returned unchanged and unreported, so
+// those paths keep closing the transport as before. The abort write is bounded (see
+// faultIOContext) so a peer that stops reading cannot hold the goroutine.
+func abortOnFault(ctx context.Context, acc *acse.Acceptor, networkTimeout time.Duration, err error, info ServerErrorInfo, report func(error, ServerErrorInfo)) error {
+	if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if acc.Machine().CurrentState() == Sta6 {
+		abortCtx, cancel := faultIOContext(ctx, networkTimeout)
+		_ = acc.Abort(abortCtx)
+		cancel()
+	}
+	report(err, info)
+	return err
+}
+
+// defaultFaultIOTimeout bounds I/O the Server performs only because something went wrong (an
+// A-ABORT after a fault or a panic, or reading an over-limit peer's A-ASSOCIATE-RQ to reject it)
+// when the AE has no timeout configured for it. An A-ABORT is a few bytes and blocks only when the
+// peer has stopped reading; an A-ASSOCIATE-RQ follows the connection at once. Nothing is gained by
+// waiting longer in either case.
+const defaultFaultIOTimeout = 2 * time.Second
+
+// faultIOContext derives the context for fault-path I/O: bounded by configured when it is positive,
+// otherwise by defaultFaultIOTimeout, so the I/O never blocks indefinitely.
+func faultIOContext(ctx context.Context, configured time.Duration) (context.Context, context.CancelFunc) {
+	if configured <= 0 {
+		configured = defaultFaultIOTimeout
+	}
+	return context.WithTimeout(ctx, configured)
+}
+
+// refuseUndecodableStore answers a C-STORE-RQ whose data set was not decoded with the failure status
+// storeRefusalStatus picks: 0xA700 when decoding stopped at a configured size limit, otherwise
+// 0xC210, in the "Error: Cannot understand" Cxxx range of PS3.4 Table B.2-1 (the code pynetdicom uses
+// for a data set it could not decode). The whole message has been read, so the association stays in
+// step and can carry further operations. The checks run in the order the decodable path runs them: a
+// handler that does not store gets 0x0122 "Refused: SOP Class Not Supported" as a decodable C-STORE
+// would, because the data set is irrelevant to that refusal; and a C-STORE on a context negotiated
+// for another SOP Class is still a fault.
+func refuseUndecodableStore(ctx context.Context, acc *acse.Acceptor, h any, cmd CommandSet, pcID uint8, de *DataSetDecodeError) error {
+	if _, ok := h.(StoreHandler); !ok {
+		return refuseUnsupportedStore(ctx, acc, cmd, pcID)
+	}
+	if err := validateStoreContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), acc.Machine().CurrentState()); err != nil {
+		return err
+	}
+	rsp := CommandSet{
+		CommandField:              CommandCStoreRSP,
+		MessageIDBeingRespondedTo: cmd.MessageID,
+		AffectedSOPClassUID:       cmd.AffectedSOPClassUID,
+		AffectedSOPInstanceUID:    cmd.AffectedSOPInstanceUID,
+		CommandDataSetType:        CommandDataSetNotPresent,
+		HasStatus:                 true,
+		Status:                    storeRefusalStatus(de).Code,
+	}
+	return sendCommand(ctx, acc.Conn(), acc.Machine(), pcID, rsp)
+}
+
+// undefinedLengthMarker is the 0xFFFFFFFF length value that marks an undefined length (PS3.5 7.1).
+const undefinedLengthMarker = 0xFFFFFFFF
+
+// storeRefusalStatus picks the C-STORE failure status for a data set that was not decoded. Decoding
+// that stopped at a configured size limit (an element over WithMaxElementLen, or a Deflated data set
+// inflating past WithMaxInflatedBytes) is a resource refusal: 0xA700 "Refused: Out of Resources"
+// (PS3.4 Table B.2-1). Everything else is 0xC210, a data set that could not be decoded. The dicom
+// decoder reports an undefined length where none is allowed as an element-length limit error; that
+// is malformed input, not a size refusal, so it stays 0xC210.
+func storeRefusalStatus(de *DataSetDecodeError) Status {
+	lim, ok := errors.AsType[*dicom.LimitExceededError](de)
+	if !ok {
+		return StatusStoreDecodeFailure
+	}
+	switch {
+	case lim.Kind == "element-length" && lim.Actual != undefinedLengthMarker:
+		return StatusStoreOutOfResources
+	case lim.Kind == "inflated-bytes":
+		return StatusStoreOutOfResources
+	default:
+		return StatusStoreDecodeFailure
+	}
 }
 
 // inboundKind classifies what readInbound observed on the association.
@@ -133,7 +251,9 @@ const (
 // through dul.DriveInbound (the shared inbound hardening) and either reassembles a complete DIMSE
 // message from one or more P-DATA-TF PDUs, or reports an A-RELEASE-RQ / A-ABORT / orderly close.
 // A protocol violation surfaces as a typed error (DriveInbound has already sent the provider
-// A-ABORT); a clean io.EOF reports inboundClosed.
+// A-ABORT); a clean io.EOF reports inboundClosed. A message whose command set decoded but whose
+// data set did not returns that command and its context ID with a *DataSetDecodeError, so the
+// caller can answer it.
 //
 // When networkTimeout is positive it bounds EACH inbound PDU read individually — it is the AE's
 // IDLE-association bound, not a cap on the whole message. The timeout is derived fresh per read
@@ -147,10 +267,11 @@ func readInbound(
 	acc *acse.Acceptor,
 	networkTimeout time.Duration,
 	resolveTS func(pcID uint8) (dicom.TransferSyntax, error),
+	limits receiveLimits,
 ) (CommandSet, *dicom.DataSet, uint8, inboundKind, error) {
 	conn := acc.Conn()
 	m := acc.Machine()
-	r := newMessageReassemblerFunc(resolveTS)
+	r := newMessageReassemblerFunc(resolveTS).withLimits(limits)
 	for {
 		// Bound this single read by the idle timeout. The context is derived fresh per read and
 		// cancelled explicitly the moment DriveInbound returns (NOT deferred, which would accumulate
@@ -176,6 +297,9 @@ func readInbound(
 			for _, item := range pv.Items {
 				done, aerr := r.add(item)
 				if aerr != nil {
+					if r.datasetErr != nil {
+						return *r.command, nil, r.pcID, inboundMessage, &DataSetDecodeError{Err: r.datasetErr}
+					}
 					return CommandSet{}, nil, 0, inboundClosed, aerr
 				}
 				if done {
@@ -210,6 +334,8 @@ func dispatchMessage(
 	acc *acse.Acceptor,
 	h any,
 	move moveSupport,
+	limits receiveLimits,
+	sink faultSink,
 	cmd CommandSet,
 	ds *dicom.DataSet,
 	pcID uint8,
@@ -238,26 +364,26 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedStore(ctx, acc, cmd, pcID)
 		}
-		_, err := serveStoreMessage(ctx, acc, sh, cmd, ds, pcID, base)
+		_, err := serveStoreMessage(ctx, acc, sh, cmd, ds, pcID, base, sink.reportFault)
 		return err
 	case CommandCFindRQ:
 		fh, ok := h.(FindHandler)
 		if !ok {
 			return refuseUnsupportedFind(ctx, acc, cmd, pcID)
 		}
-		return serveFindMessage(ctx, acc, fh, cmd, ds, pcID, base)
+		return serveFindMessage(ctx, acc, fh, limits, sink, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, mh, move, limits, sink, cmd, ds, pcID, base)
 	case CommandCGetRQ:
 		gh, ok := h.(GetHandler)
 		if !ok {
 			return refuseUnsupportedGet(ctx, acc, cmd, pcID)
 		}
-		return serveGetMessage(ctx, acc, gh, cmd, ds, pcID, base)
+		return serveGetMessage(ctx, acc, gh, limits, cmd, ds, pcID, base)
 	case CommandCCancelRQ:
 		// A C-CANCEL-RQ that reaches the top-level dispatch refers to no in-flight operation: the
 		// query it would cancel either already terminated, or its terminal RSP raced ahead of the
@@ -314,7 +440,7 @@ func dispatchMessage(
 		if !ok {
 			return refuseUnsupportedN(ctx, acc, CommandNActionRSP, cmd, pcID)
 		}
-		return serveNActionMessage(ctx, acc, nh, cmd, ds, pcID, base)
+		return serveNActionMessage(ctx, acc, nh, limits, cmd, ds, pcID, base)
 	case CommandNEventReportRQ:
 		if err := validateNContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), acc.Machine().CurrentState()); err != nil {
 			return err

@@ -115,6 +115,7 @@ func TestStorageStatusTable(t *testing.T) {
 		meaning  string
 	}{
 		{"cannot understand", StatusStoreCannotUnderstand, StatusCategoryFailure, "Cannot Understand"},
+		{"data set decode failure", StatusStoreDecodeFailure, StatusCategoryFailure, "Cannot Understand"},
 		{"out of resources", StatusStoreOutOfResources, StatusCategoryFailure, "Refused: Out of Resources"},
 		{"dataset mismatch (failure)", StatusStoreDataSetDoesNotMatchSOPClass, StatusCategoryFailure, "Data Set Does Not Match SOP Class"},
 		{"coercion warning", StatusStoreCoercionOfDataElements, StatusCategoryWarning, "Coercion of Data Elements"},

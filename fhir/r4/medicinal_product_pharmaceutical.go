@@ -29,16 +29,22 @@ func (r *MedicinalProductPharmaceutical) ResourceType() string {
 
 // MarshalJSON emits the resource with "resourceType" as the first JSON key, always
 // carrying the type constant — even for a zero value, so a MedicinalProductPharmaceutical never
-// serialises an empty "resourceType".
-func (r *MedicinalProductPharmaceutical) MarshalJSON() ([]byte, error) {
+// serialises an empty "resourceType". The receiver is a value so that a
+// MedicinalProductPharmaceutical marshalled by value, or held by value in a map, a slice or an
+// interface, is encoded the same way as one marshalled by pointer; encoding/json
+// cannot take the address of such a value to reach a pointer-receiver method.
+func (r MedicinalProductPharmaceutical) MarshalJSON() ([]byte, error) {
 	type alias MedicinalProductPharmaceutical
-	return json.Marshal(struct {
+	// The copy of r lives inside the wrapper, so the wrapper is the only allocation.
+	// It is marshalled by pointer to keep its fields addressable for encoding/json.
+	wrapped := struct {
 		ResourceType string `json:"resourceType"`
-		*alias
+		alias
 	}{
 		ResourceType: MedicinalProductPharmaceuticalResourceType,
-		alias:        (*alias)(r),
-	})
+		alias:        alias(r),
+	}
+	return json.Marshal(&wrapped)
 }
 
 // UnmarshalJSON lifts each primitive "_field" sibling and resource-typed field out of

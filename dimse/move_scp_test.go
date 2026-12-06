@@ -622,7 +622,7 @@ func TestServeMoveReturnsOnContextCancelWhileHandlerBlocked(t *testing.T) {
 			return
 		}
 		info := OpInfo{CallingAETitle: AETitle("MOVESCU"), CalledAETitle: AETitle("RADX-MOVESCP")}
-		scpDone <- serveMoveMessage(parentCtx, acc, handler, move, cmd, identifier, pcID, info)
+		scpDone <- serveMoveMessage(parentCtx, acc, handler, move, defaultReceiveLimits(), faultSink{}, cmd, identifier, pcID, info)
 	}()
 
 	assoc, ctx, cancel := dialMoveServerSCU(t, ln.Addr().String())

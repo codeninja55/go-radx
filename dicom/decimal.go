@@ -1,6 +1,7 @@
 package dicom
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"strings"
@@ -47,6 +48,38 @@ func ParseDecimalLexical(s string) (Decimal, error) {
 	}
 	return Decimal{lexical: s, val: bf}, nil
 }
+
+// decimalFromWire builds the Decimal for one unpadded DS/IS value read from a value
+// field. Text that is not a decimal keeps its lexical form and carries no numeric
+// value, so every numeric accessor reports ok == false for it. The empty string is
+// the zero Decimal. A value longer than the DS cap is never parsed: the length of a
+// value field is untrusted, and parsing is not linear in it. Text with a character
+// outside the DS repertoire is never parsed either: the number parser accepts forms
+// PS3.5 does not, such as a binary exponent or an infinity. An exponent too large for
+// the number parser yields an infinity rather than an error; such a value carries no
+// number either.
+func decimalFromWire(s string) Decimal {
+	if s == "" {
+		return Decimal{}
+	}
+	if len(s) > maxDSLen || strings.Trim(s, dsRepertoire) != "" {
+		return Decimal{lexical: s}
+	}
+	bf, _, err := big.ParseFloat(s, 10, 256, big.ToNearestEven)
+	if err != nil || bf.IsInf() {
+		return Decimal{lexical: s}
+	}
+	return Decimal{lexical: s, val: bf}
+}
+
+// dsRepertoire is the character repertoire of one unpadded DS value (PS3.5 Table
+// 6.2-1). The IS repertoire is a subset of it.
+const dsRepertoire = "0123456789+-Ee."
+
+// IsValid reports whether d carries a numeric value. It is false for the zero
+// Decimal and for text read from a DS or IS value field that is not a decimal or
+// whose exponent is too large for a finite number.
+func (d Decimal) IsValid() bool { return d.val != nil }
 
 // String returns the preserved lexical form.
 func (d Decimal) String() string { return d.lexical }
@@ -97,10 +130,15 @@ func (d Decimal) Int64() (int64, bool) {
 	return n, true
 }
 
-// MarshalJSON emits the preserved lexical form, unquoted, for FHIR decimal.
+// MarshalJSON emits the preserved lexical form, unquoted, for FHIR decimal. Text
+// that is not a decimal is emitted as a JSON string, so it can never be read as JSON
+// structure.
 func (d Decimal) MarshalJSON() ([]byte, error) {
 	if d.lexical == "" {
 		return []byte("null"), nil
+	}
+	if d.val == nil {
+		return json.Marshal(d.lexical)
 	}
 	return []byte(d.lexical), nil
 }

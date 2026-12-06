@@ -123,8 +123,8 @@ func runPanicScenario(t *testing.T, mode string, opts ...ServerOption) {
 		if err != nil {
 			t.Fatalf("Store on B after a handler panic: err = %v, want a failure C-STORE-RSP", err)
 		}
-		if status.Code&0xF000 != 0xC000 {
-			t.Fatalf("Store on B after a handler panic: status = %s, want a Cxxx failure (PS3.4 Table B.2-1)", status)
+		if status.Code != StatusStoreHandlerPanic.Code {
+			t.Fatalf("Store on B after a handler panic: status = %s, want 0xC211 (Cxxx range of PS3.4 Table B.2-1)", status)
 		}
 		// A C-STORE panic is answered in-band, so B itself is still usable.
 		mustEcho(t, ctx, assocB, "B after the answered store panic")
@@ -185,7 +185,7 @@ func assertAborted(t *testing.T, err error) {
 }
 
 // TestServerHandlerPanicDoesNotKillProcess runs each panic scenario in a re-executed child test
-// binary with no panic hook configured, so a handler panic that is not recovered shows up as a
+// binary with no error handler configured, so a handler panic that is not recovered shows up as a
 // failed child (with its panic output) instead of crashing this test binary.
 func TestServerHandlerPanicDoesNotKillProcess(t *testing.T) {
 	if mode := os.Getenv(panicChildEnv); mode != "" {
@@ -200,7 +200,7 @@ func TestServerHandlerPanicDoesNotKillProcess(t *testing.T) {
 			if err != nil {
 				t.Fatalf("child process for mode %q failed: %v\n%s", mode, err, out)
 			}
-			// With no hook configured the panic must still be reported (default: standard logger),
+			// With no error handler configured the panic must still be reported (default: standard logger),
 			// naming the value's type but never the value itself.
 			if !strings.Contains(string(out), "dimse: recovered handler panic (value of type string)") {
 				t.Errorf("child output does not report the handler panic:\n%s", out)

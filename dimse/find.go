@@ -173,7 +173,7 @@ func (a *Association) Find(
 		// for reuse (the SCP keeps sending queued Pendings plus a terminal after the cancel — they
 		// must not corrupt the next operation).
 		for {
-			rsp, ds, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts))
+			rsp, ds, _, err := receiveMessage(opCtx, conn, m, newMessageReassembler(ts).withLimits(a.limits))
 			if err != nil {
 				// Distinguish caller cancellation from the internal DIMSE timeout. A cancelled or
 				// expired PARENT ctx is the cancellation contract: send a C-CANCEL and drain, then
@@ -321,7 +321,7 @@ func (a *Association) cancelOperation(ctx context.Context, conn *dul.Conn, m *du
 // bounded by ctx; a read fault records LastError and stops.
 func (a *Association) drainToTerminal(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, ts dicom.TransferSyntax, svc ServiceClass, rspField CommandField) {
 	for {
-		rsp, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(ts))
+		rsp, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(ts).withLimits(a.limits))
 		if err != nil {
 			a.setLastError(err)
 			return

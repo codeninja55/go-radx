@@ -59,10 +59,11 @@ func (e *AssociationError) Error() string {
 }
 
 // HandlerPanicError reports a panic the Server recovered from an application handler (or a hook such
-// as an association authorizer) while serving one association. The Server passes it to the hook set
-// with WithHandlerPanicHook. It carries the recovered panic value and the stack of the goroutine that
-// panicked, and never a data set. Error names only the Go type of the value, so the error is safe to
-// log.
+// as an association authorizer or a tls.Config callback) while serving one connection. The Server
+// passes it to the WithErrorHandler hook, or, with no hook set, writes its Error text and Stack to
+// the standard library logger. It carries the recovered panic value and the stack of the goroutine
+// that panicked, and never a data set. Error names only the Go type of the value, so the error is
+// safe to log.
 type HandlerPanicError struct {
 	// Value is whatever the handler passed to panic. It may hold patient data, so it must not be
 	// logged unless the application has decided that is acceptable.
@@ -98,11 +99,31 @@ type ProtocolError struct {
 	State State
 	// Detail names the violated constraint without any patient value.
 	Detail string
+	// Err is the underlying cause when there is one (for example a *dicom.LimitExceededError from
+	// decoding a received data set), so errors.As can reach it. It is nil otherwise.
+	Err error
 }
 
 func (e *ProtocolError) Error() string {
 	return fmt.Sprintf("dimse: protocol error in %s: %s", e.State, e.Detail)
 }
+
+// Unwrap returns the underlying cause, or nil.
+func (e *ProtocolError) Unwrap() error { return e.Err }
+
+// DataSetDecodeError reports an inbound DIMSE message whose command set was readable but whose
+// data set could not be decoded with the negotiated transfer syntax. Err is the dicom decode error;
+// it names structure (tag, VR, lengths) and never a data set value, so it carries no PHI.
+type DataSetDecodeError struct {
+	Err error
+}
+
+func (e *DataSetDecodeError) Error() string {
+	return "dimse: decoding data set with the negotiated transfer syntax: " + e.Err.Error()
+}
+
+// Unwrap returns the dicom decode error, so errors.Is and errors.As reach it.
+func (e *DataSetDecodeError) Unwrap() error { return e.Err }
 
 // ValidationError reports an invalid value-type construction at the API boundary: an
 // AE Title outside the 1..16 length or default character repertoire, a max-PDU length

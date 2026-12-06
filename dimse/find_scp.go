@@ -22,7 +22,7 @@ import (
 // The dispatcher honours a C-CANCEL-RQ arriving mid-drain by cancelling the handler's context (so its
 // iterator stops) and sending a 0xFE00 Cancel terminal RSP (PS3.7 §9.3.2.3). The handler's context is
 // derived from ctx, so Server.Shutdown also stops an in-flight query.
-func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateFindContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -68,14 +68,14 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, cm
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	matches := newFindMatchPump(handlerCtx, h.Find(handlerCtx, query, level, info))
+	matches := newFindMatchPump(handlerCtx, h.Find(handlerCtx, query, level, info), sink, errorInfoFor(info))
 	defer matches.stop()
 
 	// A single inbound watcher reads the association for an interleaved C-CANCEL-RQ for the lifetime
 	// of the drain. A C-FIND occupies the association until it terminates, so the only valid inbound
 	// message is a C-CANCEL-RQ; the watcher's context is the drain's, so ending the query cancels its
 	// blocking read (no dangling goroutine, PRD §9.4).
-	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, cmd.MessageID, nil)
+	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, limits, cmd.MessageID, nil)
 	defer watcher.stop()
 
 	for {
@@ -157,14 +157,14 @@ type findCancelWatcher struct {
 // re-checked before the result was queued, miscounting the interruption as a peer failure and
 // letting a Pending follow the cancel. The C-FIND drain passes nil: its select is never blocked
 // outside the watcher.
-func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMachine, msgID uint16, onCancel func()) *findCancelWatcher {
+func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMachine, limits receiveLimits, msgID uint16, onCancel func()) *findCancelWatcher {
 	ctx, cancel := context.WithCancel(parent) // #nosec G118 -- cancel is stored on the watcher and invoked via stopOnce in stop()
 	w := &findCancelWatcher{
 		result: make(chan findCancelResult, 1),
 		cancel: cancel,
 	}
 	go func() {
-		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian))
+		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
 		if err != nil {
 			// A context cancellation is the normal end-of-query teardown, not a fault: exit silently.
 			if ctx.Err() != nil {
@@ -222,13 +222,15 @@ type findMatchPump struct {
 //
 // The handler's iterator runs on the pump goroutine, out of reach of the association goroutine's
 // recover, so the pump recovers a panic itself. It hands the panic to the consumer when the consumer is
-// still waiting (it is then reported once, by the association), and reports it here otherwise.
-func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]) *findMatchPump {
+// still waiting (it is then reported once, by the association), and reports it here with info
+// otherwise. The goroutine is started through sink so Server.Shutdown joins it: an iterator that
+// ignores its context keeps Shutdown from reporting a clean stop, as any other handler does.
+func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet], sink faultSink, info ServerErrorInfo) *findMatchPump {
 	p := &findMatchPump{
 		ch:   make(chan findMatch),
 		quit: make(chan struct{}),
 	}
-	go func() {
+	sink.spawn(func() {
 		defer func() {
 			r := recover()
 			if r == nil {
@@ -238,9 +240,9 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 			select {
 			case p.ch <- findMatch{panicked: hp}:
 			case <-ctx.Done():
-				reportHandlerPanic(ctx, hp)
+				sink.reportFault(hp, info)
 			case <-p.quit:
-				reportHandlerPanic(ctx, hp)
+				sink.reportFault(hp, info)
 			}
 		}()
 		for status, identifier := range seq {
@@ -258,7 +260,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		case <-ctx.Done():
 		case <-p.quit:
 		}
-	}()
+	})
 	return p
 }
 

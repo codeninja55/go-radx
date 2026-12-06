@@ -11,10 +11,12 @@
 # reference (the file noted under each entry), and update this manifest in the same commit.
 
 # --- Go toolchain and scanners (live pins owned by P0-7; recorded here for one-stop visibility) ---
-# go: mise.toml [tools], both go.mod files, ci.yml govulncheck job.
-go=1.26.4
+# go: the toolchain every job builds with. mise.toml [tools], ci.yml govulncheck job, release.yml.
+go=1.27.4
+# go.min: the minimum supported Go, the `go` directive. Both go.mod files, go.work, ci.yml min-go job.
+go.min=1.26.4
 # golangci-lint: mise.toml [tools].
-golangci-lint=2.12.2
+golangci-lint=2.15.0
 # govulncheck: ci.yml `go install golang.org/x/vuln/cmd/govulncheck@vX.Y.Z`.
 govulncheck=1.3.0
 

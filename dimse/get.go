@@ -107,7 +107,7 @@ func (a *Association) Get(
 		// ctx cancellation interrupting a read, sends a C-CANCEL-RQ for this operation's Message ID and
 		// drains the outstanding responses to the terminal, leaving the association clean for reuse.
 		for {
-			rsp, rspDS, inPCID, err := receiveMessage(opCtx, conn, m, newMessageReassemblerFunc(a.scuTransferSyntaxResolver()))
+			rsp, rspDS, inPCID, err := receiveMessage(opCtx, conn, m, newMessageReassemblerFunc(a.scuTransferSyntaxResolver()).withLimits(a.limits))
 			if err != nil {
 				if (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) && ctx.Err() != nil {
 					a.cancelGetOperation(ctx, conn, m, pcID, ts, msgID, store)
@@ -260,7 +260,7 @@ func (a *Association) cancelGetOperation(ctx context.Context, conn *dul.Conn, m 
 // the next operation. It is best-effort and bounded by ctx; a read fault records LastError and stops.
 func (a *Association) drainGetToTerminal(ctx context.Context, conn *dul.Conn, m *dul.StateMachine, store StoreHandler) {
 	for {
-		rsp, rspDS, inPCID, err := receiveMessage(ctx, conn, m, newMessageReassemblerFunc(a.scuTransferSyntaxResolver()))
+		rsp, rspDS, inPCID, err := receiveMessage(ctx, conn, m, newMessageReassemblerFunc(a.scuTransferSyntaxResolver()).withLimits(a.limits))
 		if err != nil {
 			a.setLastError(err)
 			return

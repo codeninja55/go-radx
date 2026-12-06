@@ -23,7 +23,7 @@ import (
 // association is broken); a sub-operation the requestor rejects (a Failure C-STORE-RSP status) counts
 // as a failed sub-operation and the terminal status surfaces it as a Warning or all-failed Failure.
 // The handler's context is derived from ctx, so Server.Shutdown stops an in-flight retrieve.
-func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetHandler, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetHandler, limits receiveLimits, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateGetContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -63,7 +63,7 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetHandler, cmd 
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	store := &getSubOperationStore{acc: acc, originator: info.CallingAETitle, getMessageID: cmd.MessageID}
+	store := &getSubOperationStore{acc: acc, limits: limits, originator: info.CallingAETitle, getMessageID: cmd.MessageID}
 
 	var counts SubOperationCounts
 	for status, instance := range h.Get(handlerCtx, query, level, info) {
@@ -141,6 +141,7 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetHandler, cmd 
 // so the requestor can attribute the instances to the retrieve it asked for (PS3.7 §9.1.1).
 type getSubOperationStore struct {
 	acc          *acse.Acceptor
+	limits       receiveLimits
 	originator   AETitle
 	getMessageID uint16
 	nextMsgID    uint16
@@ -194,7 +195,7 @@ func (s *getSubOperationStore) send(ctx context.Context, ds *dicom.DataSet) (sta
 		return Status{}, false, serr
 	}
 
-	rsp, _, _, rerr := receiveMessage(ctx, conn, m, newMessageReassembler(ts))
+	rsp, _, _, rerr := receiveMessage(ctx, conn, m, newMessageReassembler(ts).withLimits(s.limits))
 	if rerr != nil {
 		return Status{}, false, rerr
 	}

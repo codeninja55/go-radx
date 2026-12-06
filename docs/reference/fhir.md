@@ -124,8 +124,9 @@ func UnmarshalResource(data []byte) (Resource, error)
 `Observation`. This is the FHIR-003 fix from the Codex audit.
 
 Marshalling is symmetric. Each generated type implements `MarshalJSON` so that `resourceType` is always emitted as the
-type's constant value and a zero-value resource never serialises `"resourceType":""` (the FHIR-004 fix). You marshal
-with the standard library:
+type's constant value and a zero-value resource never serialises `"resourceType":""` (the FHIR-004 fix). `MarshalJSON`
+has a value receiver, so a resource marshalled by value, or held by value in a map, a slice or an interface, is encoded
+the same way as one marshalled by pointer. You marshal with the standard library:
 
 ```go
 data, err := json.Marshal(patient) // emits {"resourceType":"Patient", ...}

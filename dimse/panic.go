@@ -1,22 +1,44 @@
 package dimse
 
 import (
-	"context"
 	"errors"
-	"log"
 	"runtime/debug"
 )
 
-// handlerPanicHookKey carries the Server's WithHandlerPanicHook function in the association context,
-// so the recover points (the association goroutine, the C-STORE call, the C-FIND/C-MOVE match pump)
-// reach it without a parameter on every dispatch function.
-type handlerPanicHookKey struct{}
+// faultSink carries what a serve path needs to report a recovered handler panic: the Server's
+// report function (the WithErrorHandler hook behind its recover and Shutdown gate) and goTracked,
+// which starts a goroutine that Server.Shutdown joins. The zero value reports to the default log and
+// starts an untracked goroutine, for the serve helpers that run outside a Server.
+type faultSink struct {
+	report    func(error, ServerErrorInfo)
+	goTracked func(func())
+}
 
-func withHandlerPanicHook(ctx context.Context, hook func(error)) context.Context {
-	if hook == nil {
-		return ctx
+func (s faultSink) reportFault(err error, info ServerErrorInfo) {
+	if s.report == nil {
+		newFaultReporter(nil).report(err, info)
+		return
 	}
-	return context.WithValue(ctx, handlerPanicHookKey{}, hook)
+	s.report(err, info)
+}
+
+func (s faultSink) spawn(f func()) {
+	if s.goTracked == nil {
+		go f()
+		return
+	}
+	s.goTracked(f)
+}
+
+// errorInfoFor projects an operation's OpInfo onto the identity the error handler receives: the AE
+// titles, the SOP Class UID and the Message ID, never an instance identifier.
+func errorInfoFor(info OpInfo) ServerErrorInfo {
+	return ServerErrorInfo{
+		CallingAETitle: info.CallingAETitle,
+		CalledAETitle:  info.CalledAETitle,
+		SOPClassUID:    info.SOPClassUID,
+		MessageID:      info.MessageID,
+	}
 }
 
 // newHandlerPanicError wraps a recovered value. A value that is already a *HandlerPanicError was
@@ -28,22 +50,4 @@ func newHandlerPanicError(recovered any) *HandlerPanicError {
 		}
 	}
 	return &HandlerPanicError{Value: recovered, Stack: debug.Stack()}
-}
-
-// reportHandlerPanic passes hp to the hook in ctx, or to the standard library logger when there is
-// none, so a recovered panic is never silent. A panic raised by the hook itself is recovered and
-// logged, because a recover point must not become a new crash site. Neither log line writes a panic
-// value, which may hold patient data: only its Go type and the stack are logged.
-func reportHandlerPanic(ctx context.Context, hp *HandlerPanicError) {
-	hook, _ := ctx.Value(handlerPanicHookKey{}).(func(error))
-	if hook == nil {
-		log.Printf("%s\n%s", hp.Error(), hp.Stack)
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("dimse: handler panic hook panicked (value of type %T)\n%s", r, debug.Stack())
-		}
-	}()
-	hook(hp)
 }

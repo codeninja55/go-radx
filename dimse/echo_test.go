@@ -346,7 +346,7 @@ func startNoStatusEchoAcceptor(t *testing.T, called AETitle) string {
 		if perr != nil {
 			return
 		}
-		cmd, pcID, rerr := receiveCommand(ctx, acc.Conn(), acc.Machine())
+		cmd, pcID, rerr := receiveCommand(ctx, acc.Conn(), acc.Machine(), defaultReceiveLimits())
 		if rerr != nil {
 			return
 		}
