@@ -10,6 +10,9 @@ import (
 // data set and in the items of every sequence, private elements included. The same
 // map applied to every instance of a study keeps the references between them intact.
 //
+// To change the top-level Study Instance UID only, and keep each nested study
+// reference, use ReplaceStudyInstanceUID.
+//
 // It returns the previous values in the form PS3.3 C.12.1.1.9 gives the single item
 // of the Modified Attributes Sequence (0400,0550): each changed top-level attribute
 // with its previous value, the entire prior value of each top-level sequence that
@@ -186,4 +189,54 @@ func privateCreatorOf(ds *DataSet, t Tag) (Element, bool) {
 		return Element{}, false
 	}
 	return ds.Get(NewTag(t.Group(), t.Element()>>8))
+}
+
+// ReplaceStudyInstanceUID sets the top-level Study Instance UID (0020,000D) of ds to
+// uid and changes nothing else. A nested study reference, which is a Study Instance
+// UID inside a sequence item, keeps its value even when it equals the value that is
+// replaced. Use ReplaceUIDs to replace a UID at every nesting level.
+//
+// It returns the previous value in the form ReplaceUIDs returns it: a data set that
+// holds the Study Instance UID element as it was stored. Pass it to
+// AppendOriginalAttributes to record the change. The stored value does not have to be
+// a conformant UID; it is recorded as received, and the element is written with VR
+// UI. When uid equals the stored value, a
+// trailing SPACE ignored, nothing changes and the returned data set is empty; there is
+// then no change to record, and AppendOriginalAttributes rejects it.
+//
+// A Study Instance UID that is absent, empty, multi-valued or cannot be loaded is an
+// error, and so is a uid that is not a conformant UID. A data set without a Study
+// Instance UID does not gain one. On an error ds is unmodified.
+func (ds *DataSet) ReplaceStudyInstanceUID(uid UID) (*DataSet, error) {
+	if err := uid.Validate(); err != nil {
+		return nil, fmt.Errorf("dicom: a replacement value is not a valid UID: %w", err)
+	}
+	e, ok := ds.Get(TagStudyInstanceUID)
+	if !ok {
+		return nil, studyInstanceUIDError("element is absent")
+	}
+	vals, ok := ds.GetStrings(TagStudyInstanceUID)
+	switch {
+	case !ok:
+		return nil, studyInstanceUIDError("value cannot be loaded as text")
+	case len(vals) > 1:
+		return nil, studyInstanceUIDError("element holds more than one value")
+	case len(vals) == 0:
+		return nil, studyInstanceUIDError("element is empty")
+	}
+	stored := strings.TrimRight(vals[0], " ")
+	if stored == "" {
+		return nil, studyInstanceUIDError("element is empty")
+	}
+	previous := NewDataSet()
+	if stored == string(uid) {
+		return previous, nil
+	}
+	previous.Set(e)
+	ds.Set(Element{Tag: TagStudyInstanceUID, VR: VRUI, Value: NewStrings(VRUI, string(uid))})
+	return previous, nil
+}
+
+func studyInstanceUIDError(msg string) error {
+	return &ValueError{Tag: TagStudyInstanceUID, VR: VRUI, Msg: msg}
 }
