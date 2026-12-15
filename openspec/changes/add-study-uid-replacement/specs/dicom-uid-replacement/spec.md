@@ -118,5 +118,5 @@ A compressed Part 10 file whose Study Instance UID was replaced, and whose previ
 - **AND** the stored instance has the transfer syntax of the file that was read
 - **AND** the encapsulated Pixel Data fragments are byte-identical to those of the file that was read
 - **AND** the Series Instance UID and the SOP Instance UID are those of the file that was read
-- **AND** each nested study reference of the stored instance holds the Study Instance UID of the file that was read
+- **AND** each nested study reference of the stored instance holds the value it held in the file that was read
 - **AND** the Original Attributes Sequence holds the previous Study Instance UID
