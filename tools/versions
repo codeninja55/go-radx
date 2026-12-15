@@ -12,7 +12,7 @@
 
 # --- Go toolchain and scanners (live pins owned by P0-7; recorded here for one-stop visibility) ---
 # go: the toolchain every job builds with. mise.toml [tools], ci.yml govulncheck job, release.yml.
-go=1.27.4
+go=1.27.5
 # go.min: the minimum supported Go, the `go` directive. Both go.mod files, go.work, ci.yml min-go job.
 go.min=1.26.4
 # golangci-lint: mise.toml [tools].

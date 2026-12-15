@@ -29,9 +29,9 @@ engineering contract that makes their claims trustworthy and repeatable.
 ## Supply chain
 
 go-radx separates two Go versions. The **toolchain** is the single pinned version every CI job builds and tests with:
-Go 1.27.4, declared in the `[tools]` table in `mise.toml`. `mise.toml` is the installer of record — `jdx/mise-action`
+Go 1.27.5, declared in the `[tools]` table in `mise.toml`. `mise.toml` is the installer of record — `jdx/mise-action`
 provisions that toolchain for the `lint-test`, `conformance`, `interop`, `cmd-radx`, and `codecs` jobs — while the
-`govulncheck` job pins the same `1.27.4` through `actions/setup-go`, since it does not run under mise. The **minimum
+`govulncheck` job pins the same `1.27.5` through `actions/setup-go`, since it does not run under mise. The **minimum
 supported version** is the `go` directive, `go 1.26.4`, declared in three places that must stay in agreement: the module
 root `go.mod`, the `cmd/radx` module's `go.mod`, and `go.work`. A consumer on Go 1.26.4 or later can build the library.
 The `min-go` job builds and tests on exactly that minimum with `GOTOOLCHAIN=local`, so a change that needs a newer Go

@@ -49,9 +49,9 @@ jobs:
           path: |
             ${{ runner.temp }}/.gocache/mod
             ${{ runner.temp }}/.gocache/build
-          key: go-1.27.4-${{ runner.os }}-bench-compare-${{ hashFiles('go.sum', 'tools/bench-compare/gobench/go.mod') }}
+          key: go-1.27.5-${{ runner.os }}-bench-compare-${{ hashFiles('go.sum', 'tools/bench-compare/gobench/go.mod') }}
           restore-keys: |
-            go-1.27.4-${{ runner.os }}-bench-compare-
+            go-1.27.5-${{ runner.os }}-bench-compare-
       - name: Install build tooling
         run: sudo apt-get update && sudo apt-get install -y cmake build-essential pkg-config nasm curl
       # Same pinned codec sources, checksums, and tarball cache as ci.yml's codecs job.
