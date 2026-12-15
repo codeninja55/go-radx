@@ -10,6 +10,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
 ### Added
 
 - `dicom.DataSet.ReplaceStudyInstanceUID` changes the top-level Study Instance UID `(0020,000D)` only and leaves
@@ -848,7 +850,8 @@ legacy codebase (`legacy-main`) and are not continued here.
   unpinned tag. The interop-determinism section of the cross-cutting conformance statement now
   documents the contract.
 
-[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/codeninja55/go-radx/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/codeninja55/go-radx/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/codeninja55/go-radx/releases/tag/v0.11.0
 [#34]: https://github.com/codeninja55/go-radx/pull/34
