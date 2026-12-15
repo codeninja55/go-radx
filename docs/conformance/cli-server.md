@@ -1,12 +1,12 @@
 # CLI and server conformance statement
 
-| Field | Value |
-|-------|-------|
-| Surface | `radx` CLI (`cmd/radx`) and the embeddable server entry points |
-| Library | `github.com/codeninja55/go-radx` |
-| Conformance version | 1 |
-| Status | Published |
-| Scope authority | This document is the single source of truth for CLI/server scope (PRD §6.1) |
+| Field               | Value                                                                       |
+| ------------------- | --------------------------------------------------------------------------- |
+| Surface             | `radx` CLI (`cmd/radx`) and the embeddable server entry points              |
+| Library             | `github.com/codeninja55/go-radx`                                            |
+| Conformance version | 1                                                                           |
+| Status              | Published                                                                   |
+| Scope authority     | This document is the single source of truth for CLI/server scope (PRD §6.1) |
 
 This document declares the conformance scope of the operator-facing surface: the `radx` command groups, their flags
 and exit codes, and the behaviour of the DICOM, DICOMweb, MLLP, and FHIR servers when invoked through the CLI. The
@@ -208,12 +208,12 @@ access, `hl7v2.Parse` with segment/field accessors and round-trip marshalling, s
 
 The sweep scans four sinks, the channels through which a careless path could surface a value at default verbosity:
 
-| Sink | What it captures |
-|------|------------------|
-| `stdout` | The process standard output stream, redirected through an OS pipe for the run. |
-| `stderr` | The process standard error stream, redirected through an OS pipe for the run. |
-| `error` | The strings of any errors returned by an exercised entry point. |
-| `log` | The structured-log output captured from the `logging` package at default (info) verbosity. |
+| Sink     | What it captures                                                                           |
+| -------- | ------------------------------------------------------------------------------------------ |
+| `stdout` | The process standard output stream, redirected through an OS pipe for the run.             |
+| `stderr` | The process standard error stream, redirected through an OS pipe for the run.              |
+| `error`  | The strings of any errors returned by an exercised entry point.                            |
+| `log`    | The structured-log output captured from the `logging` package at default (info) verbosity. |
 
 A deliberately-leaking negative case plants a sentinel into each sink in turn and asserts the sweep detects it, so the
 gate is proven to bite rather than merely assumed to. As new server and CLI paths land, they extend the sweep's
@@ -224,7 +224,7 @@ exercised entry points; the four swept sinks are the stable contract.
 `cmd/radx` lives in its own Go module (`github.com/codeninja55/go-radx/cmd/radx`) so that consumers importing the
 library packages do not inherit the CLI's dependency graph. Both the CLI module and the library root module declare the
 same minimum supported Go version, `go 1.26.4`, in their `go` directives. The pinned toolchain that CI builds with,
-Go 1.27.4, is declared in `mise.toml`. A committed `go.work` at the repository root
+Go 1.27.5, is declared in `mise.toml`. A committed `go.work` at the repository root
 (`use (. ./cmd/radx)`) composes the two modules into one Go workspace for local builds and editor tooling; the
 `go.work.sum` lock file stays git-ignored. The workspace is a development convenience and does not change how either
 module is built in isolation.

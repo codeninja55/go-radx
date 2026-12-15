@@ -19,6 +19,11 @@ legacy codebase (`legacy-main`) and are not continued here.
   replacement that is not a conformant UID, is a `*ValueError`, and the data set is unmodified. `ReplaceUIDs` is
   unchanged and remains the operation that replaces a UID at every nesting level. (#180)
 
+### Changed
+
+- The pinned toolchain moves from Go 1.27.4 to Go 1.27.5, which fixes four standard library advisories that
+  `govulncheck` reports in `encoding/json` and `net/http`. The minimum supported Go stays 1.26.4. (#181)
+
 ## [0.12.0] - 2026-12-06
 
 ### Added
