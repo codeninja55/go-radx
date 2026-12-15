@@ -25,7 +25,7 @@
 - [x] 4.1 Run the tests that prove the shipped fixes and record the result for the pull request: `go test ./dicom -run 'NumericString|PaddedNumeric|UNUndefinedLength'` and `go test ./dicomweb -run StoreFiles`. Verify: all pass on the branch.
 - [x] 4.2 Run the full check that CI runs (tests with the race detector, lint, conformance-drift). Verify: all pass, or each failure is reported with its output.
 - [x] 4.3 Add the `[Unreleased]` entry to `CHANGELOG.md` for `ReplaceStudyInstanceUID`, with the pull request number after the pull request exists. Verify: the entry follows the Keep a Changelog form of the `0.12.0` entries.
-- [ ] 4.4 State in the pull request body that acceptance by a third-party DICOMweb store is not verified. Verify: the statement is in the body.
+- [x] 4.4 State in the pull request body that acceptance by a third-party DICOMweb store is not verified. Verify: the statement is in the body.
 
 ## Workflow follow-up
 
