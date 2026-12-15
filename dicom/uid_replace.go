@@ -114,8 +114,9 @@ func elementsOf(ds *DataSet) []Element {
 }
 
 // replacedUIDs returns the values of a UI element after replacement, and whether any
-// value changed. A trailing SPACE, which some writers use to pad a UID in place of
-// NULL, is ignored when a value is looked up.
+// value changed. Trailing padding is ignored when a value is looked up: the reader
+// removes one pad byte, and a non-conformant value can hold more NULL bytes, or SPACE
+// in place of NULL.
 func replacedUIDs(e Element, uids map[UID]UID) ([]string, bool) {
 	if e.VR != VRUI {
 		return nil, false
@@ -131,7 +132,7 @@ func replacedUIDs(e Element, uids map[UID]UID) ([]string, bool) {
 	vals := sv.Strings()
 	changed := false
 	for i, s := range vals {
-		if to, ok := uids[UID(strings.TrimRight(s, " "))]; ok {
+		if to, ok := uids[UID(strings.TrimRight(s, " \x00"))]; ok {
 			vals[i] = string(to)
 			changed = true
 		}
