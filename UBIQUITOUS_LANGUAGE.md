@@ -84,6 +84,15 @@ through `convert/`.
 - **UID generation** (`UIDGenerator`, via `NewUIDGenerator(root)` / `NewRandomUIDGenerator()` and
   `(*UIDGenerator).Generate()`) — mint UIDs under a configured org root (no default registered root; fail-closed);
   reused by the PS3.15 Profile for consistent UID remapping.
+- **UID remapping** (`ReplaceUIDs`; also the PS3.15 Profile) — replace every occurrence of a UID value, at every
+  nesting level, from a map of old value to new value; keeps cross-references between objects consistent. The caller
+  supplies the map to `ReplaceUIDs`; the Profile mints it.
+- **Study Instance UID replacement** (`ReplaceStudyInstanceUID`) — change the top-level Study Instance UID only. Not
+  a UID remapping: every nested study reference keeps its value.
+- **Nested study reference** — a Sequence Item element that holds the UID value of a study, as opposed to the
+  top-level `(0020,000D)`: a Study Instance UID (e.g. in the Request Attributes Sequence) or a Referenced SOP Instance
+  UID (in the Referenced Study Sequence). Defined by the value, not by the tag. A Study Instance UID replacement never
+  changes one.
 - **Keyword** (`Keyword`) — human-readable element name (e.g. `PatientName`) from the data dictionary (~5,189 entries);
   resolved from a static dictionary, not reflection.
 - **File-set / DICOMDIR** (`FileSet`) — Media Storage Directory + referenced files.

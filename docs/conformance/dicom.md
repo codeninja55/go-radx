@@ -723,7 +723,8 @@ consumer owns the sink and retention.
   (`errNoUIDGenerator`) unless `WithRetainUIDs` is set. `DataSet.ReplaceUIDs` and `File.ReplaceUIDs` are separate
   from the profile: they replace UIDs from a map the caller supplies, at every nesting level, so one map applied to
   every instance of a study keeps the references between them. `DataSet.AppendOriginalAttributes` records the
-  previous values as an Original Attributes Sequence item (PS3.3 C.12.1.1.9).
+  previous values as an Original Attributes Sequence item (PS3.3 C.12.1.1.9). `DataSet.ReplaceStudyInstanceUID`
+  changes the top-level Study Instance UID only and leaves each nested study reference as received.
 - **Date shifting preserves precision, not absolute dates.** Under `DateModeShift` the per-study offset is derived from
   `StudyInstanceUID`, so intervals within a study are preserved while absolute dates are obscured; time-only (TM) values
   are left unchanged because they have no date to anchor a day-granular shift.

@@ -10,6 +10,9 @@ import (
 // data set and in the items of every sequence, private elements included. The same
 // map applied to every instance of a study keeps the references between them intact.
 //
+// To change the top-level Study Instance UID only, and keep each nested study
+// reference, use ReplaceStudyInstanceUID.
+//
 // It returns the previous values in the form PS3.3 C.12.1.1.9 gives the single item
 // of the Modified Attributes Sequence (0400,0550): each changed top-level attribute
 // with its previous value, the entire prior value of each top-level sequence that
@@ -111,8 +114,9 @@ func elementsOf(ds *DataSet) []Element {
 }
 
 // replacedUIDs returns the values of a UI element after replacement, and whether any
-// value changed. A trailing SPACE, which some writers use to pad a UID in place of
-// NULL, is ignored when a value is looked up.
+// value changed. Trailing padding is ignored when a value is looked up: the reader
+// removes one pad byte, and a non-conformant value can hold more NULL bytes, or SPACE
+// in place of NULL.
 func replacedUIDs(e Element, uids map[UID]UID) ([]string, bool) {
 	if e.VR != VRUI {
 		return nil, false
@@ -128,7 +132,7 @@ func replacedUIDs(e Element, uids map[UID]UID) ([]string, bool) {
 	vals := sv.Strings()
 	changed := false
 	for i, s := range vals {
-		if to, ok := uids[UID(strings.TrimRight(s, " "))]; ok {
+		if to, ok := uids[UID(strings.TrimRight(s, " \x00"))]; ok {
 			vals[i] = string(to)
 			changed = true
 		}
@@ -186,4 +190,62 @@ func privateCreatorOf(ds *DataSet, t Tag) (Element, bool) {
 		return Element{}, false
 	}
 	return ds.Get(NewTag(t.Group(), t.Element()>>8))
+}
+
+// ReplaceStudyInstanceUID sets the top-level Study Instance UID (0020,000D) of ds to
+// uid and changes nothing else. A nested study reference, which is a sequence item
+// element that holds the UID of the study, keeps its value even when it equals the
+// value that is replaced. Use ReplaceUIDs to replace a UID at every nesting level.
+//
+// It returns the previous value in the form ReplaceUIDs returns it: a data set that
+// holds the Study Instance UID element as it was stored. Pass it to
+// AppendOriginalAttributes to record the change. The stored value does not have to be
+// a conformant UID; it is recorded as received, and the element is written with VR
+// UI. When uid equals the stored value, trailing NUL and SPACE padding ignored,
+// nothing changes and the returned data set is empty; there is then no change to
+// record, and AppendOriginalAttributes rejects it.
+//
+// A Study Instance UID that is absent, empty, multi-valued or cannot be loaded as
+// text is an error, and so is a uid that is not a conformant UID. A value that holds
+// only padding is empty. A value that was read with VR UN is held as bytes and cannot
+// be loaded as text. A data set without a Study Instance UID does not gain one. On an
+// error ds is unmodified.
+func (ds *DataSet) ReplaceStudyInstanceUID(uid UID) (*DataSet, error) {
+	if err := uid.Validate(); err != nil {
+		return nil, fmt.Errorf("dicom: a replacement value is not a valid UID: %w", err)
+	}
+	e, ok := ds.Get(TagStudyInstanceUID)
+	if !ok {
+		return nil, studyInstanceUIDError("element is absent")
+	}
+	vals, ok := ds.GetStrings(TagStudyInstanceUID)
+	switch {
+	case !ok:
+		return nil, studyInstanceUIDError("value cannot be loaded as text")
+	case len(vals) > 1:
+		return nil, studyInstanceUIDError("element holds more than one value")
+	case len(vals) == 0:
+		return nil, studyInstanceUIDError("element is empty")
+	}
+	// A value set in memory is not split at the value delimiter, but it is written as
+	// more than one value.
+	if strings.Contains(vals[0], "\\") {
+		return nil, studyInstanceUIDError("element holds more than one value")
+	}
+	// The reader removes one pad byte. A non-conformant value can hold more.
+	stored := strings.TrimRight(vals[0], " \x00")
+	if stored == "" {
+		return nil, studyInstanceUIDError("element is empty")
+	}
+	previous := NewDataSet()
+	if stored == string(uid) {
+		return previous, nil
+	}
+	previous.Set(e)
+	ds.Set(Element{Tag: TagStudyInstanceUID, VR: VRUI, Value: NewStrings(VRUI, string(uid))})
+	return previous, nil
+}
+
+func studyInstanceUIDError(msg string) error {
+	return &ValueError{Tag: TagStudyInstanceUID, VR: VRUI, Msg: msg}
 }

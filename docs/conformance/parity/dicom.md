@@ -185,6 +185,9 @@ go-radx extras with no pydicom equivalent: caller-mapped UID replacement at ever
 PS3.3 C.12.1.1.9 Original Attributes Sequence record of the previous values (dicom/original_attributes.go
 DataSet.AppendOriginalAttributes); uid_replace_test.go TestFileReplaceUIDsAtEveryNestingLevel,
 TestReplaceUIDsRejectsInvalidReplacementBeforeAnyChange, TestAppendOriginalAttributesRecordsPreviousValues.
+A top-level-only Study Instance UID replacement that keeps each nested study reference
+(dicom/uid_replace.go DataSet.ReplaceStudyInstanceUID); study_uid_replace_test.go
+TestReplaceStudyInstanceUIDChangesTheTopLevelOnly, TestReplaceStudyInstanceUIDFailsWithoutAChange.
 
 ## Configuration and utilities
 

@@ -598,3 +598,31 @@ func TestReplaceUIDsMatchesASpacePaddedUID(t *testing.T) {
 		t.Errorf("previous values hold %d attributes, want 1", previous.Len())
 	}
 }
+
+// The reader removes one pad byte. A non-conformant writer can add more NULL bytes;
+// they are not part of the UID, so the value still matches its key.
+func TestReplaceUIDsMatchesAUIDWithExtraNULPadding(t *testing.T) {
+	stored := "1.2.3.4\x00\x00\x00"
+	in := uidFixElement(0x0020, 0x000D, "UI", uint32(len(stored)), []byte(stored))
+	ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatalf("DecodeDataSet: %v", err)
+	}
+	item := NewDataSet()
+	item.SetString(TagReferencedSOPInstanceUID, "1.2.3.9\x00\x00")
+	ds.Set(Element{Tag: TagReferencedStudySequence, VR: VRSQ, Value: NewSequenceValue(NewSequence(item))})
+
+	previous, err := ds.ReplaceUIDs(map[UID]UID{"1.2.3.4": "1.2.3.5", "1.2.3.9": "1.2.3.10"})
+	if err != nil {
+		t.Fatalf("ReplaceUIDs: %v", err)
+	}
+	if got, _ := ds.GetString(TagStudyInstanceUID); got != "1.2.3.5" {
+		t.Errorf("Study Instance UID = %q, want %q", got, "1.2.3.5")
+	}
+	if got, _ := item.GetString(TagReferencedSOPInstanceUID); got != "1.2.3.10" {
+		t.Errorf("nested Referenced SOP Instance UID = %q, want %q", got, "1.2.3.10")
+	}
+	if previous.Len() != 2 {
+		t.Errorf("previous values hold %d attributes, want 2", previous.Len())
+	}
+}
