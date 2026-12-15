@@ -157,3 +157,14 @@ fragments of the stored instance SHALL be byte-identical to those of the file th
 - **AND** the Series Instance UID and the SOP Instance UID are those of the file that was read
 - **AND** each nested study reference of the stored instance holds the value it held in the file that was read
 - **AND** the Original Attributes Sequence holds the previous Study Instance UID
+
+### Requirement: UID remapping ignores trailing padding of a stored value
+
+A UID remapping SHALL ignore trailing NULL and SPACE padding of a stored UI value when it looks the value up in the
+map of the caller. The rule SHALL apply at every nesting level.
+
+#### Scenario: Stored value has more than one NULL pad byte
+
+- **WHEN** a UI value is stored as the UID `S` and more than one trailing NULL byte, at the top level or in a sequence
+  item, and the caller remaps `S` to `H`
+- **THEN** the value is `H`, and the returned record holds the previous value
