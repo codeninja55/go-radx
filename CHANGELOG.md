@@ -17,7 +17,7 @@ legacy codebase (`legacy-main`) and are not continued here.
   stored element as the previous value, in the form `AppendOriginalAttributes` accepts, and returns an empty record
   when the replacement equals the stored value. An absent, empty, multi-valued or unloadable Study Instance UID, or a
   replacement that is not a conformant UID, is a `*ValueError`, and the data set is unmodified. `ReplaceUIDs` is
-  unchanged and remains the operation that replaces a UID at every nesting level.
+  unchanged and remains the operation that replaces a UID at every nesting level. (#180)
 
 ## [0.12.0] - 2026-12-06
 
