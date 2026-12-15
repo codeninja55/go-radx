@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -223,18 +224,20 @@ func TestReplaceStudyInstanceUIDWithTheCurrentValueChangesNothing(t *testing.T) 
 	for name, stored := range map[string]string{
 		"same value":                 "1.2.3.44",
 		"stored with trailing SPACE": "1.2.3.4 ",
+		"stored with extra NUL":      "1.2.3.4\x00\x00\x00",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ds := studyFixDecode(t, stored)
-			previous, err := ds.ReplaceStudyInstanceUID(UID(strings.TrimRight(stored, " ")))
+			before, _ := ds.Get(TagStudyInstanceUID)
+			previous, err := ds.ReplaceStudyInstanceUID(UID(strings.TrimRight(stored, " \x00")))
 			if err != nil {
 				t.Fatalf("ReplaceStudyInstanceUID: %v", err)
 			}
 			if previous.Len() != 0 {
 				t.Errorf("previous values hold %d attributes, want none", previous.Len())
 			}
-			if got, _ := ds.GetString(TagStudyInstanceUID); got != stored {
-				t.Errorf("Study Instance UID = %q, want the stored value %q", got, stored)
+			if after, _ := ds.Get(TagStudyInstanceUID); after.Value != before.Value || after.VR != before.VR {
+				t.Errorf("Study Instance UID element was written again although the value is the same")
 			}
 		})
 	}
@@ -272,6 +275,19 @@ func TestReplaceStudyInstanceUIDFailsWithoutAChange(t *testing.T) {
 		ds.SetString(TagStudyInstanceUID, uidFixOldStudy, uidFixOldRef)
 		return ds
 	}
+	delimited := func(*testing.T) *DataSet {
+		ds := NewDataSet()
+		ds.SetString(TagStudyInstanceUID, uidFixOldStudy+"\\"+uidFixOldRef)
+		return ds
+	}
+	unknownVR := func(t *testing.T) *DataSet {
+		in := uidFixElement(0x0020, 0x000D, "UN", 8, []byte("1.2.3.44"))
+		ds, err := DecodeDataSet(bytes.NewReader(in), ExplicitVRLittleEndian)
+		if err != nil {
+			t.Fatalf("DecodeDataSet: %v", err)
+		}
+		return ds
+	}
 	cases := map[string]struct {
 		dataSet     func(*testing.T) *DataSet
 		replacement UID
@@ -279,16 +295,18 @@ func TestReplaceStudyInstanceUIDFailsWithoutAChange(t *testing.T) {
 		"Study Instance UID is absent":        {func(*testing.T) *DataSet { return NewDataSet() }, uidFixNewStudy},
 		"Study Instance UID is empty":         {func(*testing.T) *DataSet { ds := NewDataSet(); ds.SetEmpty(TagStudyInstanceUID); return ds }, uidFixNewStudy},
 		"Study Instance UID is padding only":  {func(t *testing.T) *DataSet { return studyFixDecode(t, "  ") }, uidFixNewStudy},
+		"Study Instance UID is NUL only":      {func(t *testing.T) *DataSet { return studyFixDecode(t, "\x00\x00") }, uidFixNewStudy},
 		"Study Instance UID has two values":   {multi, uidFixNewStudy},
+		"Study Instance UID has a delimiter":  {delimited, uidFixNewStudy},
 		"Study Instance UID cannot be loaded": {studyFixUnloadable, uidFixNewStudy},
+		"Study Instance UID has VR UN":        {unknownVR, uidFixNewStudy},
 		"replacement is not a UID":            {studyFixDataSet, "1.2.826.0.1.3680043.8.498.0999"},
 		"replacement is empty":                {studyFixDataSet, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			ds := tc.dataSet(t)
-			before, present := ds.Get(TagStudyInstanceUID)
-			length := ds.Len()
+			before := slices.Collect(ds.All())
 
 			previous, err := ds.ReplaceStudyInstanceUID(tc.replacement)
 			if err == nil {
@@ -310,12 +328,14 @@ func TestReplaceStudyInstanceUIDFailsWithoutAChange(t *testing.T) {
 				}
 			}
 
-			after, stillPresent := ds.Get(TagStudyInstanceUID)
-			if present != stillPresent || ds.Len() != length {
-				t.Fatalf("data set gained or lost an element")
+			after := slices.Collect(ds.All())
+			if len(after) != len(before) {
+				t.Fatalf("data set holds %d elements, want %d", len(after), len(before))
 			}
-			if present && after.Value != before.Value {
-				t.Errorf("Study Instance UID value was replaced although the call failed")
+			for i, e := range after {
+				if e.Tag != before[i].Tag || e.VR != before[i].VR || e.Value != before[i].Value {
+					t.Errorf("element %s was changed although the call failed", e.Tag)
+				}
 			}
 		})
 	}

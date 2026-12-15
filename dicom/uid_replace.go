@@ -192,21 +192,23 @@ func privateCreatorOf(ds *DataSet, t Tag) (Element, bool) {
 }
 
 // ReplaceStudyInstanceUID sets the top-level Study Instance UID (0020,000D) of ds to
-// uid and changes nothing else. A nested study reference, which is a Study Instance
-// UID inside a sequence item, keeps its value even when it equals the value that is
-// replaced. Use ReplaceUIDs to replace a UID at every nesting level.
+// uid and changes nothing else. A nested study reference, which is a sequence item
+// element that holds the UID of the study, keeps its value even when it equals the
+// value that is replaced. Use ReplaceUIDs to replace a UID at every nesting level.
 //
 // It returns the previous value in the form ReplaceUIDs returns it: a data set that
 // holds the Study Instance UID element as it was stored. Pass it to
 // AppendOriginalAttributes to record the change. The stored value does not have to be
 // a conformant UID; it is recorded as received, and the element is written with VR
-// UI. When uid equals the stored value, a
-// trailing SPACE ignored, nothing changes and the returned data set is empty; there is
-// then no change to record, and AppendOriginalAttributes rejects it.
+// UI. When uid equals the stored value, trailing NUL and SPACE padding ignored,
+// nothing changes and the returned data set is empty; there is then no change to
+// record, and AppendOriginalAttributes rejects it.
 //
-// A Study Instance UID that is absent, empty, multi-valued or cannot be loaded is an
-// error, and so is a uid that is not a conformant UID. A data set without a Study
-// Instance UID does not gain one. On an error ds is unmodified.
+// A Study Instance UID that is absent, empty, multi-valued or cannot be loaded as
+// text is an error, and so is a uid that is not a conformant UID. A value that holds
+// only padding is empty. A value that was read with VR UN is held as bytes and cannot
+// be loaded as text. A data set without a Study Instance UID does not gain one. On an
+// error ds is unmodified.
 func (ds *DataSet) ReplaceStudyInstanceUID(uid UID) (*DataSet, error) {
 	if err := uid.Validate(); err != nil {
 		return nil, fmt.Errorf("dicom: a replacement value is not a valid UID: %w", err)
@@ -224,7 +226,13 @@ func (ds *DataSet) ReplaceStudyInstanceUID(uid UID) (*DataSet, error) {
 	case len(vals) == 0:
 		return nil, studyInstanceUIDError("element is empty")
 	}
-	stored := strings.TrimRight(vals[0], " ")
+	// A value set in memory is not split at the value delimiter, but it is written as
+	// more than one value.
+	if strings.Contains(vals[0], "\\") {
+		return nil, studyInstanceUIDError("element holds more than one value")
+	}
+	// The reader removes one pad byte. A non-conformant value can hold more.
+	stored := strings.TrimRight(vals[0], " \x00")
 	if stored == "" {
 		return nil, studyInstanceUIDError("element is empty")
 	}
