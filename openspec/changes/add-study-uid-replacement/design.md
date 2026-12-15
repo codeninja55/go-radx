@@ -44,7 +44,7 @@ No ADR: the method is additive and easy to reverse before `v1.0`.
 
 The method returns a new `*DataSet` that holds the `(0020,000D)` element with its previous value. When the replacement equals the current value, it returns an empty data set and a nil error. The caller must not append an Original Attributes item in that case, and `AppendOriginalAttributes` already rejects an empty record, so a caller that forgets the check gets an error and not a false audit entry.
 
-The comparison trims trailing SPACE from the stored value, as `replacedUIDs` does today. The record holds the stored element as received, padding included.
+The comparison trims trailing NUL and SPACE from the stored value. The reader removes one pad byte, and a non-conformant value can hold more. The record holds the stored element as received, padding included.
 
 A current value that is readable text but not a conformant UID is replaced, and the record keeps that text. The rule "keep what was received" applies to the record, and only the replacement must be conformant. The method fails for the current value only when it is absent, empty (padding only counts as empty), multi-valued, or cannot be loaded.
 

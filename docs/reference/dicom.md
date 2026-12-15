@@ -436,8 +436,8 @@ Referenced Study Sequence. No other element changes, at any nesting level.
 ```go
 // ReplaceStudyInstanceUID sets the top-level Study Instance UID to uid. It returns the stored element as
 // the previous value, in the form AppendOriginalAttributes accepts. previous is empty when uid equals the
-// stored value. An absent, empty, multi-valued or unloadable Study Instance UID, or a uid that is not a
-// conformant UID, is a *ValueError; on an error the data set is unmodified.
+// stored value, trailing padding ignored. An absent, empty, multi-valued or unloadable Study Instance UID,
+// or a uid that is not a conformant UID, is a *ValueError; on an error the data set is unmodified.
 func (ds *DataSet) ReplaceStudyInstanceUID(uid UID) (previous *DataSet, err error)
 ```
 
@@ -459,6 +459,9 @@ err = f.DataSet.AppendOriginalAttributes(dicom.OriginalAttributes{
 
 The stored value does not have to be a conformant UID. It is replaced, and `previous` holds it as received. The
 replaced element is written with VR `UI`.
+
+A value that holds only NUL or SPACE padding is empty. A value that was read with VR `UN` is held as bytes, so it
+cannot be loaded as text and the call returns the error.
 
 UID generation mints a new UID under a configured organisation root. This is a deliberate fail-closed design: the
 prototype generated under PixelMed's registered root `1.2.826.0.1.3680043.10`, which mislabels go-radx output as another

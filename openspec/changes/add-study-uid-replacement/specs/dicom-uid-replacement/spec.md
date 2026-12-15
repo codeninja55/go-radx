@@ -69,6 +69,11 @@ When the replacement UID equals the current Study Instance UID, the operation SH
 - **WHEN** the stored Study Instance UID is `S` followed by one SPACE and the caller replaces it with `S`
 - **THEN** the data set is unchanged and the returned record holds no attribute
 
+#### Scenario: Stored value has more than one NUL pad byte
+
+- **WHEN** the stored Study Instance UID is `S` followed by three NUL bytes and the caller replaces it with `S`
+- **THEN** the data set is unchanged and the returned record holds no attribute
+
 ### Requirement: Study Instance UID replacement fails without a change
 
 The operation SHALL return a typed error and SHALL leave the data set unchanged when it cannot replace exactly one readable Study Instance UID with a valid UID. The operation SHALL NOT create a Study Instance UID in a data set that has none.
@@ -81,6 +86,21 @@ The operation SHALL return a typed error and SHALL leave the data set unchanged 
 #### Scenario: Study Instance UID is empty
 
 - **WHEN** the top-level Study Instance UID is present with no value
+- **THEN** the operation returns an error and the data set is unchanged
+
+#### Scenario: Study Instance UID holds only padding
+
+- **WHEN** the top-level Study Instance UID holds only NUL bytes or only SPACE characters
+- **THEN** the operation returns an error and the data set is unchanged
+
+#### Scenario: Study Instance UID set in memory holds a value delimiter
+
+- **WHEN** the top-level Study Instance UID was set in memory as one string that holds a backslash
+- **THEN** the operation returns an error and the data set is unchanged
+
+#### Scenario: Study Instance UID has VR UN
+
+- **WHEN** the top-level Study Instance UID was read with VR UN and is held as bytes
 - **THEN** the operation returns an error and the data set is unchanged
 
 #### Scenario: Study Instance UID holds more than one value
