@@ -16,28 +16,62 @@ modules import.
 
 ### Evidence for the engine
 
-Two engines were run on generated files. No file holds real patient data.
+Eleven libraries were checked. Eight are out:
 
-| Check | `ledongthuc/pdf` (pure Go) | `go-pdfium` v1.21.6 (PDFium as WebAssembly) |
-|---|---|---|
-| Builds with `CGO_ENABLED=0` | yes | yes |
-| Licence of the Go module | BSD-3-Clause | MIT |
-| `govulncheck` on the probe | 2 advisories in `x/text` v0.34.0, not called | none |
-| Two lines on one page | joined with no separator | kept |
-| Table cells on one line | joined with no space | separated by a space |
-| PDF plus one NULL pad byte | rejected: "missing %%EOF" | read |
-| Font with no Unicode map | wrong characters, no flag | wrong characters, each one flagged |
-| Owner password only | read | read |
-| User password, none given | error | error |
-| 1.8 MB file that inflates to 512 MiB | about 19 GiB resident, stopped by hand | error in 0.5 s under a 512 MiB limit |
-| Same instance after that error | not applicable | reads the next PDF |
-| Deadline during a long parse | no cancellation | stops the call and closes the engine |
+- `rsc.io/pdf`: not maintained, and it has an advisory.
+- `unidoc/unipdf`: commercial licence. `gen2brain/go-fitz`: AGPL.
+- `pdfcpu`: it has no text extraction. Its content extraction returns PDF operators.
+- `ledongthuc/pdf` and `dslipak/pdf`: they join lines and table cells, reject a PDF that has one NULL pad byte, and
+  return wrong characters with no flag when a font has no Unicode map. They have no limit that a caller can set.
+  `ledongthuc/pdf` reached about 19 GiB resident through `Page.Content` on a 1.8 MB file that inflates to 512 MiB.
+- `tsawler/tabula`: it failed on the simple generated file and used about 7 GiB on the same 1.8 MB file.
+- `go-pdfkit/extract`: it returned 12 MB of text for one generated page with no limit, and it has no stated adoption.
+  It was the one library that returned no characters for the font with no Unicode map.
 
-The `ledongthuc/pdf` figures come from `Page.Content`, with the lines rebuilt from the Y position, and from
-`GetPlainText` for the first two rows.
+Three were run on 11 generated files and on the 1,132 files of the pdf.js regression corpus (commit `79cabe3`). No file
+holds real patient data. Poppler `pdftotext` is the reference. It is a second opinion, not the truth.
 
-Not checked: AES-256 encryption (the generator on the test machine cannot write it), real clinical PDFs, the time of the
-per-character flag on a page with many characters, and memory on Linux.
+| Check | `giraffesyo/pdf` v0.10.0 | `onepdf` v1.0.1 | `go-pdfium` v1.21.6 (WebAssembly) |
+|---|---|---|---|
+| Kind | pure Go | pure Go | PDFium build 8193 in a 6 MB WebAssembly file |
+| Licence | Apache-2.0 | MIT or Apache-2.0 | MIT wrapper, PDFium BSD-3-Clause and Apache-2.0 |
+| Minimum Go | 1.27.3 | 1.24 | 1.26.0 |
+| First commit, main author share | 2026-07, one author | 2026-12, one author | 2022, one author with 862 commits |
+| Lines, pages and table cells kept apart | yes | cells on separate blocks | yes |
+| PDF plus one NULL pad byte | read | read | read |
+| Font with no Unicode map (generated) | correct text from the font program | correct text | wrong characters, flagged |
+| First half of a PDF | 2 empty pages, no warning | 2 empty pages, no warning | error |
+| 1.8 MB file that inflates to 512 MiB | limit warning, 0.1 s, 219 MiB | limit error, 0.2 s, 1,012 MiB | error, 0.5 s, 749 MiB with a 256 MiB engine limit |
+| Cancellation | context | context | closes the engine |
+| Corpus: panic or timeout | 0 | 0 | 0 |
+| Corpus: errors | 19 | 16 | 18 |
+| Corpus: time and peak memory | 1.3 s, 133 MiB | 2.8 s, 824 MiB | 13 s, 461 MiB |
+| Corpus: mean word agreement with the reference (about 182 files) | 0.916 | 0.856 | 0.874 |
+| Corpus: the one tool that disagrees with the three others (190 files) | 1 | 3 | 7 |
+| Corpus: empty text where two others have text | 4 | 5 | 2 |
+| Corpus: files with control characters in the text | 1 | not counted | 69 |
+| Memory with no document | about 10 MiB | about 10 MiB | about 340 MiB, 1.2 s to start |
+
+The two finalists fail in opposite ways.
+
+`giraffesyo/pdf` drops a glyph that it cannot decode and gives no count. Four corpus files came back empty where
+other tools had text. Two of them use Type 3 fonts, and for those the other tools returned readable text.
+
+PDFium returns wrong characters for such a glyph and has a flag for each character. The flag is not reliable alone:
+on one Type 3 file it marked 6,114 of 6,508 characters although the text was readable, and on another file it marked
+none although the text was U+FFFD.
+
+Facts about the PDFium build that the first version of this design did not have:
+
+- The WebAssembly file is built from a patched fork of the PDFium build scripts that the main author of `go-pdfium`
+  maintains. No attestation or checksum of the build was found. `govulncheck` does not see inside the file.
+- By default `go-pdfium` mounts the host file system at `/` in the module and sends the engine output to the standard
+  streams of the process. With an empty file system and both streams discarded, extraction works and a host path
+  cannot be opened. This was run.
+- An open upstream issue reports memory growth to a 1,536 MiB limit on a PDF of 447 pages with an older version.
+
+Not checked: AES-256 encryption, real clinical PDFs, a user password with the correct password, and Linux on amd64.
+Linux on arm64 gave the same memory figures for PDFium as macOS.
 
 ## Goals / Non-Goals
 
@@ -60,22 +94,26 @@ Non-Goals:
 Decisions 1 to 7 match the open questions of the proposal. Each one is a recommendation until the maintainer confirms
 it.
 
-### 1. PDFium as WebAssembly is the engine
+### 1. The engine is open: two finalists
 
-The evidence table gives the reasons. The two that decide are the memory limit and the per-character flag for a missing
-Unicode map. The repository rules keep resource limits hard and forbid a guessed value. `ledongthuc/pdf` meets neither.
+The API in decision 8 hides the engine, so this decision can change later without a change for callers.
 
-The cost is real: about 340 MB resident for each engine, about 1.2 s to start, 6 MB of WebAssembly in the binary.
-`govulncheck` reads the Go wrapper only. It does not see the PDFium code in the WebAssembly file. The PDFium revision in
-that file, and the notices of the libraries inside it, were not found in the module. The wrapper states that PDFium has
-the Apache License 2.0.
+`giraffesyo/pdf` is the better fit on the measurements: closest to the reference, 10 MiB with no document, limits and
+cancellation in the library, source that can be read and pinned. Its risks are its age (five months), one author,
+few users, the Go 1.27.3 minimum, and glyphs that it drops with no count.
 
-The API hides the engine. A later change can replace it.
+`go-pdfium` has the engine with the longest history. Its risks are the 340 MiB for each engine, a binary build that
+cannot be reproduced or scanned, one author, a flag that is not reliable, and control characters in the text.
 
-Alternative: `ledongthuc/pdf` with a wrapper that limits the input. Rejected: the library inflates a stream without a
-limit that the caller can set, and it has no flag for a missing Unicode map.
+Recommendation: `giraffesyo/pdf`, with two conditions. First, the module finds a way to report dropped glyphs, or the
+documentation states that a page with the status "no text" can hold glyphs that the engine dropped. Second, the
+corpus comparison of this section becomes a script in the repository, so a version change of the engine is measured.
+Confidence: moderate to low, because the evidence is test files and not clinical documents.
 
-Alternative: PDFium through cgo. Rejected: the library builds without cgo by default.
+Alternative: `go-pdfium`. Select it if engine history weighs more than footprint and build provenance. It then needs
+the sandbox settings above as fixed settings of the module.
+
+Alternative: both engines behind one option. Rejected for the first version: two engines double the test surface.
 
 ### 2. A separate module at `pdftext/`
 
@@ -96,40 +134,48 @@ Alternative: a package in the root module. Rejected: every user of the root modu
 
 ### 3. The module stays out of `go.work`
 
-A workspace selects one version of each dependency for all its modules. With `pdftext` in the workspace, the root CI job
-that builds through the workspace would use `x/text` v0.44.0 and `x/sys` v0.49.0, and not the versions in the root
-`go.mod`. The module gets its own CI job with `GOWORK=off`, the same way as `cmd/radx`.
+A workspace selects one version of each dependency and one Go version for all its modules. With `pdftext` in the
+workspace, the root CI job that builds through the workspace would use the dependency versions of `pdftext`. The module
+gets its own CI job with `GOWORK=off`. This differs from `cmd/radx`, which is in the workspace. The module states its
+own `go` directive, and its CI job builds with that minimum version.
 
-### 4. A character with no Unicode mapping becomes U+FFFD
+### 4. A character that the engine cannot decode is not guessed
 
-The engine flags each such character. The page text holds U+FFFD REPLACEMENT CHARACTER in its place, the page reports
-the count, and the page status is "partial". The caller sees how much of the page is not reliable and decides what to
-do.
+The page text never holds a character that the engine marks as not decodable. Where the engine reports such
+characters, the page text holds U+FFFD in their place, the page reports the count, and the status is "partial". Where
+the engine drops them with no report, the documentation states it. Control characters other than LF and TAB are
+removed from the text and counted in the same way.
 
-Alternative: return no text for the page. Rejected: one unmapped symbol would remove a page of good text.
+The status "text" means that the engine reported no problem. It does not prove that the text equals the printed page:
+a PDF with a wrong Unicode map gives wrong text with no signal in every engine.
 
-Alternative: return what the engine produced. Rejected: that is a guessed value.
+### 5. The accessor trims only a verified pad byte
 
-### 5. A length that disagrees is reported, not repaired
+`EncapsulatedDocument` returns a length state with three values:
 
-`EncapsulatedDocument` returns a state with three values:
+- `LengthMatches`: the bytes are exact. Either the length element equals the stored length. Or the stored length is
+  even, the length element equals the stored length less one, and the last stored byte is NULL. The bytes are then
+  trimmed by that one byte.
+- `LengthAbsent`: the length element is absent or has no value. The bytes are the value as stored. The last byte can
+  be a pad byte.
+- `LengthDisagrees`: every other case, also a length element with more than one value, a length element that cannot
+  be loaded, and a length less one where the last byte is not NULL. The bytes are the value as stored.
 
-- `LengthMatches`: the length element is present and equals the value length, or the value length less one. The bytes
-  are trimmed to that length. They are exact.
-- `LengthAbsent`: the length element is absent. The bytes are the value as stored. The last byte can be a pad byte.
-- `LengthDisagrees`: the length element is present and has another value, or cannot be read as one integer. The bytes
-  are the value as stored.
+The method returns a `*ValueError` when Encapsulated Document is absent, when its value cannot be loaded, and when its
+value is not a byte value. The last case covers an undefined length: the reader parses every value of undefined length
+other than Pixel Data as a sequence, so such an element arrives with VR SQ.
 
-The method returns a `*ValueError` only when Encapsulated Document is absent or its value cannot be loaded. It does not
-check the MIME type. It does not copy or change the stored value.
+The method reads the length element through the element value and not through `GetInt`, because `GetInt` returns the
+first of several values and hides a load error.
+
+The returned bytes are a copy. A caller can change them and the data set stays as it was. The cost is one more
+allocation of the document size, which the documentation states. The method does not check the MIME type.
 
 ### 6. A user password is an option of one call
 
-`Extract` accepts an option that gives the password. Without it, a PDF that needs a user password returns
-`ErrPasswordRequired`. A PDF that has an owner password only needs no option. The password is not stored and is not put
-in an error.
-
-The engine accepts a password when it opens a document. This path was not run in the probe and needs a test first.
+`Extract` accepts an option that gives the password. A PDF that needs a user password returns `ErrPasswordRequired`
+when no password is given and `ErrWrongPassword` when the given one does not open it. A PDF that has an owner password
+only needs no option. The password is not stored and is not put in an error.
 
 ### 7. Line ends are LF
 
@@ -144,7 +190,10 @@ func New(opts ...Option) (*Extractor, error)
 func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts ...ExtractOption) (*Document, error)
 func (e *Extractor) Close() error
 
-type Document struct{ Pages []Page }
+type Document struct {
+	Pages  []Page
+	Engine string // name and version of the engine, for an audit record
+}
 
 type Page struct {
 	Number        int        // starts at 1
@@ -154,37 +203,57 @@ type Page struct {
 }
 ```
 
-Options set the largest document size, the largest page count and the memory limit of the engine. Each has a default.
-The errors are `ErrNotPDF`, `ErrPasswordRequired`, `ErrLimitExceeded` and `ErrEngine`, matched with `errors.Is`.
+`PageUnreadable` means that the document opened and this page failed. The other pages are still returned.
 
-`New` starts the engine. An `Extractor` is safe for concurrent use and runs one document at a time, because PDFium is
-not safe for concurrent use.
+Limits, each with a default and an option:
 
-### 9. A deadline closes the engine
+| Limit | Proposed default |
+|---|---|
+| Document size | 64 MiB |
+| Pages | 2,000 |
+| Extracted text of one document | 16 MiB |
+| Time of one call, when the context has no earlier deadline | 60 s |
+| Engine memory (`go-pdfium` only) | 512 MiB |
 
-The only way to stop the engine during a parse is to close the WebAssembly module. When the context of `Extract` ends
-during a call, the `Extractor` closes the engine, returns the context error, and starts a new engine on the next call.
-That next call takes about 1.2 s longer.
+The errors are `ErrNotPDF`, `ErrPasswordRequired`, `ErrWrongPassword`, `ErrLimitExceeded`, `ErrEngine` and
+`ErrClosed`, matched with `errors.Is`. `ErrEngine` is a failure of the engine that is not one of the others.
 
-A document that fails, also one that exceeds the memory limit, does not need a new engine.
+An `Extractor` is safe for concurrent use. The text covers the page content. Text of annotations and form fields is
+not extracted in the first version, and text that a viewer does not show (invisible or clipped) can be in the result.
+The documentation states both.
+
+### 9. Cancellation and restart
+
+With `giraffesyo/pdf`, the context of `Extract` stops the call and nothing else is needed.
+
+With `go-pdfium`, the only way to stop the engine during a parse is to close the WebAssembly module. The rules are then:
+
+- A call that waits for the engine returns when its context ends.
+- When a context ends during a parse, the `Extractor` closes the engine and returns the context error.
+- The next call starts a new engine. The start does not use the context of that call, so a short deadline cannot
+  prevent it. If the start fails, the call returns `ErrEngine` and the call after it tries again.
+- After each engine error, also a memory limit, the `Extractor` starts a new engine. Documents of two patients then
+  never share an engine that failed.
+- `Close` waits for a running call.
 
 ### 10. Tests build their PDF files
 
 Each test builds its PDF in memory from a small writer in the test code. The repository gets no binary PDF and no font
-file. The file for the memory limit is built against a small limit, so the race job stays fast. If the test for a
-missing Unicode map needs an embedded font, the font has an open licence.
+file. An encrypted file needs an RC4 writer of about 60 lines in the test code. The test for a deadline uses a
+generated page with a known large operator count and a deadline of zero, so it does not depend on timing. The test for
+a truncated file uses a generated file whose first half is known to be unreadable.
 
 ## Risks / Trade-offs
 
-- [Memory of about 340 MB for each engine] → Document it. One `Extractor` serves all documents of a process.
-- [The PDFium revision and its notices are unknown] → Ask the upstream project before the first tag. State the result in
-  the module documentation.
-- [The per-character flag is an experimental PDFium call, one call for each character] → Measure it on a page with many
-  characters before the API is fixed. If it is slow, limit the characters of a page.
+- [The evidence is test files, not clinical documents] → State it in the pull request. Keep the corpus script, and
+  run it on de-identified clinical PDFs when a caller can supply them.
+- [One author for each finalist] → Pin the version. The API hides the engine, so a replacement does not change callers.
+- [`giraffesyo/pdf` drops glyphs with no count] → Decision 4. Ask the upstream project for a count.
+- [`go-pdfium`: 340 MiB for each engine, and a binary build with no provenance] → Decision 1 names both as reasons
+  against it.
 - [Reading order is heuristic] → Document it. Do not claim that the text has the order of the printed page.
-- [A second version line] → The versioning document gets the rule, and the release steps name the tag.
-- [AES-256 and real clinical PDFs are not checked] → State it in the pull request. Add a test when a generator is
-  available.
+- [A second version line and a higher minimum Go for one module] → The versioning document gets the rule.
+- [AES-256 is not checked] → Add a test when a generator is available.
 
 ## Migration Plan
 
@@ -192,5 +261,6 @@ Nothing to migrate. The method and the module are new.
 
 ## Open Questions
 
-- Can Encapsulated Document `(0042,0011)` have an undefined length? The answer was not found in the standard. A test
-  must show what the reader does with such a value.
+- How does GoReleaser treat a tag `pdftext/vX.Y.Z` on the commit of a root tag? The `radx` configuration has no rule
+  for it. A snapshot build must show it before the first tag.
+- How does the changelog separate the entries of `pdftext` from the entries of the root module?

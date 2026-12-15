@@ -2,15 +2,16 @@
 
 ## 1. Encapsulated document accessor
 
-- [ ] 1.1 Test: length element equals the value length less one, and equals the value length. Then add
+- [ ] 1.1 Test: length element equals the value length, and equals it less one with a NULL last byte. Then add
   `DataSet.EncapsulatedDocument` with the "matches" state in `dicom`.
-- [ ] 1.2 Test: length element absent, and MIME type absent. Then add the "absent" state.
-- [ ] 1.3 Test: length element larger, much smaller, and not one integer. Then add the "disagrees" state.
-- [ ] 1.4 Test: document absent, and deferred value whose load fails. Then return `*ValueError` with no document bytes
+- [ ] 1.2 Test: length element absent, length element with no value, and MIME type absent. Then add the "absent" state.
+- [ ] 1.3 Test: length element larger, much smaller, two values, less one with a last byte that is not NULL, and an odd
+  stored length. Then add the "disagrees" state.
+- [ ] 1.4 Test: document absent, deferred value whose load fails, and a value of undefined length. Then return
+  `*ValueError` with no document bytes
   in its text.
-- [ ] 1.5 Test: a data set written after the call equals one written before it.
-- [ ] 1.6 Test: what the reader returns for Encapsulated Document with an undefined length. Record the result in
-  `design.md`.
+- [ ] 1.5 Test: a data set written after the call, and after a change of the returned bytes, equals one written before.
+- [ ] 1.6 Correct the comment in `dicom/encapsulated_document_test.go` that says the document needs no helper.
 - [ ] 1.7 Add a runnable example for `EncapsulatedDocument`.
 
 ## 2. The `pdftext` module
@@ -18,19 +19,20 @@
 - [ ] 2.1 Create the module `pdftext/` with its `go.mod`, and add a PDF writer for tests that builds files in memory.
 - [ ] 2.2 Test: two pages with text, two lines on one page, compressed content. Then add `New`, `Extract` and `Close`
   with the page result.
-- [ ] 2.3 Test: one NULL byte after the document.
+- [ ] 2.3 Test: one NULL byte after the document, and the engine name in the result.
 - [ ] 2.4 Test: page with only a drawing. Then add the "no text" status.
-- [ ] 2.5 Test: font with no Unicode map. Then add U+FFFD, the count and the "partial" status.
-- [ ] 2.6 Measure the per-character flag on a page with many characters. Record the result in `design.md`.
-- [ ] 2.7 Test: empty input, input that is not a PDF, PDF cut in the middle. Then add `ErrNotPDF`.
-- [ ] 2.8 Test: owner password only, user password with none, correct and wrong password. Then add `ErrPasswordRequired`
-  and the password option.
-- [ ] 2.9 Test: size limit, page limit, memory limit, and a good PDF after a limit error. Then add the limits and
+- [ ] 2.5 Test: character that the engine cannot decode, and control character. Then add U+FFFD, the count and the
+  "partial" status.
+- [ ] 2.6 Test: a PDF whose second page cannot be read. Then add the "unreadable" status.
+- [ ] 2.7 Test: empty input, input that is not a PDF, PDF cut where it cannot be read. Then add `ErrNotPDF`.
+- [ ] 2.8 Test: owner password only, user password with none, correct and wrong password. Then add
+  `ErrPasswordRequired`, `ErrWrongPassword` and the password option.
+- [ ] 2.9 Test: size limit, page limit, text limit, time limit, content that inflates, and a good PDF after a limit
+  error. Then add the limits and
   `ErrLimitExceeded`.
-- [ ] 2.10 Test: deadline during a long parse, and a good PDF after it. Then close and restart the engine on a context
-  error.
+- [ ] 2.10 Test: context done before the call, and a good PDF after a context error.
 - [ ] 2.11 Test: an error for a damaged document holds no document text.
-- [ ] 2.12 Test: calls from two goroutines, and a call after close.
+- [ ] 2.12 Test: calls from two goroutines, and a call after close. Then add `ErrClosed` and `ErrEngine`.
 - [ ] 2.13 Add a runnable example that joins `EncapsulatedDocument` and `Extract`, in a place that does not make the
   module import the root module.
 
@@ -40,8 +42,9 @@
   `govulncheck`.
 - [ ] 3.2 Check that the module graph of `pdftext` does not hold the root module.
 - [ ] 3.3 Add the rule for the tag of a nested library module to `docs/development/versioning.md`.
-- [ ] 3.4 Find the PDFium revision and the notices of the WebAssembly file, and state them in the module documentation,
-  or state that they are unknown.
+- [ ] 3.4 State the engine, its version and its licence notices in the module documentation.
+- [ ] 3.5 Add the corpus comparison as a script that a maintainer runs before a version change of the engine.
+- [ ] 3.6 Run a GoReleaser snapshot with a `pdftext/` tag on the commit and record the result.
 
 ## 4. Documentation
 
