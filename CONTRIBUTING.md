@@ -60,7 +60,7 @@ whole tree.
 - No global mutable state; keep APIs concurrent-safe.
 - Prefer table-driven tests.
 - Match the style, naming, and comment density of the surrounding code. Default to no comments; add
-  one only when the _why_ is non-obvious. Keep comments evergreen — do not reference the current
+  one only when the *why* is non-obvious. Keep comments evergreen — do not reference the current
   task, issue, or recent changes.
 - Each public package (`convert`, `dicom`, `dicomweb`, `dimse`, `fhir`, `hl7v2`, and `server`)
   carries a one-line stability marker in its godoc; keep it accurate when a package's maturity
@@ -77,7 +77,7 @@ never logs PHI by default.
 - Use [Conventional Commits](https://www.conventionalcommits.org/): `<type>(scope): <subject>`, with
   types such as `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `perf`, `ci`, `build`, and
   `security`. Split source, documentation, and configuration into separate atomic commits.
-- The commit body explains _why_, not _what_.
+- The commit body explains *why*, not *what*.
 - After a pull request is created, update `CHANGELOG.md`: move entries from `[Unreleased]` into a
   versioned section when appropriate and add the PR number, following the
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.

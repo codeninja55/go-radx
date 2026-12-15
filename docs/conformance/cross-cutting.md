@@ -1,14 +1,14 @@
 # Cross-cutting conformance statement
 
-| Field               | Value                                                                                                       |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Scope               | Engineering posture shared across every subsystem (CI, supply chain, interop, build, coverage, concurrency) |
-| Library             | `github.com/codeninja55/go-radx`                                                                            |
-| Conformance version | 1                                                                                                           |
-| Status              | Published                                                                                                   |
-| Scope authority     | This document is the single source of truth for the cross-cutting contract (PRD §6.1)                       |
+| Field | Value |
+|-------|-------|
+| Scope | Engineering posture shared across every subsystem (CI, supply chain, interop, build, coverage, concurrency) |
+| Library | `github.com/codeninja55/go-radx` |
+| Conformance version | 1 |
+| Status | Published |
+| Scope authority | This document is the single source of truth for the cross-cutting contract (PRD §6.1) |
 
-This statement is authored and conformance-backed for the engineering posture that holds _across_ every subsystem:
+This statement is authored and conformance-backed for the engineering posture that holds *across* every subsystem:
 supply chain, interop determinism, build and module layout, coverage, concurrency, hostile-input robustness,
 conformance-drift control, and governance. The gates the sections below describe are wired and run on every push and
 pull request to `main`; each section states what its gate enforces and the honest scope of that enforcement. The one
@@ -21,8 +21,8 @@ guarantee here against that v0.x-experimental status.
 This document is the cross-cutting counterpart to the per-subsystem conformance statements. Where the DICOM
 ([`./dicom.md`](./dicom.md)), DIMSE ([`./dimse.md`](./dimse.md)), DICOMweb ([`./dicomweb.md`](./dicomweb.md)),
 conversion ([`./convert.md`](./convert.md)), HL7 v2 ([`./hl7v2.md`](./hl7v2.md)), FHIR ([`./fhir.md`](./fhir.md)), and
-CLI/server ([`./cli-server.md`](./cli-server.md)) statements each declare _what_ their subsystem supports against a
-healthcare standard, this statement declares _how_ the whole library is built, verified, and governed: the policies
+CLI/server ([`./cli-server.md`](./cli-server.md)) statements each declare *what* their subsystem supports against a
+healthcare standard, this statement declares *how* the whole library is built, verified, and governed: the policies
 that no single subsystem owns but every subsystem inherits. It restates none of their scope; it fixes the shared
 engineering contract that makes their claims trustworthy and repeatable.
 
@@ -59,7 +59,7 @@ Every external input the interop and conformance gates run today is pinned, so a
 dependent on whatever a runner happens to pull. The pins are held next to where each tool or image is invoked, indexed
 in one human-readable manifest at [`tools/versions`](../../tools/versions), and enforced by a
 [pin-drift check](#pin-drift-enforcement) that fails CI if any reference floats back to an unpinned tag. The one input
-that is _not_ yet a fixed-byte pin is the FHIR validator, which no gate invokes yet; it is pinned by mechanism and
+that is *not* yet a fixed-byte pin is the FHIR validator, which no gate invokes yet; it is pinned by mechanism and
 release version, with its asset digest deferred until the gate is wired, as called out below.
 
 The reference tools the gates run are version-pinned. The `conformance` job installs `dicom3tools` (which provides the
@@ -96,7 +96,7 @@ workflow, `mise.toml`, and the testcontainers helpers — and fails if any of th
 `:latest` (or other floating) image tag, an image tag without an `@sha256:` digest, an `@latest` install, a `mise`
 `[tools]` entry pinned to `"latest"`, or a `pip` / `apt-get` install of a known reference tool without an exact version
 pin (a non-exact specifier such as `~=` / `>=`, or the apt target-release form `tool/suite`, is treated as drift). It
-enforces the _shape_ of a pin (that an exact one is present), not the exact value — bumping a pin stays a deliberate,
+enforces the *shape* of a pin (that an exact one is present), not the exact value — bumping a pin stays a deliberate,
 reviewed change recorded in [`tools/versions`](../../tools/versions).
 
 ## Interop-matrix coverage
@@ -111,11 +111,11 @@ start resolves to the digest-pinned images recorded under
 
 Each subsystem is exercised against a real reference origin server, not only unit fixtures:
 
-| Leg        | Subsystem                                 | Reference origin(s)       | What it proves                                                          |
-| ---------- | ----------------------------------------- | ------------------------- | ----------------------------------------------------------------------- |
-| `dimse`    | DIMSE                                     | Orthanc + dcm4chee-arc    | C-ECHO / C-STORE / C-FIND / C-GET / C-MOVE against two independent SCPs |
-| `dicomweb` | DICOMweb                                  | Orthanc (DICOMweb plugin) | STOW-RS store then WADO-RS retrieve round-trip                          |
-| `convert`  | convert (+ DIMSE, DICOMweb, HL7 v2, FHIR) | Orthanc                   | the M2 walking-skeleton six-leg end-to-end proof                        |
+| Leg | Subsystem | Reference origin(s) | What it proves |
+|-----|-----------|---------------------|----------------|
+| `dimse` | DIMSE | Orthanc + dcm4chee-arc | C-ECHO / C-STORE / C-FIND / C-GET / C-MOVE against two independent SCPs |
+| `dicomweb` | DICOMweb | Orthanc (DICOMweb plugin) | STOW-RS store then WADO-RS retrieve round-trip |
+| `convert` | convert (+ DIMSE, DICOMweb, HL7 v2, FHIR) | Orthanc | the M2 walking-skeleton six-leg end-to-end proof |
 
 The `convert` leg is the cross-standard end-to-end proof: it C-STOREs to an Orthanc DIMSE SCP, STOW/WADO round-trips
 against a separate Orthanc DICOMweb endpoint, then runs the three pure-conversion legs (HL7 ORM to ServiceRequest, DICOM
@@ -188,9 +188,9 @@ The 80% aggregate is a floor on the whole module, not a guarantee on the paths t
 paths below carry a higher **90%** target so coverage is a guarantee where a defect is most consequential. This target
 is **enforced as a separate gate** by [`tools/cover-critical.sh`](../../tools/cover-critical.sh), run in the
 `lint-test` job's "critical-path coverage gate" step directly after the 80%-floor step (and locally via
-`mise run cover:critical`). It reuses the _same_ merged race profile the 80% floor reads — the single
+`mise run cover:critical`). It reuses the *same* merged race profile the 80% floor reads — the single
 `go test -race -covermode=atomic -coverpkg=./... ./...` the `cover` task already wrote — so the two gates share one
-race run rather than two, and it computes per-package _union_ coverage (every test binary's contribution to a package's
+race run rather than two, and it computes per-package *union* coverage (every test binary's contribution to a package's
 own statements, generated files excluded) the same way the floor does. The critical paths, with the primary files each
 comprises, are:
 
@@ -232,7 +232,7 @@ the short packages are a documented TODO carried in [`tools/cover-critical.sh`](
   tolerance absorbs that jitter while still catching a real regression (a drop of more than 0.5pp). It applies only to
   the per-package no-regression baseline; the 90% target itself carries **no** tolerance — it is a fixed bar, and an
   enforced package must be at or above 90.0%. When a ratchet package reaches 90% the gate prints an **advisory**
-  `PROMOTE` notice — it _suggests_ moving the package into the enforced set and updating this list, but it does **not**
+  `PROMOTE` notice — it *suggests* moving the package into the enforced set and updating this list, but it does **not**
   fail the gate. A gate must fail on a regression, never on an improvement: a ratchet package jittering up to or over
   90% is the build working, not breaking, so failing on it would block the very progress the ratchet exists to
   encourage. Some ratchet packages oscillate around the 90.0 boundary (`hl7v2`, for example, wobbles ~89.9-90.1%
@@ -264,7 +264,7 @@ coverage did not weaken the race gate; the two are coupled by construction. The 
 it is not opt-in per package and a new package inherits it the moment it has a test binary, because `./...` enumerates
 the whole module.
 
-The standing race gate is the **pure-Go default unit-test build** gate, but it is no longer the _only_ race surface. The
+The standing race gate is the **pure-Go default unit-test build** gate, but it is no longer the *only* race surface. The
 `codecs` job builds the C-backed pixel codecs (`OpenJPEG`, `libjpeg-turbo`, `CharLS`) under cgo with the
 `dicom_openjpeg dicom_libjpeg dicom_charls` build tags, and after its Release `go test -tags "…" ./dicom/...` step it
 runs two sanitiser passes over the codec packages:
@@ -273,10 +273,10 @@ runs two sanitiser passes over the codec packages:
   transcoders are synchronous per-call functions today with no goroutines of their own, so this is a guard that a
   future concurrent codec path (a worker pool, shared mutable state) cannot land a Go data race unnoticed; it also runs
   the hostile-input subprocess harness under `-race`.
-- **An ASAN + UBSan pass** (`go test -asan -tags "…" ./dicom/...`) against the codec libraries _rebuilt from the
-  cached, SHA-256-verified source with `-fsanitize=address,undefined -shared-libasan`_. Go's `-asan` instruments the Go
+- **An ASAN + UBSan pass** (`go test -asan -tags "…" ./dicom/...`) against the codec libraries *rebuilt from the
+  cached, SHA-256-verified source with `-fsanitize=address,undefined -shared-libasan`*. Go's `-asan` instruments the Go
   heap and the cgo boundary; the ASAN-rebuilt C libraries add the codec internals, so a heap-buffer-overflow,
-  use-after-free, or undefined-behaviour fault while decoding or encoding a _valid_ JPEG/JPEG2000/JPEG-LS/HTJ2K frame
+  use-after-free, or undefined-behaviour fault while decoding or encoding a *valid* JPEG/JPEG2000/JPEG-LS/HTJ2K frame
   (the codec round-trip, decode, and transcode tests — for example `TestJPEG2000LosslessRoundTripPixelExact`,
   `TestJPEGLSDecodeLosslessPixelExact`, `TestJPEGDecodeBaselineRGBFixture`, `TestHTJ2KDecodeFixtures`) aborts the job
   (`ASAN_OPTIONS`/`UBSAN_OPTIONS` set `halt_on_error=1`) rather than silently corrupting memory. The hostile-malformed-
@@ -287,7 +287,7 @@ runs two sanitiser passes over the codec packages:
 
   **Scope of the sanitiser gate.** AddressSanitizer (memory safety) runs in full across everything — go-radx's cgo
   glue, the cgo boundary, the Go heap, and the vendored codec internals — and is never narrowed. UBSan, by contrast,
-  does **not** gate on style or function-pointer undefined behaviour _inside_ the vendored upstream codecs
+  does **not** gate on style or function-pointer undefined behaviour *inside* the vendored upstream codecs
   (OpenJPEG 2.5.4, CharLS 2.4.3, libjpeg-turbo 3.1.4). Strict UBSan's `-fsanitize=function` fires on those libraries'
   own function-pointer casts — for example OpenJPEG calling `opj_j2k_setup_decoder` through a generic function-pointer
   type at `openjpeg.c:434` — which are legitimate by C convention but are third-party code go-radx neither owns nor
@@ -298,7 +298,7 @@ runs two sanitiser passes over the codec packages:
   the gate covers go-radx memory safety, the cgo boundary, and our codec usage over valid data; it does not police
   upstream OpenJPEG / CharLS / libjpeg-turbo for style-level UB.
 
-  **Hostile-malformed-input corpora run outside ASAN, not under it.** The ASAN pass exercises the _valid-data_ codec
+  **Hostile-malformed-input corpora run outside ASAN, not under it.** The ASAN pass exercises the *valid-data* codec
   paths — the round-trip, decode, and transcode tests that push real JPEG/JPEG2000/JPEG-LS/HTJ2K frames through the cgo
   boundary and the codec internals — so it deterministically catches go-radx's own memory bugs. The
   hostile-malformed-input corpora (`TestJPEG2000HostileInputs`, `TestJPEGHostileInputs`, `TestJPEGLSHostileInputs`,
@@ -333,7 +333,7 @@ lifecycle must survive; not every item applies to every server, but an increment
 - **Concurrent clients against one server.** Drive the server from multiple goroutines at once (multiple associations,
   HTTP requests, or MLLP messages in flight) and assert no data race on shared server state.
 - **Bounded concurrency under load.** If the server caps concurrency (the `dimse.Server` semaphore is the model:
-  capacity is enforced _before_ a handler goroutine is spawned, never after N+1 already exist), flood it past the cap
+  capacity is enforced *before* a handler goroutine is spawned, never after N+1 already exist), flood it past the cap
   and assert excess work is refused without spawning unbounded goroutines or racing the counter.
 - **Graceful shutdown while work is in flight.** Park a handler mid-operation, call `Shutdown`, and assert
   connections close and goroutines drain without a race between the accept loop, the in-flight handlers, and the
@@ -407,12 +407,12 @@ current concurrent code passes it, yet one historical intermittent remains open 
 
 go-radx parses untrusted bytes on every trust boundary — a DICOM Part 10 stream, a DIMSE PDU, an HL7 v2 frame, a
 DICOMweb JSON or multipart body, a FHIR resource, and a compressed pixel codestream. The robustness contract (PRD §9.3)
-is that a malformed, truncated, oversized, or adversarial input must surface a _typed error_ rather than panic, hang, or
+is that a malformed, truncated, oversized, or adversarial input must surface a *typed error* rather than panic, hang, or
 exhaust memory. Two CI gates hold that contract.
 
 ### Bounded fuzz smoke
 
-The `fuzz` job runs a bounded smoke pass over every committed fuzz target. The target list is _discovered_ from
+The `fuzz` job runs a bounded smoke pass over every committed fuzz target. The target list is *discovered* from
 `go test -list '^Fuzz'` (the `fuzz` mise task), not hand-maintained, so it cannot drift out of step with the tree; each
 target runs for a fixed `-fuzztime` against its seed corpus, wrapped in coreutils `timeout` so a wedged target is killed
 and the gate bites — a hang is a FAILURE, never a skip. This is a regression gate that mutates outward from the seeds,
@@ -420,7 +420,7 @@ not a fuzzing campaign.
 
 ### Hostile-input memory-capped corpus
 
-The `hostile-corpus` job (`mise run hostile:corpus`) replays the _fixed, committed_ malformed-input corpus through its
+The `hostile-corpus` job (`mise run hostile:corpus`) replays the *fixed, committed* malformed-input corpus through its
 parsers under an **enforced memory ceiling** and a wall-clock timeout, asserting no parser OOMs, panics, or hangs on
 hostile bytes. Where the `fuzz` job explores outward from the seeds, this gate proves the committed corpus survives a
 tight memory cap on every run. It is two passes, both run as `GOMEMLIMIT=<cap> timeout <wall> go test …`:
@@ -455,7 +455,7 @@ The drift check lives in `tools/conformance-drift` and runs as `go test ./tools/
 - **Countable preset claims.** The "Presentation-context preset summary" table in [`./dicom.md`](./dicom.md) names each
   `dimse` presentation-context preset and the number of contexts it returns. The check parses that table and, for every
   preset, asserts the function exists and that its live context count (for example `len(dimse.StorageContexts())`)
-  equals the documented number. A preset the table marks **NOT YET SHIPPED** is asserted to be _absent_ from the public
+  equals the documented number. A preset the table marks **NOT YET SHIPPED** is asserted to be *absent* from the public
   API, so a deferred surface cannot be quietly shipped without updating the statement, and a preset present in code but
   missing from the table is also surfaced. This catches both directions of drift: a count that changes in code without a
   doc update, and a doc that names a preset the code does not (or no longer) provides.
@@ -557,7 +557,7 @@ binary is tracked under `cmd/`, which is committed as source only). All fourteen
 request.
 
 They are **currently advisory, not merge-blocking.** The `main` branch ruleset exists but its enforcement is set to
-_disabled_, and `main` has no branch-protection configured, so a red CI run does not block a merge at the GitHub level.
+*disabled*, and `main` has no branch-protection configured, so a red CI run does not block a merge at the GitHub level.
 Enforcement was left off intentionally to keep the merge path open while the gates are still being assembled. The
 consequence: until enforcement is turned on, the local gates in [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and
 adversarial review are the only pre-merge net, and the CI signal is advisory rather than a guarantee.
@@ -570,7 +570,7 @@ every "gated by CI" claim in the per-subsystem statements as gated-but-not-enfor
 
 This summary is the single roll-up of what go-radx claims and how each claim is backed. It exists so a consumer can read
 one section and know which subsystems are conformance-tested against a reference tool, which rest on unit fixtures only,
-and what is genuinely deferred. It restates none of the per-subsystem scope; it records the conformance _basis_ per
+and what is genuinely deferred. It restates none of the per-subsystem scope; it records the conformance *basis* per
 subsystem and the known limitations that bound the claims. Read all of it against the v0.x-experimental status below.
 
 ### Shipped subsystems and their conformance basis
@@ -578,22 +578,22 @@ subsystem and the known limitations that bound the claims. Read all of it agains
 The conformance basis is the strongest verification each subsystem clears today: a reference tool (an external validator
 or a live reference server), a unit/fixture suite, or a generation gate.
 
-| Subsystem                       | Statement                            | Conformance basis                                                                    |
-| ------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------ |
-| DICOM (Part 10, IOD)            | [`./dicom.md`](./dicom.md)           | Reference tool: `dciodvfy` IOD + `pydicom` round-trip; codec round-trip under ASAN   |
-| DIMSE (C-services, negotiation) | [`./dimse.md`](./dimse.md)           | Reference servers: Orthanc + dcm4chee-arc interop; unit fixtures for MWL/MPPS/commit |
-| DICOMweb (WADO/STOW/QIDO)       | [`./dicomweb.md`](./dicomweb.md)     | Reference server: Orthanc STOW/WADO round-trip; unit fixtures for QIDO               |
-| HL7 v2 (parse, MLLP)            | [`./hl7v2.md`](./hl7v2.md)           | Unit/fixture suite; MLLP client/server round-trip in-process (no live leg yet)       |
-| FHIR (R4 4.0.1, R5 5.0.0)       | [`./fhir.md`](./fhir.md)             | Reference tool: HL7 FHIR validator (merge-blocking); generation gate for the trees   |
-| convert (§5.1 loop)             | [`./convert.md`](./convert.md)       | Per-twin release-validator verification; end-to-end interop leg vs Orthanc           |
-| CLI / server roles              | [`./cli-server.md`](./cli-server.md) | Unit/contract tests under `-race`; serve daemons via the interop and serve tests     |
+| Subsystem | Statement | Conformance basis |
+|-----------|-----------|-------------------|
+| DICOM (Part 10, IOD) | [`./dicom.md`](./dicom.md) | Reference tool: `dciodvfy` IOD + `pydicom` round-trip; codec round-trip under ASAN |
+| DIMSE (C-services, negotiation) | [`./dimse.md`](./dimse.md) | Reference servers: Orthanc + dcm4chee-arc interop; unit fixtures for MWL/MPPS/commit |
+| DICOMweb (WADO/STOW/QIDO) | [`./dicomweb.md`](./dicomweb.md) | Reference server: Orthanc STOW/WADO round-trip; unit fixtures for QIDO |
+| HL7 v2 (parse, MLLP) | [`./hl7v2.md`](./hl7v2.md) | Unit/fixture suite; MLLP client/server round-trip in-process (no live leg yet) |
+| FHIR (R4 4.0.1, R5 5.0.0) | [`./fhir.md`](./fhir.md) | Reference tool: HL7 FHIR validator (merge-blocking); generation gate for the trees |
+| convert (§5.1 loop) | [`./convert.md`](./convert.md) | Per-twin release-validator verification; end-to-end interop leg vs Orthanc |
+| CLI / server roles | [`./cli-server.md`](./cli-server.md) | Unit/contract tests under `-race`; serve daemons via the interop and serve tests |
 
 ### The interop matrix that runs in CI
 
 The `interop` job runs a three-leg testcontainers matrix on every push and pull request to `main`, each leg against a
 digest-pinned reference origin (see [Interop-matrix coverage](#interop-matrix-coverage)):
 
-- **DIMSE** against Orthanc _and_ dcm4chee-arc: C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE. MWL C-FIND, MPPS (N-CREATE /
+- **DIMSE** against Orthanc *and* dcm4chee-arc: C-ECHO, C-STORE, C-FIND, C-GET, C-MOVE. MWL C-FIND, MPPS (N-CREATE /
   N-SET), and Storage Commitment (N-ACTION) drive the dcm4chee archive and **skip** their success assertion where the
   archive is not configured to advertise the matching SCP role or enforces an IOD the ephemeral harness does not
   satisfy — documented follow-ups, not silent passes.

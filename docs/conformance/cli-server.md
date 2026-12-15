@@ -1,12 +1,12 @@
 # CLI and server conformance statement
 
-| Field               | Value                                                                       |
-| ------------------- | --------------------------------------------------------------------------- |
-| Surface             | `radx` CLI (`cmd/radx`) and the embeddable server entry points              |
-| Library             | `github.com/codeninja55/go-radx`                                            |
-| Conformance version | 1                                                                           |
-| Status              | Published                                                                   |
-| Scope authority     | This document is the single source of truth for CLI/server scope (PRD §6.1) |
+| Field | Value |
+|-------|-------|
+| Surface | `radx` CLI (`cmd/radx`) and the embeddable server entry points |
+| Library | `github.com/codeninja55/go-radx` |
+| Conformance version | 1 |
+| Status | Published |
+| Scope authority | This document is the single source of truth for CLI/server scope (PRD §6.1) |
 
 This document declares the conformance scope of the operator-facing surface: the `radx` command groups, their flags
 and exit codes, and the behaviour of the DICOM, DICOMweb, MLLP, and FHIR servers when invoked through the CLI. The
@@ -208,12 +208,12 @@ access, `hl7v2.Parse` with segment/field accessors and round-trip marshalling, s
 
 The sweep scans four sinks, the channels through which a careless path could surface a value at default verbosity:
 
-| Sink     | What it captures                                                                           |
-| -------- | ------------------------------------------------------------------------------------------ |
-| `stdout` | The process standard output stream, redirected through an OS pipe for the run.             |
-| `stderr` | The process standard error stream, redirected through an OS pipe for the run.              |
-| `error`  | The strings of any errors returned by an exercised entry point.                            |
-| `log`    | The structured-log output captured from the `logging` package at default (info) verbosity. |
+| Sink | What it captures |
+|------|------------------|
+| `stdout` | The process standard output stream, redirected through an OS pipe for the run. |
+| `stderr` | The process standard error stream, redirected through an OS pipe for the run. |
+| `error` | The strings of any errors returned by an exercised entry point. |
+| `log` | The structured-log output captured from the `logging` package at default (info) verbosity. |
 
 A deliberately-leaking negative case plants a sentinel into each sink in turn and asserts the sweep detects it, so the
 gate is proven to bite rather than merely assumed to. As new server and CLI paths land, they extend the sweep's
