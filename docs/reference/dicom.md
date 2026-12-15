@@ -426,7 +426,8 @@ err = f.DataSet.AppendOriginalAttributes(dicom.OriginalAttributes{
 ```
 
 `ReplaceUIDs` reaches an element only when its VR is `UI`. A private UID element read under an implicit-VR transfer
-syntax has an unknown VR and is not reached.
+syntax has an unknown VR and is not reached. Trailing NULL and SPACE padding of a stored value is ignored when the
+value is looked up in the map.
 
 `ReplaceStudyInstanceUID` changes the top-level Study Instance UID `(0020,000D)` only. Use it when each nested study
 reference must keep the value that was received. A nested study reference is a sequence item element that holds the

@@ -16,13 +16,19 @@ legacy codebase (`legacy-main`) and are not continued here.
   every other element as received, including each nested study reference that holds the same value. It returns the
   stored element as the previous value, in the form `AppendOriginalAttributes` accepts, and returns an empty record
   when the replacement equals the stored value. An absent, empty, multi-valued or unloadable Study Instance UID, or a
-  replacement that is not a conformant UID, is a `*ValueError`, and the data set is unmodified. `ReplaceUIDs` is
-  unchanged and remains the operation that replaces a UID at every nesting level. (#180)
+  replacement that is not a conformant UID, is a `*ValueError`, and the data set is unmodified. `ReplaceUIDs`
+  remains the operation that replaces a UID at every nesting level. (#180)
 
 ### Changed
 
 - The pinned toolchain moves from Go 1.27.4 to Go 1.27.5, which fixes four standard library advisories that
   `govulncheck` reports in `encoding/json` and `net/http`. The minimum supported Go stays 1.26.4. (#181)
+
+### Fixed
+
+- `dicom.DataSet.ReplaceUIDs` and `dicom.File.ReplaceUIDs` now match a UID that is stored with more than one trailing
+  NULL pad byte. The reader removes one pad byte, so a value from a non-conformant writer kept the others, did not
+  match its key, and was not replaced. Trailing NULL and SPACE padding is ignored when a value is looked up. (#180)
 
 ## [0.12.0] - 2026-12-06
 

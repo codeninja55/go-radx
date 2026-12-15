@@ -26,7 +26,7 @@ file.
 
 Not changed:
 
-- UID remapping (`ReplaceUIDs`) keeps its behaviour.
+- UID remapping (`ReplaceUIDs`) keeps its behaviour, except that it now ignores trailing NULL padding of a stored value.
 - The DICOM JSON and XML encoders stay fail-closed for a DS or IS value that is not a number.
 
 ## Capabilities
