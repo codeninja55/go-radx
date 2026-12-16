@@ -88,8 +88,9 @@
   `specs/cli-store/spec.md`, against the in-repository `Server`, each with its exit code. Verify: the tests fail on the
   unchanged command.
 - [ ] 5.2 Add the File Meta scan before `transferAll`, pass its pairs to `StoreCmd.associate` through
-  `AddDedicatedContexts`, and map the error of that function to a usage error. Verify: the scenarios "Mixed batch on
-  one association", "Uncompressed batch proposes the preset only" and "More than 92 distinct compressed pairs" pass.
+  `AddDedicatedContexts`, and map the error of that function to a usage error. Verify: the scenarios "Uncompressed
+  batch proposes the preset only" and "More than 92 distinct compressed pairs" pass, and the association of "Mixed
+  batch on one association" proposes one dedicated presentation context. That scenario passes in full after 5.3.
 - [ ] 5.3 Make `prepareForStore` pass a compressed file through when `--transcode-to` is empty, and pass
   `WithStoreTransferSyntax` from the worker. Verify: the scenario "JPEG 2000 file to a peer that accepts JPEG 2000"
   passes.

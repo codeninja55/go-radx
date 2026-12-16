@@ -9,9 +9,11 @@ that the operator chose.
 
 ### Requirement: radx store sends a compressed file unchanged by default
 
-When the operator does not pass `--transcode-to`, `radx store` SHALL send each file in the transfer syntax of its File
-Meta Information. For a file with compressed pixel data, the command SHALL propose a dedicated presentation context
-for the SOP Class and the transfer syntax of that file.
+When the operator does not pass `--transcode-to`, `radx store` SHALL declare the transfer syntax of the File Meta
+Information of each file. For a file with compressed pixel data, the command SHALL propose a dedicated presentation
+context for the SOP Class and the transfer syntax of that file, and SHALL send the file in that transfer syntax. A
+file with an uncompressed transfer syntax goes in an accepted uncompressed presentation context, as before this
+change.
 
 #### Scenario: JPEG 2000 file to a peer that accepts JPEG 2000
 
