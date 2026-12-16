@@ -73,7 +73,8 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 // and permits an uncompressed context as a fallback. An uncompressed or absent declaration
 // selects only an uncompressed context. Store encodes the data set in the selected syntax.
 // A missing context returns an *AssociationError of kind AssociationNoAcceptedContext before
-// any PDU is sent (PRD §9.2 fail-closed). A failure status is reported through status.IsFailure().
+// any PDU is sent: it never reports success on work it did not do (PRD §9.2 fail-closed).
+// A failure status is reported through status.IsFailure().
 // The Go error reports a validation, transport, association, or protocol fault.
 //
 // The returned Status is meaningful ONLY when the returned error is nil. On a non-nil error the

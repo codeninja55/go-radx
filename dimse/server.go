@@ -269,7 +269,8 @@ type Server struct {
 // with StatusSOPClassNotSupported (a peer-visible RSP), never a panic. A handler that implements
 // none of the supported handler interfaces is a configuration error. Every inbound operation
 // is then refused. A handler implementing GetFileHandler alone can serve
-// C-GET when the supported contexts include a GET model. Set WithGetStorageRoles for the Storage
+// C-GET when the supported contexts include a GET model, and one implementing MoveFileHandler
+// alone can serve C-MOVE when they include a MOVE model. Set WithGetStorageRoles for the Storage
 // SOP Classes the server sends as C-GET sub-operations.
 func NewServer(ae *AE, supported []PresentationContext, h any, opts ...ServerOption) *Server {
 	cfg := serverConfig{maxAssociations: defaultMaxAssociations}

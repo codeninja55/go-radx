@@ -330,7 +330,8 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 				// The store was interrupted by the C-CANCEL (it unwound from the context
 				// cancellation), not refused by the destination: it is neither completed nor a
 				// destination failure, so it is left out of the counts the terminal Cancel
-				// reports. Other errors still count as failed below.
+				// reports. A genuine wire fault that merely raced the cancel does not satisfy
+				// errors.Is(context.Canceled) and still counts as failed below.
 			case storeErr != nil:
 				// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
 				// break the destination association, but the retrieve can continue reporting progress.
