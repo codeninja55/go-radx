@@ -70,6 +70,9 @@ jobs:
         env:
           # GITHUB_TOKEN is a secret context, which IS valid in a step-level env block.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The tag that started this run. Without it GoReleaser selects a tag itself, and a commit
+          # can also carry the tag of a nested library module (`pdftext/vX.Y.Z`).
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
       - name: Attest build provenance for the release artifacts
         uses: actions/attest-build-provenance@v2
         with:
@@ -105,6 +108,10 @@ jobs:
           version: "~> v2"
           workdir: cmd/radx
           args: check
+      - name: Select the latest radx tag
+        # The nearest tag can be the tag of a nested library module (`pdftext/vX.Y.Z`). GoReleaser
+        # cannot read that as a version, and the snapshot build then fails. Name the latest `v*` tag.
+        run: echo "GORELEASER_CURRENT_TAG=$(git describe --tags --match 'v*' --abbrev=0)" >> "$GITHUB_ENV"
       - name: goreleaser release --snapshot (build + archive + SBOM, no publish, no sign)
         uses: goreleaser/goreleaser-action@v6
         with:
