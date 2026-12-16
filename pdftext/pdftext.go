@@ -150,8 +150,8 @@ type Document struct {
 	Engine string
 	// Damaged is true when the engine reported a problem in the structure of the
 	// document and read the document in spite of it, or when the last 1024 bytes
-	// of the document hold no %%EOF marker at the start of a line, which is the
-	// sign of a cut document.
+	// of the document do not hold the end of a PDF: the startxref keyword, a
+	// number, and the %%EOF marker. A document that is cut does not hold it.
 	// The engine does not report every repair: it rebuilds a missing or wrong
 	// cross-reference table with no report. A false value does not prove that the
 	// document is intact.
@@ -327,15 +327,22 @@ func (e *Extractor) Extract(
 // byte, a line end, the data of a signing tool.
 const endMarkerWindow = 1024
 
-var endMarker = []byte("%%EOF")
+// endMarkerLookback is the number of bytes before the window that the module
+// reads, so the startxref line and the offset before a marker at the start of the
+// window are known.
+const endMarkerLookback = 64
 
-// hasEndMarker tells if the last bytes of the document hold the end marker. A cut
-// document does not hold it, and the engine can read such a document with no
+var (
+	endMarker        = []byte("%%EOF")
+	startxrefKeyword = []byte("startxref")
+)
+
+// hasEndMarker tells if the last bytes of the document hold the end of a PDF. A
+// cut document does not hold it, and the engine can read such a document with no
 // report. A reader that holds fewer bytes than size leaves the end unread, so the
-// marker is then not proven.
+// end is then not proven.
 func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
-	// One byte more than the window, so the byte before a marker is known.
-	tail := make([]byte, min(size, endMarkerWindow+1))
+	tail := make([]byte, min(size, endMarkerWindow+endMarkerLookback))
 	n, err := r.ReadAt(tail, size-int64(len(tail)))
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
@@ -344,9 +351,10 @@ func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
 }
 
 // holdsEndMarker tells if the last endMarkerWindow bytes of tail hold the end
-// marker at the start of a line, with a line end, white space, a NULL byte or the
-// end of tail after it. The same text in a comment or in page content is not the
-// marker.
+// marker in the form that ends a PDF: the startxref keyword, the offset of the
+// cross-reference table, and the marker, with white space between them, and with
+// white space or the end of tail after the marker. The marker text alone, in a
+// comment or in page content, is not the end of a PDF.
 func holdsEndMarker(tail []byte) bool {
 	for at := max(0, len(tail)-endMarkerWindow); ; {
 		i := bytes.Index(tail[at:], endMarker)
@@ -354,15 +362,27 @@ func holdsEndMarker(tail []byte) bool {
 			return false
 		}
 		start, end := at+i, at+i+len(endMarker)
-		lineStart := start == 0 || tail[start-1] == '\n' || tail[start-1] == '\r'
-		if lineStart && (end == len(tail) || bytes.IndexByte(afterEndMarker, tail[end]) >= 0) {
+		if (end == len(tail) || isPDFSpace(tail[end])) && endsWithStartxref(tail[:start]) {
 			return true
 		}
 		at = end
 	}
 }
 
-var afterEndMarker = []byte{'\n', '\r', ' ', '\t', '\f', 0x00}
+// endsWithStartxref tells if b ends with the startxref keyword, white space, a
+// number, and white space.
+func endsWithStartxref(b []byte) bool {
+	number := bytes.TrimRight(b, pdfSpace)
+	keyword := bytes.TrimRight(number, "0123456789")
+	before := bytes.TrimRight(keyword, pdfSpace)
+	return len(number) < len(b) && len(keyword) < len(number) && len(before) < len(keyword) &&
+		bytes.HasSuffix(before, startxrefKeyword)
+}
+
+// pdfSpace holds the white-space characters of ISO 32000.
+const pdfSpace = "\x00\t\n\f\r "
+
+func isPDFSpace(c byte) bool { return strings.IndexByte(pdfSpace, c) >= 0 }
 
 // sourceReader keeps the first read error of the caller's reader, so the call can
 // return it and not report the document as unreadable.

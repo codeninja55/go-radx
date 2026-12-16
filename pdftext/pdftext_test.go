@@ -142,6 +142,10 @@ func TestExtractReportsDamageThatTheEngineReports(t *testing.T) {
 	}
 }
 
+// startxrefPattern matches the last lines of the fixture: the startxref keyword,
+// the offset of the cross-reference table, and the end marker.
+var startxrefPattern = regexp.MustCompile(`startxref\n\d+\n%%EOF`)
+
 // A cut PDF can open: the engine rebuilds the cross-reference table with no
 // report. The end marker is the one sign that is left.
 func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
@@ -152,6 +156,12 @@ func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
 		"end marker before the last 1024 bytes": append(reportPDF(), bytes.Repeat([]byte{' '}, 1024)...),
 		"marker text inside a comment":          bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n% no %%EOF here"), 1),
 		"marker text inside a word":             bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n%%EOFX"), 1),
+		"no startxref before the marker":        startxrefPattern.ReplaceAll(whole, []byte("\n%%EOF")),
+		"no number after startxref":             startxrefPattern.ReplaceAll(whole, []byte("startxref\n%%EOF")),
+		"a number and no startxref":             startxrefPattern.ReplaceAll(whole, []byte("123\n%%EOF")),
+		"no space before the marker":            startxrefPattern.ReplaceAll(whole, []byte("startxref\n123%%EOF")),
+		"no space after startxref":              startxrefPattern.ReplaceAll(whole, []byte("startxref123\n%%EOF")),
+		"text between number and marker":        startxrefPattern.ReplaceAll(whole, []byte("startxref\n123\nx\n%%EOF")),
 	}
 	bare := bytes.TrimRight(whole, "\r\n")
 	tests["1020 bytes after the end marker"] = append(bare[:len(bare):len(bare)], bytes.Repeat([]byte{' '}, 1020)...)
@@ -188,12 +198,15 @@ func TestExtractReportsDamageWhenTheSizeIsLargerThanTheData(t *testing.T) {
 
 func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
 	tests := map[string][]byte{
-		"one NULL byte":               append(reportPDF(), 0x00),
-		"a NULL byte and no line end": append(bytes.TrimRight(reportPDF(), "\r\n"), 0x00),
-		"no line end":                 bytes.TrimRight(reportPDF(), "\r\n"),
-		"a CR before and a tab after": bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\r%%EOF\t"), 1),
-		"a form feed after":           bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF\f"), 1),
-		"a space after":               bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF "), 1),
+		"one NULL byte":                  append(reportPDF(), 0x00),
+		"a NULL byte and no line end":    append(bytes.TrimRight(reportPDF(), "\r\n"), 0x00),
+		"no line end":                    bytes.TrimRight(reportPDF(), "\r\n"),
+		"CR LF line ends in the trailer": startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref\r\n123\r\n%%EOF")),
+		"spaces in the trailer":          startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref  123 \n%%EOF")),
+		"the trailer on one line":        startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref 123 %%EOF")),
+		"a CR before and a tab after":    bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\r%%EOF\t"), 1),
+		"a form feed after":              bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF\f"), 1),
+		"a space after":                  bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF "), 1),
 		"1019 bytes after the end marker": append(
 			bytes.TrimRight(reportPDF(), "\r\n"), bytes.Repeat([]byte{' '}, 1019)...),
 		"a line end":             append(reportPDF(), '\r', '\n'),
@@ -286,8 +299,11 @@ func TestExtractReturnsTheReadErrorOfTheEndMarkerRead(t *testing.T) {
 	}
 }
 
-// tailErrorReader fails the one read that covers exactly the last 1025 bytes: the
-// window of the end marker and the byte before it. When it has a cancel function,
+// endMarkerRead is the size of the read for the end marker: the window of 1024
+// bytes and the 64 bytes before it.
+const endMarkerRead = 1024 + 64
+
+// tailErrorReader fails the one read for the end marker. When it has a cancel function,
 // it calls it and then reads.
 type tailErrorReader struct {
 	r      *bytes.Reader
@@ -297,7 +313,7 @@ type tailErrorReader struct {
 }
 
 func (r *tailErrorReader) ReadAt(p []byte, off int64) (int, error) {
-	if len(p) == 1025 && off == r.size-1025 {
+	if len(p) == endMarkerRead && off == r.size-endMarkerRead {
 		if r.cancel == nil {
 			return 0, r.err
 		}
