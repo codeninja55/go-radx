@@ -980,6 +980,25 @@ Implement `GetFileHandler.GetFile` to yield a Pending status and a `*dicom.File`
 
 If validation fails or no accepted context can carry the file, the server counts one failure and continues the retrieve.
 
+### Sending encapsulated pixel data with C-MOVE
+
+Configure the destination with `WithMoveDestinations`. The destination must accept the required Storage contexts.
+
+Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.File` for each match.
+
+- The server uses `File.Meta.TransferSyntaxUID` as the declared transfer syntax when File Meta Information is present.
+- If your handler implements both `MoveFileHandler` and `MoveHandler`, the server calls `MoveFileHandler`.
+- The server opens the first destination association with `StorageContexts()` before it requests a match.
+- Encapsulated pixel data needs a dedicated presentation context for a SOP Class and declared transfer syntax pair.
+- The server holds one destination association at a time. When an instance needs a pair the server has never proposed,
+  the server releases the current association and opens another with the preset and all known pairs.
+- An uncompressed retrieve uses only the initial association. When every open succeeds, the server opens the initial
+  association plus one for each distinct pair it has not proposed before.
+- If a replacement association fails to open, the server counts one failure and tries again for the next instance.
+
+If validation fails or the destination refuses the required context, the server counts one failure and continues the
+retrieve.
+
 ## Error model
 
 Errors are values (PRD §8.2). Five typed error categories cover the protocol surface, all compatible with
