@@ -1,0 +1,242 @@
+# Spec Delta
+
+## Purpose
+
+Lets a caller send a DICOM data set to a peer over C-STORE, as a requestor and as a C-GET or C-MOVE sub-operation,
+without a change to compressed pixel data that the caller did not request.
+
+## ADDED Requirements
+
+### Requirement: A caller can state the declared transfer syntax of a data set
+
+The library SHALL let the caller of a C-STORE state the transfer syntax of the data set it sends. This value is the
+declared transfer syntax. The library SHALL NOT infer a transfer syntax from the content of the data set.
+
+#### Scenario: No declared transfer syntax keeps the existing behaviour
+
+- **WHEN** the caller sends a data set with native pixel data and states no declared transfer syntax
+- **THEN** the library selects an accepted presentation context for the SOP Class with an uncompressed transfer syntax
+- **AND** the library encodes the data set in the transfer syntax of that context
+
+#### Scenario: Declared transfer syntax that the library does not recognise
+
+- **WHEN** the caller states a declared transfer syntax that is not a transfer syntax the library reads and writes
+- **THEN** the send returns a validation error
+- **AND** the library sends no PDU for that C-STORE
+
+#### Scenario: Encapsulated declared transfer syntax with native pixel data
+
+- **WHEN** the caller states an encapsulated declared transfer syntax for a data set that holds native pixel data
+- **THEN** the send returns a validation error
+- **AND** the library sends no PDU for that C-STORE
+
+#### Scenario: Uncompressed declared transfer syntax with encapsulated pixel data
+
+- **WHEN** the caller states an uncompressed declared transfer syntax for a data set that holds encapsulated pixel data
+- **THEN** the send returns a validation error
+- **AND** the library sends no PDU for that C-STORE
+
+#### Scenario: Encapsulated pixel data with no declared transfer syntax
+
+- **WHEN** the caller sends a data set that holds encapsulated pixel data and states no declared transfer syntax
+- **THEN** the send returns a validation error whose text tells the caller to declare the transfer syntax
+- **AND** the library sends no PDU for that C-STORE
+- **AND** the association stays usable for the next operation
+
+### Requirement: Compressed pixel data needs a presentation context with the exact transfer syntax
+
+When the declared transfer syntax is encapsulated and the data set holds pixel data, the library SHALL send the data
+set only in an accepted presentation context that has the SOP Class of the data set and exactly the declared transfer
+syntax.
+
+#### Scenario: JPEG 2000 data set goes with its fragments unchanged
+
+- **WHEN** the peer accepted a presentation context for the SOP Class with JPEG 2000 Lossless, and the caller sends a
+  data set read from a JPEG 2000 Lossless file with that declared transfer syntax
+- **THEN** the peer receives the C-STORE in that presentation context
+- **AND** the encapsulated pixel data that the peer receives is byte-identical to the encapsulated pixel data of the
+  file
+
+#### Scenario: JPEG-LS data set goes with its fragments unchanged
+
+- **WHEN** the peer accepted a presentation context for the SOP Class with JPEG-LS Lossless, and the caller sends a
+  data set read from a JPEG-LS Lossless file with that declared transfer syntax
+- **THEN** the encapsulated pixel data that the peer receives is byte-identical to the encapsulated pixel data of the
+  file
+
+#### Scenario: Peer accepted a different compressed transfer syntax only
+
+- **WHEN** the declared transfer syntax is JPEG 2000 Lossless, and the only accepted presentation contexts for the SOP
+  Class have JPEG-LS Lossless and Explicit VR Little Endian
+- **THEN** the send fails with the error for no accepted presentation context
+
+### Requirement: An uncompressed data set never goes in an encapsulated presentation context
+
+When the declared transfer syntax is uncompressed or absent, the library SHALL select only an accepted presentation
+context with an uncompressed transfer syntax. The library MAY encode the data set in a different uncompressed transfer
+syntax than the declared one.
+
+#### Scenario: Only an encapsulated context was accepted
+
+- **WHEN** the caller sends a data set with native pixel data and no declared transfer syntax, and the only accepted
+  presentation context for the SOP Class has JPEG 2000 Lossless
+- **THEN** the send fails with the error for no accepted presentation context
+
+#### Scenario: Declared Explicit VR Little Endian, accepted Implicit VR Little Endian
+
+- **WHEN** the declared transfer syntax is Explicit VR Little Endian and the only accepted presentation context for the
+  SOP Class has Implicit VR Little Endian
+- **THEN** the library sends the data set in that presentation context, encoded as Implicit VR Little Endian
+
+### Requirement: A data set without pixel data can go in an uncompressed presentation context
+
+When the declared transfer syntax is encapsulated and the data set holds no pixel data, the library SHALL prefer an
+accepted presentation context with exactly the declared transfer syntax. When none was accepted, the library SHALL use
+an accepted presentation context with an uncompressed transfer syntax.
+
+#### Scenario: Exact context is preferred
+
+- **WHEN** a data set with no pixel data has the declared transfer syntax JPEG 2000 Lossless, and the peer accepted one
+  context with JPEG 2000 Lossless and one with Explicit VR Little Endian for the SOP Class
+- **THEN** the library sends the data set in the JPEG 2000 Lossless context
+
+#### Scenario: Uncompressed context is used when no exact context exists
+
+- **WHEN** a data set with no pixel data has the declared transfer syntax JPEG 2000 Lossless, and the only accepted
+  context for the SOP Class has Explicit VR Little Endian
+- **THEN** the library sends the data set in that context, encoded as Explicit VR Little Endian
+- **AND** the send returns no error
+
+### Requirement: No accepted presentation context is a typed error and nothing is sent
+
+When no accepted presentation context satisfies the selection rule, the send SHALL return an association error of the
+kind "no accepted presentation context". The error SHALL name the SOP Class and the transfer syntax that the send
+needed. The library SHALL send no PDU for that C-STORE, and it SHALL NOT transcode the data set.
+
+#### Scenario: Peer accepted only uncompressed contexts for compressed pixel data
+
+- **WHEN** the declared transfer syntax is JPEG 2000 Lossless, the data set holds pixel data, and the peer accepted only
+  uncompressed presentation contexts for the SOP Class
+- **THEN** the send returns an association error of the kind "no accepted presentation context"
+- **AND** the error names the SOP Class and JPEG 2000 Lossless
+- **AND** the peer receives no PDU for that C-STORE
+- **AND** the association stays usable for the next operation
+
+#### Scenario: No accepted context for the SOP Class
+
+- **WHEN** the peer accepted no presentation context for the SOP Class of the data set
+- **THEN** the send returns an association error of the kind "no accepted presentation context", not of the kind "not
+  established"
+
+#### Scenario: The error holds no patient value
+
+- **WHEN** a send fails with the error for no accepted presentation context
+- **THEN** the error text holds the SOP Class UID and the transfer syntax, and no value from the data set other than
+  those
+
+### Requirement: The library builds dedicated presentation contexts
+
+The library SHALL build, from a list of (SOP Class, transfer syntax) pairs, one dedicated presentation context for
+each distinct pair whose transfer syntax is encapsulated. A dedicated presentation context proposes exactly one
+transfer syntax. The built contexts SHALL extend a list of contexts that the caller supplies, with context identifiers
+that do not collide.
+
+#### Scenario: One context per distinct compressed pair
+
+- **WHEN** the caller supplies the Storage preset and the pairs (CT Image Storage, JPEG 2000 Lossless) twice and (MR
+  Image Storage, JPEG-LS Lossless) once
+- **THEN** the result holds every context of the preset, unchanged, and two more contexts
+- **AND** each of the two proposes exactly one transfer syntax
+- **AND** every context identifier is odd and distinct
+
+#### Scenario: Uncompressed pair adds no context
+
+- **WHEN** the caller supplies the pair (CT Image Storage, Explicit VR Little Endian)
+- **THEN** the result holds no context beyond those the caller supplied
+
+#### Scenario: More contexts than one association allows
+
+- **WHEN** the supplied contexts and the distinct compressed pairs together exceed 128 presentation contexts
+- **THEN** the library returns an error and no context list
+
+#### Scenario: The Storage preset is unchanged
+
+- **WHEN** a caller requests the Storage preset after this change
+- **THEN** the preset holds the same SOP Classes and the same four transfer syntaxes, in the same order, as before
+
+### Requirement: A retrieve handler can supply the transfer syntax of each instance
+
+The library SHALL let a C-GET handler and a C-MOVE handler supply each matched instance together with its transfer
+syntax. The library SHALL use that transfer syntax as the declared transfer syntax of the sub-operation C-STORE. A
+handler that supplies a data set only SHALL keep working, and its instances have no declared transfer syntax.
+
+#### Scenario: C-GET returns compressed pixel data unchanged
+
+- **WHEN** a requestor proposed a Storage presentation context with JPEG 2000 Lossless, was granted the Storage SCP
+  role, and the handler supplies a JPEG 2000 Lossless instance with its transfer syntax
+- **THEN** the requestor receives the sub-operation C-STORE in that context
+- **AND** the encapsulated pixel data is byte-identical to the encapsulated pixel data that the handler supplied
+
+#### Scenario: Handler that supplies a data set only
+
+- **WHEN** a handler of the existing kind supplies a data set with native pixel data
+- **THEN** the sub-operation C-STORE goes in an uncompressed presentation context, as before this change
+
+### Requirement: A sub-operation with no matching presentation context fails and the retrieve continues
+
+When a C-GET or C-MOVE sub-operation has no accepted presentation context that satisfies the selection rule, the
+library SHALL count that sub-operation as failed, SHALL NOT transcode the instance, and SHALL continue with the next
+matched instance.
+
+#### Scenario: C-GET requestor proposed uncompressed contexts only
+
+- **WHEN** a requestor proposed only uncompressed Storage contexts, and the handler supplies one JPEG 2000 Lossless
+  instance and then one uncompressed instance
+- **THEN** the requestor receives no C-STORE for the first instance
+- **AND** the requestor receives the second instance
+- **AND** the final C-GET response reports one failed and one completed sub-operation, with a Warning status
+
+#### Scenario: Handler supplies an instance that fails validation
+
+- **WHEN** a C-GET or C-MOVE handler supplies an instance whose transfer syntax the library does not recognise, or
+  whose transfer syntax disagrees with its pixel data, and then a valid instance
+- **THEN** the library counts the first sub-operation as failed and sends no C-STORE for it
+- **AND** the peer receives the second instance
+- **AND** the association of the retrieve stays open
+
+### Requirement: The Move SCP proposes the transfer syntax of the instances it sends
+
+The Move SCP SHALL send each instance that has an encapsulated declared transfer syntax and pixel data in a dedicated
+presentation context for its SOP Class and that transfer syntax. When the current destination association did not
+propose that pair, the Move SCP SHALL release that association and open another that proposes the Storage preset and
+every compressed pair seen so far in the retrieve.
+
+#### Scenario: First compressed instance of a retrieve
+
+- **WHEN** a C-MOVE matches one JPEG 2000 Lossless instance, the handler supplies it with its transfer syntax, and the
+  destination accepts JPEG 2000 Lossless
+- **THEN** the destination receives the instance in a context with JPEG 2000 Lossless
+- **AND** the encapsulated pixel data is byte-identical to the encapsulated pixel data that the handler supplied
+
+#### Scenario: A later instance needs another pair
+
+- **WHEN** a C-MOVE matches a JPEG 2000 Lossless instance and then a JPEG-LS Lossless instance of the same SOP Class
+- **THEN** the destination receives both instances, each in a context with its own transfer syntax
+- **AND** the association that carries the second instance also proposed the pair of the first instance
+
+#### Scenario: Uncompressed retrieve opens one association
+
+- **WHEN** a C-MOVE matches only instances with native pixel data
+- **THEN** the Move SCP opens exactly one destination association, as before this change
+
+#### Scenario: Destination refuses the compressed transfer syntax
+
+- **WHEN** the destination rejects the dedicated presentation context of an instance
+- **THEN** the Move SCP counts that sub-operation as failed and sends no C-STORE for it
+- **AND** the Move SCP continues with the next matched instance
+
+#### Scenario: Cancel during a retrieve with more than one destination association
+
+- **WHEN** the requestor sends a C-CANCEL after the Move SCP opened a second destination association
+- **THEN** the final C-MOVE response has the Cancel status with the counts so far
+- **AND** the Move SCP released every destination association that it opened
