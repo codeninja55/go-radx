@@ -293,6 +293,16 @@ func (e *Extractor) Extract(
 		timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 		return nil, mapError(ctx, err, source.err, timedOut, cfg.hasPassword)
 	}
+	// A limit error comes first, as in mapError.
+	for _, w := range parsed.Warnings {
+		if w.Page != 0 {
+			continue
+		}
+		if w.Code == pdf.WarningStreamLimit {
+			return nil, errEngineLimit
+		}
+		result.Damaged = true
+	}
 	// This read is the last work of the call, so the checks of the context and
 	// of the time that follow cover it.
 	ended, readErr := hasEndMarker(source, size)
@@ -306,14 +316,7 @@ func (e *Extractor) Extract(
 	if readErr != nil {
 		return nil, readErr
 	}
-	result.Damaged = !ended
-	for _, w := range parsed.Warnings {
-		if w.Page != 0 {
-			continue
-		}
-		if w.Code == pdf.WarningStreamLimit {
-			return nil, errEngineLimit
-		}
+	if !ended {
 		result.Damaged = true
 	}
 	return result, nil
@@ -328,7 +331,8 @@ var endMarker = []byte("%%EOF")
 
 // hasEndMarker tells if the last bytes of the document hold the end marker. A cut
 // document does not hold it, and the engine can read such a document with no
-// report.
+// report. A reader that holds fewer bytes than size leaves the end unread, so the
+// marker is then not proven.
 func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
 	// One byte more than the window, so the byte before a marker is known.
 	tail := make([]byte, min(size, endMarkerWindow+1))
@@ -336,7 +340,7 @@ func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
-	return holdsEndMarker(tail[:n]), nil
+	return n == len(tail) && holdsEndMarker(tail), nil
 }
 
 // holdsEndMarker tells if the last endMarkerWindow bytes of tail hold the end

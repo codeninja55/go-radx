@@ -170,11 +170,30 @@ func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
 	}
 }
 
+// A size that is larger than the data leaves the end of the document unread, so
+// the end marker is not proven.
+func TestExtractReportsDamageWhenTheSizeIsLargerThanTheData(t *testing.T) {
+	report := reportPDF()
+
+	doc, err := newExtractor(t).Extract(t.Context(), bytes.NewReader(report), int64(len(report))+1)
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+
+	requireReport(t, doc)
+	if !doc.Damaged {
+		t.Error("Damaged is false for a document that is shorter than its size")
+	}
+}
+
 func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
 	tests := map[string][]byte{
 		"one NULL byte":               append(reportPDF(), 0x00),
 		"a NULL byte and no line end": append(bytes.TrimRight(reportPDF(), "\r\n"), 0x00),
 		"no line end":                 bytes.TrimRight(reportPDF(), "\r\n"),
+		"a CR before and a tab after": bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\r%%EOF\t"), 1),
+		"a form feed after":           bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF\f"), 1),
+		"a space after":               bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF "), 1),
 		"1019 bytes after the end marker": append(
 			bytes.TrimRight(reportPDF(), "\r\n"), bytes.Repeat([]byte{' '}, 1019)...),
 		"a line end":             append(reportPDF(), '\r', '\n'),
