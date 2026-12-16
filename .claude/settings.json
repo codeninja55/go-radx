@@ -112,8 +112,7 @@
   "permissions": {
     "allow": [
       "Bash(trail:*)",
-      "Bash(graft:*)",
-      "Bash(npx graft:*)"
+      "Bash(graft:*)"
     ]
   }
 }
