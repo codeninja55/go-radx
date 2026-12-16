@@ -142,6 +142,45 @@ func TestExtractReportsDamageThatTheEngineReports(t *testing.T) {
 	}
 }
 
+// A cut PDF can open: the engine rebuilds the cross-reference table with no
+// report. The end marker is the one sign that is left.
+func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
+	whole := reportPDF()
+	tests := map[string][]byte{
+		"cut before the end marker":             whole[:bytes.LastIndex(whole, []byte("%%EOF"))],
+		"cut before the cross-reference table":  whole[:bytes.Index(whole, []byte("\nxref"))],
+		"end marker before the last 1024 bytes": append(reportPDF(), bytes.Repeat([]byte{' '}, 1024)...),
+	}
+	for name, pdf := range tests {
+		t.Run(name, func(t *testing.T) {
+			doc := extract(t, newExtractor(t), pdf)
+
+			requireReport(t, doc)
+			if !doc.Damaged {
+				t.Error("Damaged is false for a document with no end marker in its last 1024 bytes")
+			}
+		})
+	}
+}
+
+func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
+	tests := map[string][]byte{
+		"one NULL byte":          append(reportPDF(), 0x00),
+		"a line end":             append(reportPDF(), '\r', '\n'),
+		"1000 bytes of a signer": append(reportPDF(), bytes.Repeat([]byte{'x'}, 1000)...),
+	}
+	for name, pdf := range tests {
+		t.Run(name, func(t *testing.T) {
+			doc := extract(t, newExtractor(t), pdf)
+
+			requireReport(t, doc)
+			if doc.Damaged {
+				t.Error("Damaged is true for a document with its end marker in the last 1024 bytes")
+			}
+		})
+	}
+}
+
 func TestExtractOfInputThatIsNotAPDF(t *testing.T) {
 	report := reportPDF()
 	tests := []struct {

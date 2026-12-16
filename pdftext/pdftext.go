@@ -19,6 +19,7 @@
 package pdftext
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -148,9 +149,11 @@ type Document struct {
 	// Engine is the name and version of the engine, for an audit record.
 	Engine string
 	// Damaged is true when the engine reported a problem in the structure of the
-	// document and read the document in spite of it. The engine does not report
-	// every repair: it rebuilds a missing or wrong cross-reference table with no
-	// report. A false value does not prove that the document is intact.
+	// document and read the document in spite of it, or when the last 1024 bytes
+	// of the document hold no %%EOF marker, which is the sign of a cut document.
+	// The engine does not report every repair: it rebuilds a missing or wrong
+	// cross-reference table with no report. A false value does not prove that the
+	// document is intact.
 	Damaged bool
 }
 
@@ -305,7 +308,33 @@ func (e *Extractor) Extract(
 		}
 		result.Damaged = true
 	}
+	if !result.Damaged {
+		ended, err := hasEndMarker(source, size)
+		if err != nil {
+			return nil, err
+		}
+		result.Damaged = !ended
+	}
 	return result, nil
+}
+
+// endMarkerWindow is the number of bytes at the end of a document in which a
+// reader looks for the end marker. Bytes after the marker are common: a DICOM pad
+// byte, a line end, the data of a signing tool.
+const endMarkerWindow = 1024
+
+var endMarker = []byte("%%EOF")
+
+// hasEndMarker tells if the last bytes of the document hold the end marker. A cut
+// document does not hold it, and the engine can read such a document with no
+// report.
+func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
+	tail := make([]byte, min(size, endMarkerWindow))
+	n, err := r.ReadAt(tail, size-int64(len(tail)))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return bytes.Contains(tail[:n], endMarker), nil
 }
 
 // sourceReader keeps the first read error of the caller's reader, so the call can
