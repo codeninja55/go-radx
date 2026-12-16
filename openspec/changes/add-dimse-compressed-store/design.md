@@ -35,7 +35,9 @@ log holds PHI". The minimum Go version is 1.26.4.
 **Goals:**
 
 - One selection rule, in one place, that the requestor store, the Get SCP and the Move SCP all use.
-- No change of behaviour for a caller that states no declared transfer syntax, apart from the error kind.
+- For a caller that states no declared transfer syntax, a send in an accepted uncompressed presentation context
+  behaves as before. Three things change: the error kind, such a send never selects an encapsulated presentation
+  context, and encapsulated pixel data returns a validation error before any I/O.
 - A proposal list that guarantees a compressed syntax when the peer accepts it.
 
 **Non-Goals:**
@@ -101,7 +103,8 @@ ways, and the rule must be identical for a requestor and a sub-operation.
 `AssociationNoAcceptedContext` joins `AssociationErrorKind`, with the name "no accepted presentation context".
 `AssociationError` gets two fields, `SOPClassUID dicom.SOPClassUID` and `TransferSyntax dicom.TransferSyntax`, which
 are empty for the other kinds. `TransferSyntax` holds the declared syntax when the rule needed an exact match, and is
-empty when any uncompressed syntax was acceptable. Both are protocol identifiers, not patient values.
+empty when any uncompressed syntax was acceptable. Both are protocol identifiers, not patient values. `SOPClassUID`
+stays empty when the value of `(0008,0016)` is not a valid UID, so that no other text reaches the error.
 
 `Store` returns this kind for every "no context" result, which includes the existing case of no context for the SOP
 Class. That case returned `AssociationNotEstablished` before, so this is a breaking change for a caller that tests the
@@ -123,7 +126,9 @@ func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([
 
 in `dimse/presets.go`. It copies `base`, drops duplicate pairs and pairs with an uncompressed syntax, and appends one
 context per remaining pair with the next free odd identifier. It returns a `*ValidationError` when the result exceeds
-128 contexts. It adds a context for a pair even when `base` has no context for that SOP Class.
+128 contexts, and when a pair has an empty transfer syntax or one that the library does not recognise: the library
+treats any unknown UID as encapsulated, and a silent skip would hide the mistake until the store fails. It adds a
+context for a pair even when `base` has no context for that SOP Class.
 
 Alternatives considered: a larger preset, rejected because 36 SOP Classes times 12 syntaxes is 432 contexts. Adding
 the compressed syntaxes to each existing context, rejected because the acceptor then picks one syntax and the sender
@@ -176,7 +181,9 @@ current association stays.
 
 The existing deferred release moves into this type, so that it releases whichever association is current when the
 retrieve ends. The cancel watcher reads the inbound association only, so it does not change. A reopen runs between
-two sub-operations, never during one, and it uses the handler context so that a C-CANCEL stops it.
+two sub-operations, never during one, and it uses the handler context so that a C-CANCEL stops it. When the
+destination does not answer a release, the type closes the transport, because one retrieve can now hold several
+associations in turn.
 
 Alternatives considered: read all matches first and then associate once, rejected because it holds a study in memory.
 A server option that lists the archive's syntaxes, rejected because it does not propose the syntax of the data set and

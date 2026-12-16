@@ -43,9 +43,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer syntax and the
   form of Pixel Data disagree. Encapsulated pixel data with no declared transfer syntax previously returned a
   `*dicom.ValueError` from the encoder when the selected context used a non-encapsulated transfer syntax.
-- `Association.Store` skips encapsulated presentation contexts when the declared transfer syntax is absent or
-  non-encapsulated, including for data sets without Pixel Data. Previously it selected the first accepted context
-  for the SOP Class.
+- `Association.Store` and the C-GET sub-operations of the server skip encapsulated presentation contexts when the
+  declared transfer syntax is absent or non-encapsulated, including for data sets without Pixel Data. Previously
+  each selected the first accepted context for the SOP Class.
 - When an existing `dimse.GetHandler` or `dimse.MoveHandler` yields an instance with encapsulated pixel data, the
   server counts one failed sub-operation and continues the retrieve.
 

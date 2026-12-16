@@ -28,7 +28,9 @@ it, and COR-162 (compressed legs in the DIMSE interop tests) waits for it.
 Not changed:
 
 - `StorageContexts()` and `DefaultTransferSyntaxes` keep their content and order.
-- A send with no declared transfer syntax behaves as it does in `v0.14.0`.
+- A send with no declared transfer syntax and native or no pixel data goes in an accepted uncompressed presentation
+  context, as it does in `v0.14.0`. Two cases change: such a send never selects an encapsulated presentation context,
+  and a data set with encapsulated pixel data returns a validation error before any I/O.
 - The existing `GetHandler` and `MoveHandler` interfaces keep their signatures.
 
 Out of scope, each as a follow-up issue:
