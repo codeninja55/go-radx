@@ -46,12 +46,14 @@ None.
 ## Impact
 
 - Public API: one method and two types in `dicom`. One new module with its own version.
+- Build: one change to the release workflow, so a `pdftext/` tag does not change the version of a `radx` build.
 - Dependencies: none for the root module. The `pdftext` module requires `github.com/giraffesyo/pdf`, which has no
   dependency. The module needs Go 1.27.3, which is higher than the minimum of the root module.
 - Cost for a caller of `pdftext`: about 10 MiB of memory with no document, and no start time. The figures are from
   macOS arm64.
 - Release: the `pdftext` module needs a tag of the form `pdftext/vX.Y.Z`. The release workflow starts on the tag pattern
-  `v*`. By the pattern rules it does not start on that tag. This was not run.
+  `v*`. By the pattern rules it does not start on that tag. This was not run on GitHub. The workflow now names the
+  `radx` tag for GoReleaser, because GoReleaser cannot read a `pdftext/` tag as a version.
 - Protected health information (PHI): extracted text can hold PHI. The module does not log, and its errors hold no
   document text.
 

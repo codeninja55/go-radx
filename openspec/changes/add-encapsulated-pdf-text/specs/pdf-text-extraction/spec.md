@@ -11,7 +11,13 @@ and with a report of the pages and characters that have no reliable text.
 
 The module SHALL return one result for each page of a PDF, in page order. Each result SHALL hold the page number, the
 text of the page, and a page status. Lines SHALL be separated by LF. The result of a document SHALL hold the name and
-version of the engine.
+version of the engine, and SHALL tell if the engine reported damage in the structure of the document.
+
+#### Scenario: Engine repaired the document
+
+- **WHEN** the cross-reference table of a PDF is wrong and the engine rebuilds it
+- **THEN** the result holds the text of each page
+- **AND** the result of the document is marked as repaired
 
 #### Scenario: Engine is named
 

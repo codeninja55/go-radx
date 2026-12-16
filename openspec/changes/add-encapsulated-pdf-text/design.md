@@ -159,7 +159,8 @@ A warning that a limit of the engine was reached is not a page status. It is `Er
 
 ### 5. The accessor trims only a verified pad byte
 
-`EncapsulatedDocument` returns a length state with three values:
+`EncapsulatedDocument` returns a length state with three values. The Go names have the prefix `Encapsulated`, for
+example `EncapsulatedLengthMatches`, because the short names are too general for the `dicom` package.
 
 - `LengthMatches`: the bytes are exact. Either the length element equals the stored length. Or the stored length is
   even, the length element equals the stored length less one, and the last stored byte is NULL. The bytes are then
@@ -201,8 +202,9 @@ func (e *Extractor) Extract(ctx context.Context, r io.ReaderAt, size int64, opts
 func (e *Extractor) Close() error
 
 type Document struct {
-	Pages  []Page
-	Engine string // name and version of the engine, for an audit record
+	Pages    []Page
+	Engine   string // name and version of the engine, for an audit record
+	Repaired bool   // the engine found damage in the document structure and read the document
 }
 
 type Page struct {
@@ -213,7 +215,9 @@ type Page struct {
 }
 ```
 
-`PageUnreadable` means that the document opened and this page failed. The other pages are still returned.
+`PageUnreadable` means that the document opened and this page gave a warning and no text. The other pages are still
+returned. `Repaired` is true when the engine reports a warning for the document and not for one page, for example a
+cross-reference table that it rebuilt.
 
 Limits, each with a default and an option:
 
@@ -255,10 +259,18 @@ maintainer decides, the module has no such field and the documentation states th
 
 ### 10. Tests build their PDF files
 
-Each test builds its PDF in memory from a small writer in the test code. The repository gets no binary PDF and no font
-file. An encrypted file needs an RC4 writer of about 60 lines in the test code. The test for a time limit uses the
-smallest limit, so it does not depend on timing. The test for a cut file uses a generated file that is cut before its
-first object ends.
+Each test builds its PDF in memory from synthetic content. The repository gets no binary PDF and no font file. The
+tests use the `pdftest` package of the engine as the writer, also for the encrypted files (RC4 and AES-128). The cost
+is that the writer and the reader have one author, so a shared error would not show. Three checks do not depend on
+that writer: files from Ghostscript and from Chrome were read through a DICOM file during the design, and the corpus
+comparison reads 1,132 files of other producers.
+
+The engine drops a character that it cannot decode, so a PDF cannot make it return a control character or U+FFFD. The
+function that removes and counts such characters has its own test.
+
+The test for a time limit uses the smallest limit, so it does not depend on timing. The test for a cut file uses a
+generated file that is cut before its first object ends. The test for content that inflates builds a stream of about
+100 KiB that inflates to 80 MiB.
 
 ## Risks / Trade-offs
 
@@ -277,6 +289,15 @@ Nothing to migrate. The method and the module are new.
 
 ## Open Questions
 
-- How does GoReleaser treat a tag `pdftext/vX.Y.Z` on the commit of a root tag? The `radx` configuration has no rule
-  for it. A snapshot build must show it before the first tag.
-- How does the changelog separate the entries of `pdftext` from the entries of the root module?
+- A runnable example that joins `EncapsulatedDocument` and `Extract` needs a module that requires the root module and
+  `pdftext`. The repository has no such module. The reference page has the example, and it was compiled and run
+  outside the repository. Task 2.13 stays open until the maintainer decides if a third module is worth it.
+
+## Results of checks
+
+- GoReleaser with a `pdftext/` tag was run in a clone. With a `v*` tag and a `pdftext/` tag on one commit, it
+  selected the `v*` tag. With a `pdftext/` tag as the nearest tag, the snapshot build failed: GoReleaser read
+  `pdftext/v0.1.0` as the version. The release workflow now names the tag in `GORELEASER_CURRENT_TAG`, and the
+  snapshot build passed with it.
+- The changelog holds the entries of all modules. An entry of `pdftext` starts with the module name
+  (`docs/development/versioning.md`).
