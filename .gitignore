@@ -41,3 +41,6 @@ tools/bench-compare/results/
 tools/bench-compare/gobench/gobench
 tools/bench-compare/.venv/
 tools/bench-compare/benchcompare/__pycache__/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
