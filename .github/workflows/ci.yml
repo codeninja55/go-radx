@@ -407,7 +407,7 @@ jobs:
         # The module graph must not hold the root module, and the library package must not import a
         # network package or a package that starts a process: it parses untrusted documents.
         run: |
-          if go list -m all | grep -qx 'github.com/codeninja55/go-radx'; then
+          if go list -m -f '{{.Path}}' all | grep -qx 'github.com/codeninja55/go-radx'; then
             echo "pdftext requires the root module" >&2; exit 1
           fi
           forbidden="$(go list -deps . | grep -E '^(net|net/.*|os/exec)$' || true)"
