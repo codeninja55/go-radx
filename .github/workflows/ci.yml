@@ -362,6 +362,66 @@ jobs:
         # avoiding a PATH dependency on where `go install` would drop the binary.
         run: mise exec -- go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
 
+  pdftext:
+    # The pdftext library lives in its own module (pdftext) so users of the root module do not get
+    # its PDF engine or its higher minimum Go version. The module is not in go.work, and the `./...`
+    # pattern of the root jobs stops at its boundary, so without this job it would never be built,
+    # tested, or scanned in CI. GOWORK=off gates the module as a downstream consumer would build it.
+    name: pdftext module (build, vet, race tests, lint, vuln scan)
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+    defaults:
+      run:
+        working-directory: pdftext
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v3 # installs Go 1.27 + golangci-lint 2.15.0 per mise.toml [tools]
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      # Pin the Go caches to runner-temp via a step (the runner context is invalid in a job-level env).
+      - name: Configure Go caches
+        run: |
+          echo "GOMODCACHE=$RUNNER_TEMP/.gocache/mod" >> "$GITHUB_ENV"
+          echo "GOCACHE=$RUNNER_TEMP/.gocache/build" >> "$GITHUB_ENV"
+      - name: Cache Go modules and build output
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/.gocache/mod
+            ${{ runner.temp }}/.gocache/build
+          key: go-1.27.5-${{ runner.os }}-pdftext-${{ hashFiles('pdftext/go.sum') }}
+          restore-keys: |
+            go-1.27.5-${{ runner.os }}-pdftext-
+      - name: build (cgo off)
+        run: CGO_ENABLED=0 go build ./...
+      - name: go vet
+        run: go vet ./...
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These pdftext files are not gofmt-clean:"; echo "$unformatted"; exit 1
+          fi
+      - name: module is independent of the root module
+        # The module graph must not hold the root module, and the library package must not import a
+        # network package or a package that starts a process: it parses untrusted documents.
+        run: |
+          if go list -m -f '{{.Path}}' all | grep -qx 'github.com/codeninja55/go-radx'; then
+            echo "pdftext requires the root module" >&2; exit 1
+          fi
+          forbidden="$(go list -deps . | grep -E '^(net|net/.*|os/exec)$' || true)"
+          if [ -n "$forbidden" ]; then
+            echo "pdftext imports a forbidden package:"; echo "$forbidden"; exit 1
+          fi
+      - name: race tests
+        run: go test -race ./...
+      - name: golangci-lint
+        run: mise exec -- golangci-lint run ./...
+      - name: govulncheck
+        # Pinned to the same released version as the root govulncheck job.
+        run: mise exec -- go run golang.org/x/vuln/cmd/govulncheck@v1.3.0 ./...
+
   codecs:
     # The C-backed pixel codecs are pinned to OpenJPEG 2.5.4, libjpeg-turbo 3.1.4, and CharLS 2.4.3
     # (the versions the local build links via Homebrew). Ubuntu apt ships older releases — notably

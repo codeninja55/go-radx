@@ -188,6 +188,10 @@ TestReplaceUIDsRejectsInvalidReplacementBeforeAnyChange, TestAppendOriginalAttri
 A top-level-only Study Instance UID replacement that keeps each nested study reference
 (dicom/uid_replace.go DataSet.ReplaceStudyInstanceUID); study_uid_replace_test.go
 TestReplaceStudyInstanceUIDChangesTheTopLevelOnly, TestReplaceStudyInstanceUIDFailsWithoutAChange.
+An accessor for the document of an Encapsulated Document instance that removes the OB pad byte only when
+Encapsulated Document Length proves it (dicom/encapsulated_document.go DataSet.EncapsulatedDocument);
+encapsulated_document_test.go TestEncapsulatedDocumentLengthState,
+TestEncapsulatedDocumentOfAReadFileIsExactWithItsLength.
 
 ## Configuration and utilities
 

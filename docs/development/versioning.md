@@ -105,6 +105,25 @@ build. A `v2+` bump therefore changes every import line in your code, which is t
 signal that you are adopting an incompatible release. The `cmd/radx` module path will gain the same
 suffix at its own `v2`.
 
+## Nested library modules
+
+A library that needs a dependency or a Go version that the root module must not get lives in its own module in a
+subdirectory. The first one is `pdftext` (`github.com/codeninja55/go-radx/pdftext`), which holds a PDF engine and
+needs Go 1.27.3.
+
+- A nested library module has its own version line. Its tags have the directory as a prefix: `pdftext/v0.1.0`. The Go
+  toolchain requires this form for a module in a subdirectory.
+- A tag of the root module (`v0.14.0`) does not release a nested module, and a tag of a nested module does not
+  release the root module or the `radx` CLI. The release workflow starts on `v*` tags only.
+- A nested library module does not import the root module, so it needs no `replace` line and it works when another
+  module imports it. This differs from `cmd/radx`, which is a binary and refers to the in-tree library.
+- A nested library module is not in `go.work`. A workspace selects one version of each dependency for all its
+  modules, so the root module would build against the dependencies of the nested module. The module has its own CI
+  job with `GOWORK=off`.
+- The same pre-1.0 rules apply: a `v0.x` minor version can change the API.
+- `CHANGELOG.md` holds the entries of all modules. An entry of a nested module starts with the module name, and the
+  entry of its release names its tag.
+
 ## Released-artifact integrity
 
 The library is verified through the Go module proxy (`proxy.golang.org` and `sum.golang.org`), so a
