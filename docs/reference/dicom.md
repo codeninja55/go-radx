@@ -761,6 +761,51 @@ func BuildSR(ds *DataSet, root *ContentItem) error
 The tree is bounded by the same sequence-depth cap as any other `SQ` nesting (default 64), so a maliciously deep SR
 returns a typed `LimitExceededError` rather than overflowing the stack.
 
+### Encapsulated document
+
+An Encapsulated Document instance, for example an Encapsulated PDF, holds its document in Encapsulated Document
+`(0042,0011)`. The value has VR `OB`, so a writer pads a document of odd length with one NULL byte (PS3.5 6.2).
+Encapsulated Document Length `(0042,0015)` gives the length of the document, but it is Type 3 (PS3.3 C.24.2).
+`EncapsulatedDocument` applies this rule and tells you if the returned bytes are exact.
+
+```go
+// EncapsulatedDocument returns the document in Encapsulated Document (0042,0011). It returns a *ValueError
+// when the element is absent, when its value cannot be loaded, and when its value is not a byte value.
+func (ds *DataSet) EncapsulatedDocument() (*EncapsulatedDocument, error)
+
+type EncapsulatedDocument struct {
+    Bytes    []byte                  // a copy of the document
+    MIMEType string                  // MIME Type of Encapsulated Document (0042,0012), or empty
+    Length   EncapsulatedLengthState // tells if Bytes is exactly the document
+}
+```
+
+| `Length` | Meaning | `Bytes` |
+|---|---|---|
+| `EncapsulatedLengthMatches` | The length element verifies. | Exactly the document. |
+| `EncapsulatedLengthAbsent` | The length element is absent or has no value. | The value as stored. The last byte can be a pad byte. |
+| `EncapsulatedLengthDisagrees` | The length element is present and does not verify. | The value as stored. |
+
+The length element verifies when it equals the stored length. It also verifies when the stored length is even, the
+element equals the stored length less one, and the last stored byte is NULL. Only then does the method remove one
+byte. It does not trim or extend the value in another case.
+
+```go
+doc, err := f.DataSet.EncapsulatedDocument()
+if err != nil {
+    return err
+}
+if doc.Length != dicom.EncapsulatedLengthMatches {
+    // doc.Bytes can end with one pad byte, or the length element is wrong.
+}
+```
+
+The method copies the document once, so a document of 20 MiB needs 20 MiB more memory for the call. It does not
+change the data set, and it does not check the MIME type against the bytes. A value of undefined length is read as a
+sequence, so it is not a byte value and the method returns a `*ValueError`.
+
+To extract the text of an Encapsulated PDF, pass the bytes to the [`pdftext` module](pdftext.md).
+
 ## Part 10 file format
 
 A Part 10 file is a 128-byte preamble, the `DICM` magic, the File Meta Information group (group `0002`, always Explicit

@@ -10,6 +10,26 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+### Added
+
+- `dicom.DataSet.EncapsulatedDocument` returns the document of an Encapsulated Document instance, for example an
+  Encapsulated PDF, with its MIME type and a length state. A writer pads a document of odd length with one NULL byte,
+  and Encapsulated Document Length `(0042,0015)` is optional. The method removes the pad byte only when that element
+  proves it: the stored length is even, the element equals the stored length less one, and the last byte is NULL. In
+  every other case it returns the value as stored and reports `EncapsulatedLengthAbsent` or
+  `EncapsulatedLengthDisagrees`. An absent or unloadable document, or a value that is not a byte value, is a
+  `*ValueError`. (#PRNUM)
+- `pdftext` module: a new module, `github.com/codeninja55/go-radx/pdftext`, extracts the text of a PDF page by page.
+  Each page has a status ("text", "partial", "no text" or "unreadable"), and each call has limits on document size,
+  pages, extracted text and time. The module is separate from the root module, so a user of the root module gets no
+  new dependency. It needs Go 1.27.3. Its engine is `github.com/giraffesyo/pdf`. It does not run OCR. Its first tag
+  will be `pdftext/v0.1.0`. (#PRNUM)
+
+### Changed
+
+- The release workflow names the `radx` tag for GoReleaser. A tag of a nested library module (`pdftext/vX.Y.Z`) on
+  or near a commit no longer changes the version that GoReleaser selects. (#PRNUM)
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

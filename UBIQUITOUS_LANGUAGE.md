@@ -93,6 +93,13 @@ through `convert/`.
   top-level `(0020,000D)`: a Study Instance UID (e.g. in the Request Attributes Sequence) or a Referenced SOP Instance
   UID (in the Referenced Study Sequence). Defined by the value, not by the tag. A Study Instance UID replacement never
   changes one.
+- **Encapsulated document** (`EncapsulatedDocument`) — the document that an Encapsulated Document instance holds in
+  `(0042,0011)`, for example the PDF of an Encapsulated PDF. Not "encapsulated Pixel Data", which is compressed
+  frames in fragments.
+- **Length state** (`EncapsulatedLengthState`) — tells if the bytes of an encapsulated document are exact: "matches",
+  "absent" or "disagrees". It comes from Encapsulated Document Length `(0042,0015)`, which is optional.
+- **Pad byte** — the one NULL byte (SPACE for most text VRs) that makes a value length even (PS3.5 6.2). It is not
+  part of the value.
 - **Keyword** (`Keyword`) — human-readable element name (e.g. `PatientName`) from the data dictionary (~5,189 entries);
   resolved from a static dictionary, not reflection.
 - **File-set / DICOMDIR** (`FileSet`) — Media Storage Directory + referenced files.
@@ -196,6 +203,17 @@ errors, and the resourceType registry. The `convert` package returns release-exp
 - **resourceType** — JSON discriminator; verified by `Unmarshal[T]`/`As[T]` (the prototype never checked it).
 - **ImagingStudy / Observation / DiagnosticReport / ServiceRequest / Patient / Encounter** — generated resources; see the
   cross-standard table for their DICOM/HL7 counterparts and the `convert/` mappings.
+
+## PDF text (module `pdftext`)
+
+- **Engine** — the PDF library that `pdftext` uses to read a document. The module hides it. `Document.Engine` names
+  it.
+- **Page status** (`PageStatus`) — how reliable the text of a page is: "text", "partial", "no text" or "unreadable".
+  "No text" is not the same as "scan": it also covers a blank page and characters that the engine dropped.
+- **Unmapped character** (`UnmappedChars`) — a character with no reliable Unicode value: a removed control character
+  or a U+FFFD.
+- **Repaired document** (`Document.Repaired`) — a document whose structure was damaged and that the engine read in
+  spite of it.
 
 ## Go-API canonical types (PRD §8.1)
 

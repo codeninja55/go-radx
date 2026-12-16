@@ -725,6 +725,10 @@ consumer owns the sink and retention.
   every instance of a study keeps the references between them. `DataSet.AppendOriginalAttributes` records the
   previous values as an Original Attributes Sequence item (PS3.3 C.12.1.1.9). `DataSet.ReplaceStudyInstanceUID`
   changes the top-level Study Instance UID only and leaves each nested study reference as received.
+- **The encapsulated document is returned with its length state.** `DataSet.EncapsulatedDocument` returns the value of
+  Encapsulated Document `(0042,0011)` and removes the OB pad byte only when Encapsulated Document Length `(0042,0015)`
+  proves it (PS3.3 C.24.2, PS3.5 6.2). The length element is Type 3. When it is absent, or when it disagrees with the
+  stored length, the method returns the value as stored and reports the state. It does not repair the value.
 - **Date shifting preserves precision, not absolute dates.** Under `DateModeShift` the per-study offset is derived from
   `StudyInstanceUID`, so intervals within a study are preserved while absolute dates are obscured; time-only (TM) values
   are left unchanged because they have no date to anchor a day-granular shift.
