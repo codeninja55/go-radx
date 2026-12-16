@@ -1,15 +1,277 @@
 package dimse
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
 )
+
+const getCompressedFixture = "liver_j2k.dcm"
+
+type getFileTestHandler []*dicom.File
+
+var _ GetFileHandler = getFileTestHandler(nil)
+
+func (h getFileTestHandler) GetFile(
+	_ context.Context, _ *dicom.DataSet, _ QueryLevel, _ OpInfo,
+) iter.Seq2[Status, *dicom.File] {
+	return func(yield func(Status, *dicom.File) bool) {
+		for _, file := range h {
+			if !yield(StatusGetPending, file) {
+				return
+			}
+		}
+	}
+}
+
+func TestGetFilePreservesCompressedPixelData(t *testing.T) {
+	file := readStoreFixture(t, getCompressedFixture)
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	const syntax = dicom.JPEG2000Lossless
+	assoc := associateToGetServer(t, getFileTestHandler{file}, sopClass, dicom.ExplicitVRLittleEndian, syntax)
+	var received *dicom.DataSet
+	var receivedInfo OpInfo
+	sink := &funcStoreHandler{fn: func(_ context.Context, ds *dicom.DataSet, info OpInfo) Status {
+		received, receivedInfo = ds, info
+		return StatusStoreSuccess
+	}}
+	checkGetFileResult(t, assoc, sink, StatusGetSuccess, SubOperationCounts{Completed: 1})
+	if received == nil || receivedInfo.PresentationID != 5 || receivedInfo.TransferSyntax != syntax {
+		t.Fatal("requestor did not receive the C-STORE on the dedicated presentation context")
+	}
+	got := encodeStorePixelElement(t, received, syntax)
+	want := encodeStorePixelElement(t, file.DataSet, syntax)
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "dicom", getCompressedFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(raw, want) {
+		t.Fatal("the fixture did not retain its original encapsulated pixel element")
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("received encapsulated pixel element differs from the file")
+	}
+}
+
+func TestGetFileSkipsMissingCompressedContext(t *testing.T) {
+	file := readStoreFixture(t, getCompressedFixture)
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	checkGetFilePartialFailure(t, file, dicom.SOPClassUID(sop))
+}
+
+func TestGetFileSkipsInvalidDeclaredSyntax(t *testing.T) {
+	file := readStoreFixture(t, getCompressedFixture)
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	for _, tt := range []struct {
+		name     string
+		dataSet  *dicom.DataSet
+		declared dicom.TransferSyntax
+	}{
+		{"unrecognised syntax", instanceDatasetWithClass(sopClass, "1.2.3.46"), "1.2.3.4.5.6.7"},
+		{"native syntax with encapsulated pixels", file.DataSet, dicom.ExplicitVRLittleEndian},
+		{"encapsulated syntax with native pixels", nativeStoreDataSet(sopClass), dicom.JPEG2000Lossless},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			invalid := &dicom.File{
+				DataSet: tt.dataSet,
+				Meta:    &dicom.FileMeta{TransferSyntaxUID: tt.declared},
+			}
+			checkGetFilePartialFailure(t, invalid, sopClass, dicom.JPEG2000Lossless)
+		})
+	}
+}
+
+type dualGetTestHandler struct {
+	*gettingHandler
+	getFileTestHandler
+}
+
+func TestGetSubOperationSelectsTransferSyntax(t *testing.T) {
+	file := readStoreFixture(t, getCompressedFixture)
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	const native = dicom.ExplicitVRLittleEndian
+	const compressed = dicom.JPEG2000Lossless
+	legacy := &gettingHandler{instances: []*dicom.DataSet{nativeStoreDataSet(sopClass)}}
+	dual := dualGetTestHandler{gettingHandler: &gettingHandler{}, getFileTestHandler: getFileTestHandler{file}}
+	for _, tt := range []struct {
+		name    string
+		handler any
+		wantID  uint8
+		wantTS  dicom.TransferSyntax
+	}{
+		{"file handler takes precedence", dual, 3, compressed},
+		{"data set handler uses native context", legacy, 5, native},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assoc := associateToGetServer(t, tt.handler, sopClass, compressed, native)
+			contexts := assoc.AcceptedContexts()
+			if len(contexts) != 3 || contexts[1].ID != 3 || contexts[2].ID != 5 {
+				t.Fatalf("accepted contexts = %+v, want GET and both Storage contexts in proposal order", contexts)
+			}
+			for i, want := range []dicom.TransferSyntax{compressed, native} {
+				pc := contexts[i+1]
+				if pc.Result != ContextAccepted || len(pc.TransferSyntaxes) != 1 || pc.TransferSyntaxes[0] != want {
+					t.Fatalf("negotiated context = %+v, want acceptance of %s", pc, want)
+				}
+			}
+			sink := &funcStoreHandler{fn: func(_ context.Context, _ *dicom.DataSet, info OpInfo) Status {
+				if info.PresentationID != tt.wantID || info.TransferSyntax != tt.wantTS {
+					t.Errorf("C-STORE context = (%d, %s), want (%d, %s)",
+						info.PresentationID, info.TransferSyntax, tt.wantID, tt.wantTS)
+				}
+				return StatusStoreSuccess
+			}}
+			checkGetFileResult(t, assoc, sink, StatusGetSuccess, SubOperationCounts{Completed: 1})
+		})
+	}
+	dual.mu.Lock()
+	defer dual.mu.Unlock()
+	if dual.calledQuery != nil {
+		t.Error("server called Get on a handler that implements GetFile")
+	}
+}
+
+func TestGetSubOperationContinuesAfterInvalidInstance(t *testing.T) {
+	file := readStoreFixture(t, getCompressedFixture)
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	const validUID = "1.2.3.45"
+	native := nativeStoreDataSet(sopClass)
+	native.SetString(tagSOPInstanceUID, validUID)
+	for _, tt := range []struct {
+		name    string
+		handler any
+		failed  uint16
+	}{
+		{"encapsulated pixels without declared syntax", &gettingHandler{instances: []*dicom.DataSet{file.DataSet, native}}, 1},
+		{"nil file and nil data set", getFileTestHandler{nil, {}, {DataSet: native}}, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assoc := associateToGetServer(t, tt.handler, sopClass, dicom.JPEG2000Lossless, dicom.ExplicitVRLittleEndian)
+			sink := &recordingGetSink{}
+			wantCounts := SubOperationCounts{Completed: 1, Failed: tt.failed}
+			checkGetFileResult(t, assoc, sink, StatusGetSubOpsCompleteWithFailures, wantCounts)
+			instances, _, _ := sink.snapshot()
+			if len(instances) != 1 || instances[0] != validUID {
+				t.Error("requestor did not receive exactly the valid instance")
+			}
+			if state := assoc.State(); state != Sta6 {
+				t.Errorf("association state = %s, want %s", state, Sta6)
+			}
+		})
+	}
+}
+
+func checkGetFilePartialFailure(
+	t *testing.T, rejected *dicom.File, sopClass dicom.SOPClassUID, dedicated ...dicom.TransferSyntax,
+) {
+	t.Helper()
+	const validUID = "1.2.3.45"
+	native := nativeStoreDataSet(sopClass)
+	native.SetString(tagSOPInstanceUID, validUID)
+	handler := getFileTestHandler{rejected, {DataSet: native}}
+	syntaxes := append([]dicom.TransferSyntax{dicom.ExplicitVRLittleEndian}, dedicated...)
+	assoc := associateToGetServer(t, handler, sopClass, syntaxes...)
+	sink := &recordingGetSink{}
+	wantCounts := SubOperationCounts{Completed: 1, Failed: 1}
+	checkGetFileResult(t, assoc, sink, StatusGetSubOpsCompleteWithFailures, wantCounts)
+	instances, _, _ := sink.snapshot()
+	if len(instances) != 1 || instances[0] != validUID {
+		t.Error("requestor did not receive exactly the second C-STORE")
+	}
+	if state := assoc.State(); state != Sta6 {
+		t.Errorf("association state = %s, want %s", state, Sta6)
+	}
+}
+
+func associateToGetServer(
+	t *testing.T, handler any, sopClass dicom.SOPClassUID, syntaxes ...dicom.TransferSyntax,
+) *Association {
+	t.Helper()
+	const native = dicom.ExplicitVRLittleEndian
+	const compressed = dicom.JPEG2000Lossless
+	model := NewPresentationContext(1, studyRootGetSOPClass, native)
+	proposed := []PresentationContext{model}
+	for index, syntax := range syntaxes {
+		proposed = append(proposed, NewPresentationContext(uint8(3+2*index), sopClass, syntax))
+	}
+	supported := []PresentationContext{model, NewPresentationContext(3, sopClass, compressed, native)}
+	serverAE, err := NewAE("GETFILE-SCP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(serverAE, supported, handler, WithGetStorageRoles(sopClass))
+	served := make(chan error, 1)
+	go func() { served <- srv.ListenAndServe(context.Background(), "127.0.0.1:0") }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(ctx); err != nil {
+			t.Errorf("server shutdown: %v", err)
+		}
+		select {
+		case err := <-served:
+			if err != nil {
+				t.Errorf("server: %v", err)
+			}
+		case <-ctx.Done():
+			t.Error("server did not stop")
+		}
+	})
+	waitForAddr(t, srv)
+	clientAE, err := NewAE("GETFILE-SCU", WithDIMSETimeout(5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	role := WithRoleSelection(RoleSelection{SOPClassUID: sopClass, SCPRole: true})
+	assoc, err := clientAE.Associate(ctx, srv.Addr().String(), "GETFILE-SCP", proposed, role)
+	if err != nil {
+		t.Fatalf("associate: error type = %T", err)
+	}
+	t.Cleanup(func() {
+		if assoc.State() == Sta6 {
+			releaseStoreAssociation(t, assoc)
+		}
+	})
+	return assoc
+}
+
+func checkGetFileResult(
+	t *testing.T, assoc *Association, sink StoreHandler, wantStatus Status, wantCounts SubOperationCounts,
+) {
+	t.Helper()
+	query := dicom.NewDataSet()
+	query.SetString(dicom.TagStudyInstanceUID, "1.2.3")
+	var terminal Status
+	var seen bool
+	for status := range assoc.Get(t.Context(), query, QueryLevelStudy, sink) {
+		if !status.IsPending() {
+			terminal, seen = status, true
+		}
+	}
+	if err := assoc.LastError(); err != nil {
+		t.Fatalf("C-GET error type = %T, %v", err, err)
+	}
+	if !seen || terminal != wantStatus {
+		t.Fatalf("terminal status = %s (seen=%v), want %s", terminal, seen, wantStatus)
+	}
+	if got := assoc.SubOperationCounts(); got != wantCounts {
+		t.Errorf("final sub-operation counts = %+v, want %+v", got, wantCounts)
+	}
+}
 
 // TestValidateGetContext is the regression for the C-GET negotiation guard (the symmetry with
 // validateMoveContext): a C-GET must arrive on a context whose negotiated abstract syntax is a

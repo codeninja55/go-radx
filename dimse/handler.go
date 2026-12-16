@@ -99,6 +99,12 @@ type GetHandler interface {
 	Get(ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo) iter.Seq2[Status, *dicom.DataSet]
 }
 
+// GetFileHandler answers a C-GET with Part 10 files so the runtime can use each file's
+// declared transfer syntax. It takes precedence when a handler implements both interfaces.
+type GetFileHandler interface {
+	GetFile(ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo) iter.Seq2[Status, *dicom.File]
+}
+
 // Handler answers inbound DIMSE-C operations dispatched by the SCP. An intervention operation is
 // answered with a typed Status, so a handler cannot forget to answer (PRD §8.2). It is the union
 // of the per-service capabilities; an SCP that supports only some services implements the narrower

@@ -261,13 +261,16 @@ type Server struct {
 // acceptable transfer syntaxes) the Server negotiates as acceptor; a proposed context outside this
 // set is rejected at negotiation. Options configure capacity and the AE-title policy.
 //
-// h MUST implement at least one of EchoHandler / StoreHandler. It is typed as any so a
+// h must implement at least one handler interface supported by the dispatcher. It is typed as any so a
 // service-specific SCP can implement only the narrower capability it offers (interface segregation,
 // PRD §8.2) without dummy methods: a store-only SCP implements StoreHandler alone, an echo-only SCP
-// EchoHandler alone, and a full SCP both (the Handler union). The dispatcher type-asserts the
+// EchoHandler alone. The dispatcher type-asserts the
 // capability per inbound operation; an operation whose capability h does not implement is refused
-// with StatusSOPClassNotSupported (a peer-visible RSP), never a panic. A handler implementing
-// neither capability is a configuration error: every inbound operation it could be sent is refused.
+// with StatusSOPClassNotSupported (a peer-visible RSP), never a panic. A handler that implements
+// none of the supported handler interfaces is a configuration error. Every inbound operation
+// is then refused. A handler implementing GetFileHandler alone can serve
+// C-GET when the supported contexts include a GET model. Set WithGetStorageRoles for the Storage
+// SOP Classes the server sends as C-GET sub-operations.
 func NewServer(ae *AE, supported []PresentationContext, h any, opts ...ServerOption) *Server {
 	cfg := serverConfig{maxAssociations: defaultMaxAssociations}
 	for _, opt := range opts {
