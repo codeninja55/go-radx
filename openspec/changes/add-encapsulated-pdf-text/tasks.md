@@ -8,8 +8,7 @@
 - [ ] 1.3 Test: length element larger, much smaller, two values, less one with a last byte that is not NULL, and an odd
   stored length. Then add the "disagrees" state.
 - [ ] 1.4 Test: document absent, deferred value whose load fails, and a value of undefined length. Then return
-  `*ValueError` with no document bytes
-  in its text.
+  `*ValueError` with no document bytes in its text.
 - [ ] 1.5 Test: a data set written after the call, and after a change of the returned bytes, equals one written before.
 - [ ] 1.6 Correct the comment in `dicom/encapsulated_document_test.go` that says the document needs no helper.
 - [ ] 1.7 Add a runnable example for `EncapsulatedDocument`.
@@ -21,15 +20,14 @@
   with the page result.
 - [ ] 2.3 Test: one NULL byte after the document, and the engine name in the result.
 - [ ] 2.4 Test: page with only a drawing. Then add the "no text" status.
-- [ ] 2.5 Test: character that the engine cannot decode, and control character. Then add U+FFFD, the count and the
-  "partial" status.
-- [ ] 2.6 Test: a PDF whose second page cannot be read. Then add the "unreadable" status.
-- [ ] 2.7 Test: empty input, input that is not a PDF, PDF cut where it cannot be read. Then add `ErrNotPDF`.
+- [ ] 2.5 Test: control character, U+FFFD from the engine, and a page with text and a warning. Then add the count and
+  the "partial" status.
+- [ ] 2.6 Test: a PDF whose second page gives a warning and no text. Then add the "unreadable" status.
+- [ ] 2.7 Test: empty input, input that is not a PDF, PDF cut before its first object ends. Then add `ErrNotPDF`.
 - [ ] 2.8 Test: owner password only, user password with none, correct and wrong password. Then add
   `ErrPasswordRequired`, `ErrWrongPassword` and the password option.
 - [ ] 2.9 Test: size limit, page limit, text limit, time limit, content that inflates, and a good PDF after a limit
-  error. Then add the limits and
-  `ErrLimitExceeded`.
+  error. Then add the limits and `ErrLimitExceeded`.
 - [ ] 2.10 Test: context done before the call, and a good PDF after a context error.
 - [ ] 2.11 Test: an error for a damaged document holds no document text.
 - [ ] 2.12 Test: calls from two goroutines, and a call after close. Then add `ErrClosed` and `ErrEngine`.
@@ -45,6 +43,7 @@
 - [ ] 3.4 State the engine, its version and its licence notices in the module documentation.
 - [ ] 3.5 Add the corpus comparison as a script that a maintainer runs before a version change of the engine.
 - [ ] 3.6 Run a GoReleaser snapshot with a `pdftext/` tag on the commit and record the result.
+- [ ] 3.7 Check that the package list of `pdftext` holds no `net` package and no `os/exec`.
 
 ## 4. Documentation
 

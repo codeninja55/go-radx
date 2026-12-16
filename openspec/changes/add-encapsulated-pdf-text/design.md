@@ -70,8 +70,8 @@ Facts about the PDFium build that the first version of this design did not have:
   cannot be opened. This was run.
 - An open upstream issue reports memory growth to a 1,536 MiB limit on a PDF of 447 pages with an older version.
 
-Not checked: AES-256 encryption, real clinical PDFs, a user password with the correct password, and Linux on amd64.
-Linux on arm64 gave the same memory figures for PDFium as macOS.
+Not checked: AES-256 encryption, real clinical PDFs, and Linux on amd64. A user password with the correct password
+was checked for `giraffesyo/pdf` with an RC4 file. Linux on arm64 gave the same memory figures for PDFium as macOS.
 
 ## Goals / Non-Goals
 
@@ -91,27 +91,25 @@ Non-Goals:
 
 ## Decisions
 
-Decisions 1 to 7 match the open questions of the proposal. Each one is a recommendation until the maintainer confirms
-it.
+Decisions 1 to 7 match the open questions of the proposal. The maintainer decided decision 1. Each other one is a
+recommendation until the maintainer confirms it.
 
-### 1. The engine is open: two finalists
+### 1. The engine is `giraffesyo/pdf`
 
-The API in decision 8 hides the engine, so this decision can change later without a change for callers.
+The maintainer decided this. The API in decision 8 hides the engine, so the decision can change later without a
+change for callers.
 
 `giraffesyo/pdf` is the better fit on the measurements: closest to the reference, 10 MiB with no document, limits and
-cancellation in the library, source that can be read and pinned. Its risks are its age (five months), one author,
-few users, the Go 1.27.3 minimum, and glyphs that it drops with no count.
+cancellation in the library, source that can be read and pinned. `govulncheck` reports no vulnerability for the module
+alone, and the package imports no network package and does not start a process. Its risks are its age (five months),
+one author, few users, the Go 1.27.3 minimum, and glyphs that it drops with no count.
 
-`go-pdfium` has the engine with the longest history. Its risks are the 340 MiB for each engine, a binary build that
-cannot be reproduced or scanned, one author, a flag that is not reliable, and control characters in the text.
+Two conditions come with the decision. First, the documentation states that a page with the status "no text" can
+hold glyphs that the engine dropped (decision 4). Second, the corpus comparison of this section becomes a script in
+the repository, so a version change of the engine is measured.
 
-Recommendation: `giraffesyo/pdf`, with two conditions. First, the module finds a way to report dropped glyphs, or the
-documentation states that a page with the status "no text" can hold glyphs that the engine dropped. Second, the
-corpus comparison of this section becomes a script in the repository, so a version change of the engine is measured.
-Confidence: moderate to low, because the evidence is test files and not clinical documents.
-
-Alternative: `go-pdfium`. Select it if engine history weighs more than footprint and build provenance. It then needs
-the sandbox settings above as fixed settings of the module.
+Alternative: `go-pdfium`. Rejected for the first version: 340 MiB for each engine, a binary build that cannot be
+reproduced or scanned, a flag that is not reliable, and control characters in the text.
 
 Alternative: both engines behind one option. Rejected for the first version: two engines double the test surface.
 
@@ -129,8 +127,8 @@ text, err := extractor.Extract(ctx, bytes.NewReader(doc.Bytes), int64(len(doc.By
 The first tag is `pdftext/v0.1.0`. The module has its own version line, and `docs/development/versioning.md` gets the
 rule.
 
-Alternative: a package in the root module. Rejected: every user of the root module would get `wazero` and a newer
-`x/text` and `x/sys` in the module graph.
+Alternative: a package in the root module. Rejected: every user of the root module would get the engine in the module
+graph and the Go 1.27.3 minimum of the engine.
 
 ### 3. The module stays out of `go.work`
 
@@ -139,15 +137,25 @@ workspace, the root CI job that builds through the workspace would use the depen
 gets its own CI job with `GOWORK=off`. This differs from `cmd/radx`, which is in the workspace. The module states its
 own `go` directive, and its CI job builds with that minimum version.
 
-### 4. A character that the engine cannot decode is not guessed
+### 4. A problem that the engine reports is shown on the page
 
-The page text never holds a character that the engine marks as not decodable. Where the engine reports such
-characters, the page text holds U+FFFD in their place, the page reports the count, and the status is "partial". Where
-the engine drops them with no report, the documentation states it. Control characters other than LF and TAB are
-removed from the text and counted in the same way.
+The engine drops a glyph that it cannot decode. It gives no count. For some causes it reports a warning for the page,
+and for others it reports nothing. The module does not guess a character, and it shows what the engine reports:
+
+- A page with text and no warning has the status "text".
+- A page with text and a warning has the status "partial".
+- A page with no text and a warning has the status "unreadable".
+- A page with no text and no warning has the status "no text". The page can be a scan, a blank page, a page whose
+  text is drawn as outlines, or a page whose glyphs the engine dropped with no report. The documentation states this.
+
+The module removes control characters other than LF and TAB from the page text. It counts them, together with each
+U+FFFD that the engine returned, in `UnmappedChars`. A count above zero gives the status "partial".
 
 The status "text" means that the engine reported no problem. It does not prove that the text equals the printed page:
 a PDF with a wrong Unicode map gives wrong text with no signal in every engine.
+
+A warning that a limit of the engine was reached is not a page status. It is `ErrLimitExceeded` for the call
+(decision 8), so a caller never gets part of a document as if it were all of it.
 
 ### 5. The accessor trims only a verified pad byte
 
@@ -174,12 +182,14 @@ allocation of the document size, which the documentation states. The method does
 ### 6. A user password is an option of one call
 
 `Extract` accepts an option that gives the password. A PDF that needs a user password returns `ErrPasswordRequired`
-when no password is given and `ErrWrongPassword` when the given one does not open it. A PDF that has an owner password
-only needs no option. The password is not stored and is not put in an error.
+when no password is given and `ErrWrongPassword` when the given one does not open it. The engine has one error for
+the two cases, so the module selects the error from the presence of the option. A PDF that has an owner password only
+needs no option. The password is not stored and is not put in an error.
 
 ### 7. Line ends are LF
 
-The engine separates lines with CR LF. The module replaces each CR LF with LF. It makes no other change to the text.
+The engine separates lines with LF. The module replaces a CR LF or a lone CR with LF, so a caller sees one line end.
+It makes no other change to the line structure.
 
 ### 8. The API
 
@@ -213,35 +223,42 @@ Limits, each with a default and an option:
 | Pages | 2,000 |
 | Extracted text of one document | 16 MiB |
 | Time of one call, when the context has no earlier deadline | 60 s |
-| Engine memory (`go-pdfium` only) | 512 MiB |
 
 The errors are `ErrNotPDF`, `ErrPasswordRequired`, `ErrWrongPassword`, `ErrLimitExceeded`, `ErrEngine` and
 `ErrClosed`, matched with `errors.Is`. `ErrEngine` is a failure of the engine that is not one of the others.
 
-An `Extractor` is safe for concurrent use. The text covers the page content. Text of annotations and form fields is
-not extracted in the first version, and text that a viewer does not show (invisible or clipped) can be in the result.
-The documentation states both.
+The engine has its own limits for the decoded size of a stream and for the operators and glyphs of a page. The module
+keeps the defaults of the engine. When the engine reports that one of them was reached, the call returns
+`ErrLimitExceeded`.
 
-### 9. Cancellation and restart
+An `Extractor` is safe for concurrent use. It extracts the pages of one document one after the other, so the memory of
+a call does not grow with the number of processors. The text covers the page content and the text that annotations
+paint on the page, such as a filled form field, as a viewer shows it. Text that a viewer does not show (invisible or
+clipped) can be in the result. The documentation states both.
 
-With `giraffesyo/pdf`, the context of `Extract` stops the call and nothing else is needed.
+### 9. Cancellation
 
-With `go-pdfium`, the only way to stop the engine during a parse is to close the WebAssembly module. The rules are then:
+The context of `Extract` stops the call. The engine checks it between pages and during the work of a page. The
+`Extractor` holds no state of a document, so a call after an error or a cancelled call needs no restart. `Close`
+waits for no engine. It marks the `Extractor` as closed, and a later call returns `ErrClosed`.
 
-- A call that waits for the engine returns when its context ends.
-- When a context ends during a parse, the `Extractor` closes the engine and returns the context error.
-- The next call starts a new engine. The start does not use the context of that call, so a short deadline cannot
-  prevent it. If the start fails, the call returns `ErrEngine` and the call after it tries again.
-- After each engine error, also a memory limit, the `Extractor` starts a new engine. Documents of two patients then
-  never share an engine that failed.
-- `Close` waits for a running call.
+### 9a. A cut PDF can read as pages with no text
+
+When a PDF is cut, the engine searches the bytes for objects. If it finds the page tree and not the page content, it
+returns the pages with no text and no warning. This was run: the first half of a two-page file gave two empty pages.
+The module then reports "no text", which is wrong for a caller that reads it as "a scan".
+
+Recommendation: the result of a document gets a field that is true when the bytes do not end with the `%%EOF` marker
+that ISO 32000 requires (trailing NULL bytes and white space ignored). The module does not make this an error, because
+readers accept such files and a file with bytes after the marker is common. This is open question 8. Until the
+maintainer decides, the module has no such field and the documentation states the behaviour.
 
 ### 10. Tests build their PDF files
 
 Each test builds its PDF in memory from a small writer in the test code. The repository gets no binary PDF and no font
-file. An encrypted file needs an RC4 writer of about 60 lines in the test code. The test for a deadline uses a
-generated page with a known large operator count and a deadline of zero, so it does not depend on timing. The test for
-a truncated file uses a generated file whose first half is known to be unreadable.
+file. An encrypted file needs an RC4 writer of about 60 lines in the test code. The test for a time limit uses the
+smallest limit, so it does not depend on timing. The test for a cut file uses a generated file that is cut before its
+first object ends.
 
 ## Risks / Trade-offs
 
@@ -249,8 +266,7 @@ a truncated file uses a generated file whose first half is known to be unreadabl
   run it on de-identified clinical PDFs when a caller can supply them.
 - [One author for each finalist] → Pin the version. The API hides the engine, so a replacement does not change callers.
 - [`giraffesyo/pdf` drops glyphs with no count] → Decision 4. Ask the upstream project for a count.
-- [`go-pdfium`: 340 MiB for each engine, and a binary build with no provenance] → Decision 1 names both as reasons
-  against it.
+- [A cut PDF can read as pages with no text] → Decision 9a and open question 8.
 - [Reading order is heuristic] → Document it. Do not claim that the text has the order of the printed page.
 - [A second version line and a higher minimum Go for one module] → The versioning document gets the rule.
 - [AES-256 is not checked] → Add a test when a generator is available.

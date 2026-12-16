@@ -20,7 +20,7 @@ version of the engine.
 
 #### Scenario: One page cannot be read
 
-- **WHEN** a PDF opens and the content of its second page cannot be read
+- **WHEN** a PDF opens and the engine reports a warning and no text for its second page
 - **THEN** the result holds the text of the other pages
 - **AND** the second page has the status "unreadable"
 
@@ -47,20 +47,20 @@ version of the engine.
 
 ### Requirement: A page without text is reported
 
-The module SHALL report the status "no text" for a page that has no text, for example a page that is one scanned image.
-It SHALL NOT run character recognition.
+The module SHALL report the status "no text" for a page for which the engine returns no text and no warning, for
+example a page that is one scanned image. It SHALL NOT run character recognition.
 
 #### Scenario: Page holds only a drawing
 
 - **WHEN** a page holds a filled shape and no text
 - **THEN** the page text is empty and the status is "no text"
 
-### Requirement: A character that cannot be decoded is not guessed
+### Requirement: A problem that the engine reports is shown on the page
 
-The module SHALL NOT return a character that the engine marks as not decodable. Where the engine reports such
-characters, the module SHALL put U+FFFD in their place, the page result SHALL hold their count, and the page status
-SHALL be "partial". The module SHALL remove control characters other than LF and TAB from the text and count them in the
-same way.
+The module SHALL NOT guess a character. A page that has text and a warning of the engine SHALL have the status
+"partial". The module SHALL remove control characters other than LF and TAB from the page text. The page result SHALL
+hold the count of removed characters plus the U+FFFD characters that the engine returned, and a count above zero SHALL
+give the status "partial".
 
 #### Scenario: Engine returns a control character
 
@@ -68,15 +68,21 @@ same way.
 - **THEN** the page text does not hold it
 - **AND** the page reports a count of 1 and the status "partial"
 
-#### Scenario: Font has no Unicode map
+#### Scenario: Engine returns U+FFFD
 
-- **WHEN** the text of a page uses a font whose characters have no Unicode mapping
-- **THEN** each of those characters is U+FFFD in the page text
-- **AND** the page reports their count and the status "partial"
+- **WHEN** the Unicode map of a font maps a character to U+FFFD
+- **THEN** the page text holds U+FFFD
+- **AND** the page reports a count of 1 and the status "partial"
 
-#### Scenario: All characters have a mapping
+#### Scenario: Engine reports a warning for a page with text
 
-- **WHEN** each character of a page has a Unicode mapping
+- **WHEN** a page has one content part that the engine reads and one that it cannot decode
+- **THEN** the page text holds the text of the first part
+- **AND** the page has the status "partial"
+
+#### Scenario: Engine reports no problem
+
+- **WHEN** the engine reports no warning for a page and the text holds no removed character
 - **THEN** the count is 0 and the status is "text"
 
 ### Requirement: Input that is not a readable PDF is a typed error
@@ -103,8 +109,7 @@ panic.
 
 The module SHALL read a PDF that has an owner password and no user password. For a PDF that has a user password, the
 module SHALL return an error that matches `ErrPasswordRequired` when the caller gives none, and an error that matches
-`ErrWrongPassword` when the given password does not open it. The
-password SHALL NOT appear in an error.
+`ErrWrongPassword` when the given password does not open it. The password SHALL NOT appear in an error.
 
 #### Scenario: Owner password only
 
@@ -132,8 +137,7 @@ password SHALL NOT appear in an error.
 The module SHALL enforce a largest document size, a largest page count, a largest size of the extracted text of one
 document, and a largest time of one call. Each limit SHALL have a default and an option. The time limit SHALL apply when
 the context of the call has no earlier deadline. When a document exceeds a limit, the module SHALL return an error that
-matches
-`ErrLimitExceeded`.
+matches `ErrLimitExceeded`. A limit of the engine that is reached SHALL give the same error.
 
 #### Scenario: Document is larger than the size limit
 
@@ -159,7 +163,7 @@ matches
 #### Scenario: Content inflates far past its stored size
 
 - **WHEN** a small PDF has content that inflates to 512 MiB
-- **THEN** the call returns an error that matches `ErrLimitExceeded`, or a page with the status "unreadable"
+- **THEN** the call returns an error that matches `ErrLimitExceeded`
 - **AND** the process uses less than 1 GiB for the call
 
 #### Scenario: Extractor is used after a limit error
@@ -193,14 +197,15 @@ The module SHALL NOT write a log. An error of the module SHALL NOT hold text or 
 
 ### Requirement: The module is independent of the root module
 
-The module SHALL NOT import a package of the root module. It SHALL build with cgo off. The engine SHALL NOT have access
-to the file system, the network or the standard streams of the process.
+The module SHALL NOT import a package of the root module. It SHALL build with cgo off. The packages that the module
+imports SHALL NOT include a network package or a package that starts a process.
 
 #### Scenario: Build without cgo and without the workspace
 
 - **WHEN** the module is built with `CGO_ENABLED=0` and `GOWORK=off`
 - **THEN** the build passes
 - **AND** the module graph does not hold the root module
+- **AND** the package list of the module holds no `net` package and no `os/exec`
 
 ### Requirement: An extractor is safe for concurrent use
 
