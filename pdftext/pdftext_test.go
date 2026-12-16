@@ -146,6 +146,9 @@ func TestExtractReportsDamageThatTheEngineReports(t *testing.T) {
 // the offset of the cross-reference table, and the end marker.
 var startxrefPattern = regexp.MustCompile(`startxref\n\d+\n%%EOF`)
 
+// bare returns pdf with no line end after its end marker, in new memory.
+func bare(pdf []byte) []byte { return bytes.Clone(bytes.TrimRight(pdf, "\r\n")) }
+
 // A cut PDF can open: the engine rebuilds the cross-reference table with no
 // report. The end marker is the one sign that is left.
 func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
@@ -155,13 +158,16 @@ func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
 		"cut before the cross-reference table":  whole[:bytes.Index(whole, []byte("\nxref"))],
 		"end marker before the last 1024 bytes": append(reportPDF(), bytes.Repeat([]byte{' '}, 1024)...),
 		"marker text inside a comment":          bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n% no %%EOF here"), 1),
-		"marker text inside a word":             bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n%%EOFX"), 1),
 		"no startxref before the marker":        startxrefPattern.ReplaceAll(whole, []byte("\n%%EOF")),
 		"no number after startxref":             startxrefPattern.ReplaceAll(whole, []byte("startxref\n%%EOF")),
 		"a number and no startxref":             startxrefPattern.ReplaceAll(whole, []byte("123\n%%EOF")),
-		"no space before the marker":            startxrefPattern.ReplaceAll(whole, []byte("startxref\n123%%EOF")),
-		"no space after startxref":              startxrefPattern.ReplaceAll(whole, []byte("startxref123\n%%EOF")),
-		"text between number and marker":        startxrefPattern.ReplaceAll(whole, []byte("startxref\n123\nx\n%%EOF")),
+		"startxref inside a longer word":        startxrefPattern.ReplaceAll(whole, []byte("notstartxref\n123\n%%EOF")),
+		"startxref inside a comment":            startxrefPattern.ReplaceAll(whole, []byte("% note startxref 123 %%EOF")),
+		"startxref before the bytes that are read": append(startxrefPattern.ReplaceAll(bare(whole),
+			[]byte("startxref\n123"+strings.Repeat(" ", 80)+"\n%%EOF")), bytes.Repeat([]byte{' '}, 1019)...),
+		"no space before the marker":     startxrefPattern.ReplaceAll(whole, []byte("startxref\n123%%EOF")),
+		"no space after startxref":       startxrefPattern.ReplaceAll(whole, []byte("startxref123\n%%EOF")),
+		"text between number and marker": startxrefPattern.ReplaceAll(whole, []byte("startxref\n123\nx\n%%EOF")),
 	}
 	bare := bytes.TrimRight(whole, "\r\n")
 	tests["1020 bytes after the end marker"] = append(bare[:len(bare):len(bare)], bytes.Repeat([]byte{' '}, 1020)...)
@@ -196,6 +202,21 @@ func TestExtractReportsDamageWhenTheSizeIsLargerThanTheData(t *testing.T) {
 	}
 }
 
+// The bytes that the module reads can begin at the startxref keyword. The line
+// start before the keyword is then not known, so the end is not proven.
+func TestExtractReportsDamageWhenTheReadBeginsAtStartxref(t *testing.T) {
+	pdf := startxrefPattern.ReplaceAll(bare(reportPDF()), []byte("startxref"+strings.Repeat(" ", 60)+"123\n%%EOF"))
+	keyword := bytes.Index(pdf, []byte("startxref"))
+	pdf = append(pdf, bytes.Repeat([]byte{' '}, keyword+endMarkerRead-len(pdf))...)
+
+	doc := extract(t, newExtractor(t), pdf)
+
+	requireReport(t, doc)
+	if !doc.Damaged {
+		t.Error("Damaged is false for a document whose startxref line start is not read")
+	}
+}
+
 func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
 	tests := map[string][]byte{
 		"one NULL byte":                  append(reportPDF(), 0x00),
@@ -204,9 +225,14 @@ func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
 		"CR LF line ends in the trailer": startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref\r\n123\r\n%%EOF")),
 		"spaces in the trailer":          startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref  123 \n%%EOF")),
 		"the trailer on one line":        startxrefPattern.ReplaceAll(reportPDF(), []byte("startxref 123 %%EOF")),
-		"a CR before and a tab after":    bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\r%%EOF\t"), 1),
-		"a form feed after":              bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF\f"), 1),
-		"a space after":                  bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF "), 1),
+		"CR line ends in the trailer": bytes.Replace(startxrefPattern.ReplaceAll(reportPDF(),
+			[]byte("startxref\r123\r%%EOF")), []byte("\nstartxref"), []byte("\rstartxref"), 1),
+		"a DOS end-of-file byte":      append(bare(reportPDF()), 0x1A),
+		"other bytes with no space":   append(bare(reportPDF()), "signature data"...),
+		"the marker two times":        append(bare(reportPDF()), "%%EOF"...),
+		"a CR before and a tab after": bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\r%%EOF\t"), 1),
+		"a form feed after":           bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF\f"), 1),
+		"a space after":               bytes.Replace(reportPDF(), []byte("\n%%EOF\n"), []byte("\n%%EOF "), 1),
 		"1019 bytes after the end marker": append(
 			bytes.TrimRight(reportPDF(), "\r\n"), bytes.Repeat([]byte{' '}, 1019)...),
 		"a line end":             append(reportPDF(), '\r', '\n'),
@@ -577,6 +603,37 @@ func TestExtractReturnsNoDocumentWhenTheContextEndedBeforeTheResult(t *testing.T
 	if !errors.Is(err, context.Canceled) || doc != nil {
 		t.Errorf("document %v and error %v, want no document and context.Canceled", doc, err)
 	}
+}
+
+// A reader has no context, so a read can block. The module does not start the read
+// of the end of the document for a call whose context ended.
+func TestExtractDoesNotReadTheEndAfterTheContextEnded(t *testing.T) {
+	report := append(reportPDF(), bytes.Repeat([]byte{' '}, 500)...)
+	ctx := &lateContext{Context: t.Context()}
+	reader := &endReadReader{t: t, r: bytes.NewReader(report), size: int64(len(report)), ctx: ctx}
+
+	doc, err := newExtractor(t).Extract(ctx, reader, int64(len(report)))
+
+	if !errors.Is(err, context.Canceled) || doc != nil {
+		t.Errorf("document %v and error %v, want no document and context.Canceled", doc, err)
+	}
+}
+
+// endReadReader ends its context at the first read. It fails the test when the read
+// for the end marker comes after that.
+type endReadReader struct {
+	t    *testing.T
+	r    *bytes.Reader
+	size int64
+	ctx  *lateContext
+}
+
+func (r *endReadReader) ReadAt(p []byte, off int64) (int, error) {
+	if r.ctx.ended.Load() && len(p) == endMarkerRead && off == r.size-endMarkerRead {
+		r.t.Error("the end of the document was read after the context ended")
+	}
+	r.ctx.ended.Store(true)
+	return r.r.ReadAt(p, off)
 }
 
 // A deadline of the caller that is earlier than the time limit is the error of the
