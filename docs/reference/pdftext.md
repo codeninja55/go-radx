@@ -114,6 +114,8 @@ Each limit has a default and an option of `New`. A document that exceeds a limit
 The engine has its own limits for the operators and glyphs of one page and for the size of the page list. When the
 engine reaches one of them, the call returns `ErrLimitExceeded`. Two limits of the engine do not cut text, and the
 page then has the status `PagePartial`: more than 10,000 images on one page, and more than 255 problems on one page.
+After 255 problems the engine stops its list of problems for that page. A limit that the page reaches after that
+point is then not reported, so treat the text of such a page as incomplete.
 
 The stream limit bounds the memory of a call. The engine can use about 70 bytes of memory for each decoded byte of
 page content. With the default, the largest use that was measured is about 530 MiB, for a PDF of 14 KiB whose page
