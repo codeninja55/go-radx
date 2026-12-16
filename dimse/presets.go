@@ -1,6 +1,11 @@
 package dimse
 
-import "github.com/codeninja55/go-radx/dicom"
+import (
+	"fmt"
+	"slices"
+
+	"github.com/codeninja55/go-radx/dicom"
+)
 
 // verificationSOPClass is the Verification SOP Class UID (PS3.4 A.4), the abstract syntax
 // of a C-ECHO presentation context.
@@ -120,6 +125,61 @@ func VerificationContexts() []PresentationContext {
 // under the 128-context A-ASSOCIATE-RQ limit. A fresh slice is returned each call.
 func StorageContexts() []PresentationContext {
 	return contextsFor(validatedStorageSOPClasses)
+}
+
+// StorageSyntax identifies the SOP Class and transfer syntax for a dedicated presentation context.
+type StorageSyntax struct {
+	SOPClass       dicom.SOPClassUID
+	TransferSyntax dicom.TransferSyntax
+}
+
+// AddDedicatedContexts copies base and keeps its identifiers without checking them.
+// It appends one dedicated presentation context per distinct pair with an encapsulated
+// transfer syntax, in input order. Each added context proposes only that syntax.
+// It skips recognised non-encapsulated syntaxes. It returns a *ValidationError and no
+// contexts if a pair has an unrecognised or empty syntax or the result would exceed 128 contexts.
+func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([]PresentationContext, error) {
+	const maxContexts = 128
+	limitError := func() *ValidationError {
+		return &ValidationError{
+			Detail: fmt.Sprintf("an association can propose at most %d presentation contexts", maxContexts),
+		}
+	}
+	if len(base) > maxContexts {
+		return nil, limitError()
+	}
+
+	contexts := slices.Clone(base)
+	var usedIDs [256]bool
+	for i := range contexts {
+		pc := &contexts[i]
+		usedIDs[pc.ID] = true
+		pc.TransferSyntaxes = slices.Clone(pc.TransferSyntaxes)
+	}
+
+	seen := make(map[StorageSyntax]struct{})
+	nextID := 1
+	for _, pair := range pairs {
+		if !pair.TransferSyntax.IsRecognised() {
+			return nil, &ValidationError{Detail: "unrecognised declared transfer syntax"}
+		}
+		if !pair.TransferSyntax.IsEncapsulated() {
+			continue
+		}
+		if _, ok := seen[pair]; ok {
+			continue
+		}
+		if len(contexts) == maxContexts {
+			return nil, limitError()
+		}
+		for usedIDs[nextID] {
+			nextID += 2
+		}
+		contexts = append(contexts, NewPresentationContext(uint8(nextID), pair.SOPClass, pair.TransferSyntax))
+		seen[pair] = struct{}{}
+		nextID += 2
+	}
+	return contexts, nil
 }
 
 // QueryRetrieveContexts returns the six Patient Root and Study Root Query/Retrieve Information
