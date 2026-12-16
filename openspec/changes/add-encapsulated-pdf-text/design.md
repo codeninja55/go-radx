@@ -271,13 +271,17 @@ The maintainer decided open question 8: the module reports such a document as da
 last 1,024 bytes of the document do not hold the `%%EOF` marker that ISO 32000 requires. The module does not make
 this an error, because readers accept such files. The module searches the last 1,024 bytes and does not require the
 marker at the end, because bytes after the marker are common: a DICOM pad byte, a line end, the data of a signing
-tool. The search is one read of the reader of the caller.
+tool. The marker counts only at the start of a line, with a line end, white space, a NULL byte or the end of the
+document after it. The same text in a comment or in page content is not the marker. Each of the 1,126 corpus files
+that hold a marker holds it in this form. The search is one read of the reader of the caller, and the checks of the
+context and of the time limit come after it.
 
 The rule has two limits. A document that was saved more than once holds more than one marker, so a cut within 1,024
 bytes after an earlier marker is not reported. A complete document with more than 1,024 bytes after its marker is
 reported as damaged. On the 1,132 files of the corpus the rule reports 6 more documents, 12 in total, and changes no
 other count. Of the 6, 5 hold no marker, and 1 holds its marker 11,195 bytes before its end. A file from Ghostscript
-that was cut at its half reads as two pages with no text, and the rule reports it.
+that was cut at its half reads as two pages with no text, and the rule reports it. The rule is a sign and not a
+defence: a producer that wants to hide a cut can add the marker.
 
 ### 10. Tests build their PDF files
 
