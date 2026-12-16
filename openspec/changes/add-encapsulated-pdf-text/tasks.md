@@ -33,8 +33,8 @@
 - [x] 2.12 Test: calls from two goroutines, and a call after close. Then add `ErrClosed` and `ErrEngine`.
 - [x] 2.13 Dropped: Add a runnable example that joins `EncapsulatedDocument` and `Extract`, in a place that does not
   make the module import the root module. The example needs a third module, and the reference page has the example.
-- [x] 2.14 Test: a PDF with no end marker in its last 1,024 bytes is damaged, and bytes after the marker are
-  accepted. Then add the check.
+- [x] 2.14 Test: a PDF whose last 1,024 bytes do not hold `startxref`, a number and the end marker is damaged, and
+  bytes after the marker are accepted. Then add the check.
 
 ## 3. Build and release
 

@@ -24,9 +24,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   pages, extracted text, decoded stream size and time. The module is separate from the root module, so a user of the
   root module gets no new dependency. It needs Go 1.27.3. Its engine is `github.com/giraffesyo/pdf`. It does not run
   OCR. Its first tag will be `pdftext/v0.1.0`. (#183)
-- `pdftext`: `Document.Damaged` is also true when the last 1,024 bytes of a PDF hold no `%%EOF` marker at the start
-  of a line. A PDF that is cut can open with no report from the engine and read as pages with no text. Bytes after
-  the marker, such as the pad byte of a DICOM value, do not set the field. (#184)
+- `pdftext`: `Document.Damaged` is also true when the last 1,024 bytes of a PDF do not hold the end of a PDF: the
+  `startxref` keyword, a number and the `%%EOF` marker. A PDF that is cut can open with no report from the engine and
+  read as pages with no text. Bytes after the marker, such as the pad byte of a DICOM value, do not set the field.
+  (#184)
 
 ### Changed
 

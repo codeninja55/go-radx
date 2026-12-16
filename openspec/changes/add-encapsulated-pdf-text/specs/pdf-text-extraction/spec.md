@@ -12,7 +12,7 @@ and with a report of the pages and characters that have no reliable text.
 The module SHALL return one result for each page of a PDF, in page order. Each result SHALL hold the page number, the
 text of the page, and a page status. Lines SHALL be separated by LF. The result of a document SHALL hold the name and
 version of the engine, and SHALL tell if the document is damaged: the engine reported damage in its structure, or its
-last 1,024 bytes hold no `%%EOF` marker at the start of a line.
+last 1,024 bytes do not hold the `startxref` keyword, a number and the `%%EOF` marker, with white space between them.
 
 #### Scenario: Engine reports damage of the document
 
@@ -26,10 +26,20 @@ last 1,024 bytes hold no `%%EOF` marker at the start of a line.
 - **THEN** the result holds the text of each page
 - **AND** the result of the document is marked as damaged
 
-#### Scenario: Marker text is not at the start of a line
+#### Scenario: Marker text is not the end of a PDF
 
 - **WHEN** the last 1,024 bytes of a PDF hold the text `%%EOF` only inside a comment or inside a longer word
 - **THEN** the result of the document is marked as damaged
+
+#### Scenario: Marker has no startxref line before it
+
+- **WHEN** a PDF ends with the `%%EOF` marker and has no `startxref` keyword and number before the marker
+- **THEN** the result of the document is marked as damaged
+
+#### Scenario: Trailer is on one line
+
+- **WHEN** a PDF ends with `startxref`, a number and `%%EOF` on one line, with a space between them
+- **THEN** the result of the document is not marked as damaged
 
 #### Scenario: Context ends during the read of the end marker
 

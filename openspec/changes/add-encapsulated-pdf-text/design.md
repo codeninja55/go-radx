@@ -268,22 +268,26 @@ returns the pages with no text and no warning. This was run: the first half of a
 The module then reports "no text", which is wrong for a caller that reads it as "a scan".
 
 The maintainer decided open question 8: the module reports such a document as damaged. `Damaged` is true when the
-last 1,024 bytes of the document do not hold the `%%EOF` marker that ISO 32000 requires. The module does not make
+last 1,024 bytes of the document do not hold the end of a PDF as ISO 32000 defines it: the `startxref` keyword, the
+offset of the cross-reference table, and the `%%EOF` marker, with white space between them. The module does not make
 this an error, because readers accept such files. The module searches the last 1,024 bytes and does not require the
 marker at the end, because bytes after the marker are common: a DICOM pad byte, a line end, the data of a signing
-tool. The marker counts only at the start of a line, with a line end, white space, a NULL byte or the end of the
-document after it. The same text inside a comment or inside a longer word is not the marker. Each of the 1,126 corpus
-files that hold a marker holds it in this form. The search is one read of the reader of the caller, and the checks of
-the context and of the time limit come after it. When the reader holds fewer bytes than the size that the caller
-gave, the end of the document is not read, and the module reports the document as damaged.
+tool. After the marker comes white space or the end of the document. The marker text alone is not the end of a PDF: a
+comment, a longer word or a line of page content can hold it. The module reads 64 bytes before the window also, so the
+keyword and the offset before a marker at the window start are known. The search is one read of the reader of the
+caller, and the checks of the context and of the time limit come after it. When the reader holds fewer bytes than the
+size that the caller gave, the end of the document is not read, and the module reports the document as damaged.
 
-The rule has three limits. A document that was saved more than once holds more than one marker, so a cut within 1,024
-bytes after an earlier marker is not reported. A line that holds only `%%EOF` inside page content counts as the marker
-when it is in the last 1,024 bytes, because the module does not parse the trailer. A complete document with more than
-1,024 bytes after its marker is reported as damaged. On the 1,132 files of the corpus the rule reports 6 more
-documents, 12 in total, and changes no other count. Of the 6, 5 hold no marker, and 1 holds its marker 11,195 bytes
-before its end. A file from Ghostscript that was cut at its half reads as two pages with no text, and the rule reports
-it. The rule is a sign and not a defence: a producer that wants to hide a cut can add the marker.
+The rule has three limits. A document that was saved more than once holds more than one end, so a cut within 1,024
+bytes after an earlier end is not reported. A complete document with more than 1,024 bytes after its marker is
+reported as damaged. A document with a marker and no `startxref` line is reported as damaged. Such a document does not
+conform, and the engine reads it only because it rebuilds the cross-reference table.
+
+On the 1,132 files of the corpus the rule reports 8 more documents, 14 in total, and changes no other count. Of the 8,
+5 hold no marker, 2 hold a marker and no `startxref` line, and 1 holds its marker 11,195 bytes before its end. Each of
+the 1,123 other corpus files that hold a marker holds the full form. A file from Ghostscript that was cut at its half,
+and at three quarters, reads as two pages with no text, and the rule reports it. The rule is a sign and not a defence:
+a producer that wants to hide a cut can add the three lines.
 
 ### 10. Tests build their PDF files
 

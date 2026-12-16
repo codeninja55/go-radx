@@ -214,8 +214,8 @@ errors, and the resourceType registry. The `convert` package returns release-exp
   or a U+FFFD.
 - **Damaged document** (`Document.Damaged`) — a document for which the engine reported a problem in its structure
   and that the engine read in spite of it, or a document with no end marker. The engine does not report every repair.
-- **End marker** — the `%%EOF` line that ends a PDF. The text counts as the marker only at the start of a line. A
-  document with no end marker in its last 1,024 bytes is a damaged document.
+- **End marker** — the `%%EOF` line that ends a PDF. The text counts as the marker only after the `startxref`
+  keyword and a number. A document with no end marker in its last 1,024 bytes is a damaged document.
 
 ## Go-API canonical types (PRD §8.1)
 

@@ -85,10 +85,11 @@ U+FFFD in the text.
 `Damaged` is true in two cases:
 
 - The engine reports a problem in the structure of the document and reads the document in spite of it.
-- The last 1,024 bytes of the document hold no `%%EOF` marker at the start of a line. This is the sign of a
-  document that is cut. Bytes after the marker, such as the pad byte of a DICOM value, do not set the field. The
-  rule is a sign and not a proof: a document that was saved more than once holds more than one marker. The field is
-  also true when your reader holds fewer bytes than the size that you give.
+- The last 1,024 bytes of the document do not hold the end of a PDF: the `startxref` keyword, a number and the
+  `%%EOF` marker, with white space between them. This is the sign of a document that is cut. Bytes after the marker,
+  such as the pad byte of a DICOM value, do not set the field. The rule is a sign and not a proof: a document that was
+  saved more than once holds more than one end. The field is also true when your reader holds fewer bytes than the
+  size that you give.
 
 The engine does not report every repair: it rebuilds a missing or wrong cross-reference table with no report. A
 false value does not prove that the document is intact.
@@ -183,7 +184,7 @@ GOWORK=off go run ./cmd/corpus-compare <directory>
 ```
 
 The command prints counts only. It compares the text with Poppler `pdftotext` when that program is installed. The
-baseline for v0.10.0 on the 1,132 files of the pdf.js test set (commit `79cabe3`) is: 19 files failed, 12 documents
+baseline for v0.10.0 on the 1,132 files of the pdf.js test set (commit `79cabe3`) is: 19 files failed, 14 documents
 with reported damage, 1,481 pages with text, 32 partial, 448 with no text, 35 unreadable, and a mean word agreement
 of 0.888 on 147 files.
 
