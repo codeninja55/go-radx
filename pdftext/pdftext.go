@@ -19,6 +19,7 @@
 package pdftext
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -148,9 +149,12 @@ type Document struct {
 	// Engine is the name and version of the engine, for an audit record.
 	Engine string
 	// Damaged is true when the engine reported a problem in the structure of the
-	// document and read the document in spite of it. The engine does not report
-	// every repair: it rebuilds a missing or wrong cross-reference table with no
-	// report. A false value does not prove that the document is intact.
+	// document and read the document in spite of it, or when the last 1024 bytes
+	// of the document do not hold the end of a PDF: the startxref keyword, a
+	// number, and the %%EOF marker. A document that is cut does not hold it.
+	// The engine does not report every repair: it rebuilds a missing or wrong
+	// cross-reference table with no report. A false value does not prove that the
+	// document is intact.
 	Damaged bool
 }
 
@@ -285,17 +289,11 @@ func (e *Extractor) Extract(
 		result.Pages = append(result.Pages, page)
 		return nil
 	})
-	timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 	if err != nil {
+		timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 		return nil, mapError(ctx, err, source.err, timedOut, cfg.hasPassword)
 	}
-	// The engine can return a result after the context ended.
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if timedOut {
-		return nil, errTime
-	}
+	// A limit error comes first, as in mapError.
 	for _, w := range parsed.Warnings {
 		if w.Page != 0 {
 			continue
@@ -305,8 +303,94 @@ func (e *Extractor) Extract(
 		}
 		result.Damaged = true
 	}
+	// The engine can return a result after the context ended. The check comes
+	// before the read of the end of the document, which can block, and again after
+	// it, because the read is the last work of the call.
+	expired := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if time.Since(start) >= e.timeout {
+			return errTime
+		}
+		return nil
+	}
+	if err := expired(); err != nil {
+		return nil, err
+	}
+	ended, readErr := hasEndMarker(source, size)
+	if err := expired(); err != nil {
+		return nil, err
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	if !ended {
+		result.Damaged = true
+	}
 	return result, nil
 }
+
+// endMarkerWindow is the number of bytes at the end of a document in which a
+// reader looks for the end marker. Bytes after the marker are common: a DICOM pad
+// byte, a line end, the data of a signing tool.
+const endMarkerWindow = 1024
+
+// endMarkerLookback is the number of bytes before the window that the module
+// reads, so the startxref line and the offset before a marker at the start of the
+// window are known.
+const endMarkerLookback = 64
+
+var (
+	endMarker        = []byte("%%EOF")
+	startxrefKeyword = []byte("startxref")
+)
+
+// hasEndMarker tells if the last bytes of the document hold the end of a PDF. A
+// cut document does not hold it, and the engine can read such a document with no
+// report. A reader that holds fewer bytes than size leaves the end unread, so the
+// end is then not proven.
+func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
+	tail := make([]byte, min(size, endMarkerWindow+endMarkerLookback))
+	n, err := r.ReadAt(tail, size-int64(len(tail)))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return n == len(tail) && holdsEndMarker(tail), nil
+}
+
+// holdsEndMarker tells if the last endMarkerWindow bytes of tail hold the end
+// marker in the form that ends a PDF: the startxref keyword, the offset of the
+// cross-reference table, and the marker, with white space between them. The
+// marker text alone, in a comment or in page content, is not the end of a PDF.
+func holdsEndMarker(tail []byte) bool {
+	for at := max(0, len(tail)-endMarkerWindow); ; {
+		i := bytes.Index(tail[at:], endMarker)
+		if i < 0 {
+			return false
+		}
+		start := at + i
+		if endsWithStartxref(tail[:start]) {
+			return true
+		}
+		at = start + len(endMarker)
+	}
+}
+
+// endsWithStartxref tells if b ends with a line that starts with the startxref
+// keyword, then white space, a number, and white space. The keyword at the start
+// of a line is not part of a longer word or of a comment.
+func endsWithStartxref(b []byte) bool {
+	number := bytes.TrimRight(b, pdfSpace)
+	keyword := bytes.TrimRight(number, "0123456789")
+	before := bytes.TrimRight(keyword, pdfSpace)
+	line, found := bytes.CutSuffix(before, startxrefKeyword)
+	return found && len(number) < len(b) && len(keyword) < len(number) && len(before) < len(keyword) &&
+		len(line) > 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r')
+}
+
+// pdfSpace holds the white-space characters of ISO 32000.
+const pdfSpace = "\x00\t\n\f\r "
 
 // sourceReader keeps the first read error of the caller's reader, so the call can
 // return it and not report the document as unreadable.

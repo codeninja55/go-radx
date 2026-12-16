@@ -59,7 +59,7 @@ A document that still has its DICOM pad byte is read: one NULL byte after the PD
 type Document struct {
     Pages    []Page
     Engine   string // name and version of the engine, for an audit record
-    Damaged  bool   // the engine reported a problem in the document structure and read it in spite of it
+    Damaged  bool   // the engine reported a problem in the document structure, or the end marker is missing
 }
 
 type Page struct {
@@ -82,9 +82,17 @@ Each page has one status:
 `UnmappedChars` counts each control character other than LF and TAB that the module removed from the text, and each
 U+FFFD in the text.
 
-`Damaged` is true when the engine reports a problem in the structure of the document. The engine does not report
-every repair: it rebuilds a missing or wrong cross-reference table with no report. A false value does not prove that
-the document is intact.
+`Damaged` is true in two cases:
+
+- The engine reports a problem in the structure of the document and reads the document in spite of it.
+- The last 1,024 bytes of the document do not hold the end of a PDF: a line that starts with the `startxref` keyword,
+  then a number and the `%%EOF` marker, with white space between them. This is the sign of a document that is cut.
+  Bytes after the marker, such as the pad byte of a DICOM value, do not set the field. The rule is a sign and not a
+  proof: a document that was saved more than once holds more than one end. The field is also true when your reader
+  holds fewer bytes than the size that you give.
+
+The engine does not report every repair: it rebuilds a missing or wrong cross-reference table with no report. A
+false value does not prove that the document is intact.
 
 ## What a status does not tell you
 
@@ -94,7 +102,8 @@ the document is intact.
   outlines. It can also be a page whose characters the engine cannot decode: the engine drops such a character and,
   for some causes, reports nothing.
 - A PDF that is cut can read as pages with `PageNoText` when the engine still finds its page list and not its page
-  content.
+  content. `Document.Damaged` is then true, because the end marker is missing. Do not read `PageNoText` of a damaged
+  document as "a scan".
 
 The module does not run optical character recognition (OCR).
 
@@ -175,8 +184,9 @@ GOWORK=off go run ./cmd/corpus-compare <directory>
 ```
 
 The command prints counts only. It compares the text with Poppler `pdftotext` when that program is installed. The
-baseline for v0.10.0 on the 1,132 files of the pdf.js test set (commit `79cabe3`) is: 19 files failed, 1,481 pages
-with text, 32 partial, 448 with no text, 35 unreadable, and a mean word agreement of 0.888 on 147 files.
+baseline for v0.10.0 on the 1,132 files of the pdf.js test set (commit `79cabe3`) is: 19 files failed, 14 documents
+with reported damage, 1,481 pages with text, 32 partial, 448 with no text, 35 unreadable, and a mean word agreement
+of 0.888 on 147 files.
 
 ## Not verified
 

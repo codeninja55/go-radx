@@ -59,8 +59,8 @@ None.
 
 ## Open questions
 
-The maintainer decided question 1: the engine is `giraffesyo/pdf`. Questions 2 to 8 follow the recommendation in
-`design.md` until the maintainer confirms them.
+The maintainer decided question 1: the engine is `giraffesyo/pdf`. The maintainer merged the change with the
+recommendation of `design.md` for questions 2 to 7, and decided question 8: the module reports such a PDF as damaged.
 
 1. Decided. The PDF engine is `giraffesyo/pdf`.
 2. The module path `pdftext` and the tag `pdftext/v0.1.0`.
