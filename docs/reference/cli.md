@@ -244,7 +244,7 @@ radx store <path>... [flags]
       --timeout=5m           Operation timeout                  [env: RADX_TIMEOUT]
       --max-pdu=16382        Maximum PDU length in bytes (cap 131072) [env: RADX_MAX_PDU]
       --workers=4            Concurrent worker associations (1-128)
-      --transcode-to=""      Transcode to this transfer syntax before sending (default: send as stored)
+      --transcode-to=""      Decompress to this uncompressed transfer syntax before sending (default: send as stored)
       --continue-on-error    Keep processing after a failed object (final exit still non-zero)
 ```
 
@@ -256,15 +256,23 @@ Three behaviours diverge deliberately from the prototype. First, transcoding is 
 opt-in**: objects are sent as stored, matching `storescu`, and `--transcode-to` names the target transfer syntax rather
 than the prototype's silent default-on transcode to JPEG 2000 (RADX-011) — medical-image fidelity is not altered
 without an explicit instruction. The store transport encodes each dataset in the negotiated uncompressed transfer
-syntax, so the honourable targets are the four uncompressed syntaxes (decompress-before-send); an encapsulated or
-malformed `--transcode-to` target is a usage error, not a silent passthrough, and a compressed object sent without
-`--transcode-to` is a per-file failure naming the flag rather than a silent decompress. Decoding the compressed source
-needs a codec for its transfer syntax: RLE is always built in, the JPEG families need the optional CGo codec tags
+syntax when a `--transcode-to` target is given, so the honourable targets are the four uncompressed syntaxes
+(decompress-before-send); an encapsulated or malformed `--transcode-to` target is a usage error, not a silent
+passthrough. Decoding the compressed source needs a codec for its transfer syntax: RLE is always built in, the JPEG
+families need the optional CGo codec tags
 (per `conformance/dicom.md`); a missing decoder is a typed per-file failure.
 Second, any failed transfer makes the command exit non-zero; `--continue-on-error` changes only whether the batch stops,
 not the final status (RADX-003). Third, each worker owns its association lifecycle, so a reconnect replaces the worker's
 client cleanly rather than leaking the original (RADX-009). A study with files larger than the PDU is streamed in PDV
 fragments; there is no rate-limit window that turns a valid large object into a failure (RADX-010).
+
+By default, store reads the header of every file before it opens an association. It proposes a dedicated presentation
+context for each encapsulated transfer syntax and SOP Class pair. The peer must accept the declared transfer syntax to
+receive encapsulated pixel data. If the peer refuses it, store reports a per-file failure that names the transfer syntax
+and `--transcode-to`. Uncompressed files use an accepted uncompressed presentation context.
+
+A batch that needs more than 128 presentation contexts stops with exit code `2` before any send. Send fewer distinct
+compressed SOP Class and transfer syntax pairs in one batch, or pass `--transcode-to`.
 
 ### find / get / move — query and retrieve (C-FIND / C-GET / C-MOVE)
 
