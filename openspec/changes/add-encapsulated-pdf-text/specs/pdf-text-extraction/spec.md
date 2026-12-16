@@ -11,13 +11,25 @@ and with a report of the pages and characters that have no reliable text.
 
 The module SHALL return one result for each page of a PDF, in page order. Each result SHALL hold the page number, the
 text of the page, and a page status. Lines SHALL be separated by LF. The result of a document SHALL hold the name and
-version of the engine, and SHALL tell if the engine reported damage in the structure of the document.
+version of the engine, and SHALL tell if the document is damaged: the engine reported damage in its structure, or its
+last 1,024 bytes hold no `%%EOF` marker.
 
 #### Scenario: Engine reports damage of the document
 
 - **WHEN** an entry of the cross-reference table of a PDF is wrong and the engine reports that it rebuilt the table
 - **THEN** the result holds the text of each page
 - **AND** the result of the document is marked as damaged
+
+#### Scenario: End marker is missing
+
+- **WHEN** a PDF is cut before its `%%EOF` marker and the engine reads it with no report
+- **THEN** the result holds the text of each page
+- **AND** the result of the document is marked as damaged
+
+#### Scenario: Bytes follow the end marker
+
+- **WHEN** a PDF has one NULL byte, a line end, or 1,000 other bytes after its `%%EOF` marker
+- **THEN** the result of the document is not marked as damaged
 
 #### Scenario: Engine is named
 

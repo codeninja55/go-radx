@@ -213,7 +213,9 @@ errors, and the resourceType registry. The `convert` package returns release-exp
 - **Unmapped character** (`UnmappedChars`) — a character with no reliable Unicode value: a removed control character
   or a U+FFFD.
 - **Damaged document** (`Document.Damaged`) — a document for which the engine reported a problem in its structure
-  and that the engine read in spite of it. The engine does not report every repair.
+  and that the engine read in spite of it, or a document with no end marker. The engine does not report every repair.
+- **End marker** — the `%%EOF` line that ends a PDF. A document with no end marker in its last 1,024 bytes is a
+  damaged document.
 
 ## Go-API canonical types (PRD §8.1)
 

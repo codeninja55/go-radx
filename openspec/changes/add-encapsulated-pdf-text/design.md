@@ -204,7 +204,7 @@ func (e *Extractor) Close() error
 type Document struct {
 	Pages    []Page
 	Engine   string // name and version of the engine, for an audit record
-	Damaged  bool   // the engine reported a problem in the document structure and read the document
+	Damaged  bool   // the engine reported a problem in the document structure, or the end marker is missing
 }
 
 type Page struct {
@@ -216,9 +216,9 @@ type Page struct {
 ```
 
 `PageUnreadable` means that the document opened and this page gave a warning and no text. The other pages are still
-returned. `Damaged` is true when the engine reports a warning for the document and not for one page. The engine does
-not report every repair: it rebuilds a missing or wrong cross-reference table with no report. Two reviews showed
-this, so the field does not claim more.
+returned. `Damaged` is true when the engine reports a warning for the document and not for one page, and when the
+end marker is missing (decision 9a). The engine does not report every repair: it rebuilds a missing or wrong
+cross-reference table with no report. Two reviews showed this, so the field does not claim more.
 
 Limits, each with a default and an option:
 
@@ -267,10 +267,16 @@ When a PDF is cut, the engine searches the bytes for objects. If it finds the pa
 returns the pages with no text and no warning. This was run: the first half of a two-page file gave two empty pages.
 The module then reports "no text", which is wrong for a caller that reads it as "a scan".
 
-Recommendation: the result of a document gets a field that is true when the bytes do not end with the `%%EOF` marker
-that ISO 32000 requires (trailing NULL bytes and white space ignored). The module does not make this an error, because
-readers accept such files and a file with bytes after the marker is common. This is open question 8. Until the
-maintainer decides, the module has no such field and the documentation states the behaviour.
+The maintainer decided open question 8: the module reports such a document as damaged. `Damaged` is true when the
+last 1,024 bytes of the document do not hold the `%%EOF` marker that ISO 32000 requires. The module does not make
+this an error, because readers accept such files. The module searches the last 1,024 bytes and does not require the
+marker at the end, because bytes after the marker are common: a DICOM pad byte, a line end, the data of a signing
+tool. The search is one read of the reader of the caller.
+
+The rule has two limits. A document that was saved more than once holds more than one marker, so a cut within 1,024
+bytes after an earlier marker is not reported. A complete document with more than 1,024 bytes after its marker is
+reported as damaged. On the 1,132 files of the corpus the rule reports 6 more documents, 12 in total, and changes no
+other count.
 
 ### 10. Tests build their PDF files
 
@@ -293,7 +299,7 @@ generated file that is cut before its first object ends. The test for content th
   run it on de-identified clinical PDFs when a caller can supply them.
 - [One author for each finalist] → Pin the version. The API hides the engine, so a replacement does not change callers.
 - [`giraffesyo/pdf` drops glyphs with no count] → Decision 4. Ask the upstream project for a count.
-- [A cut PDF can read as pages with no text] → Decision 9a and open question 8.
+- [A cut PDF can read as pages with no text] → Decision 9a. The end marker is a sign and not a proof.
 - [Reading order is heuristic] → Document it. Do not claim that the text has the order of the printed page.
 - [A second version line and a higher minimum Go for one module] → The versioning document gets the rule.
 - [AES-256 is not checked] → Add a test when a generator is available.
@@ -304,9 +310,9 @@ Nothing to migrate. The method and the module are new.
 
 ## Open Questions
 
-- A runnable example that joins `EncapsulatedDocument` and `Extract` needs a module that requires the root module and
-  `pdftext`. The repository has no such module. The reference page has the example, and it was compiled and run
-  outside the repository. Task 2.13 stays open until the maintainer decides if a third module is worth it.
+None. The maintainer dropped task 2.13: a runnable example that joins `EncapsulatedDocument` and `Extract` needs a
+module that requires the root module and `pdftext`, and the repository has no such module. The reference page has the
+example, and it was compiled and run outside the repository.
 
 ## Results of checks
 

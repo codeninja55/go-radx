@@ -31,8 +31,10 @@
 - [x] 2.10 Test: context done before the call, and a good PDF after a context error.
 - [x] 2.11 Test: an error for a damaged document holds no document text.
 - [x] 2.12 Test: calls from two goroutines, and a call after close. Then add `ErrClosed` and `ErrEngine`.
-- [ ] 2.13 Add a runnable example that joins `EncapsulatedDocument` and `Extract`, in a place that does not make the
-  module import the root module.
+- [x] 2.13 Dropped: Add a runnable example that joins `EncapsulatedDocument` and `Extract`, in a place that does not
+  make the module import the root module. The example needs a third module, and the reference page has the example.
+- [x] 2.14 Test: a PDF with no end marker in its last 1,024 bytes is damaged, and bytes after the marker are
+  accepted. Then add the check.
 
 ## 3. Build and release
 
