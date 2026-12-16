@@ -85,13 +85,22 @@ func TestStoreNoMatchingContextTransmitsNothing(t *testing.T) {
 	ds := dicom.NewDataSet()
 	ds.SetString(dicom.NewTag(0x0008, 0x0016), "1.2.840.10008.5.1.4.1.1.2") // CT Image Storage
 	ds.SetString(dicom.NewTag(0x0008, 0x0018), "1.2.3.4.5")
+	ds.SetString(dicom.TagPatientName, "Synthetic^Sentinel")
 
 	_, err = assoc.Store(ctx, ds)
 	if err == nil {
 		t.Fatal("Store with no matching context returned nil error, want a typed error (fail-closed)")
 	}
-	if _, ok := errors.AsType[*AssociationError](err); !ok {
-		t.Errorf("Store error = %T, want *AssociationError", err)
+	assocErr, ok := errors.AsType[*AssociationError](err)
+	if !ok {
+		t.Fatalf("Store error = %T, want *AssociationError", err)
+	}
+	const sopClass = "1.2.840.10008.5.1.4.1.1.2"
+	if assocErr.Kind != AssociationNoAcceptedContext || assocErr.SOPClassUID != sopClass || assocErr.TransferSyntax != "" {
+		t.Error("Store error did not identify the missing SOP Class context with any uncompressed syntax")
+	}
+	if want := "dimse: association no accepted presentation context: SOP Class " + sopClass; assocErr.Error() != want {
+		t.Error("Store error text must contain only the kind and SOP Class UID")
 	}
 
 	// Release the association; the SCP then confirms it never received a P-DATA-TF.

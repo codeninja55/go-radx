@@ -20,6 +20,7 @@ var (
 
 // storeConfig holds the resolved StoreOptions.
 type storeConfig struct {
+	transferSyntax   dicom.TransferSyntax
 	priority         Priority
 	moveOriginatorAE AETitle
 	moveOriginatorID uint16
@@ -34,6 +35,12 @@ type StoreOption func(*storeConfig)
 // WithStorePriority sets the C-STORE operation priority (default medium).
 func WithStorePriority(p Priority) StoreOption {
 	return func(c *storeConfig) { c.priority = p }
+}
+
+// WithStoreTransferSyntax declares the transfer syntax of the data set. An empty syntax leaves
+// the data set without a declared transfer syntax.
+func WithStoreTransferSyntax(ts dicom.TransferSyntax) StoreOption {
+	return func(c *storeConfig) { c.transferSyntax = ts }
 }
 
 // WithStoreMessageID overrides the C-STORE-RQ Message ID. An everyday Store uses the fixed
@@ -60,15 +67,14 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 	}
 }
 
-// Store transmits one dataset via C-STORE (PS3.4 B.2). The presentation context is selected by the
-// dataset's SOP Class UID (0008,0016), and the dataset is encoded in that context's negotiated
-// transfer syntax; if no accepted context matches, Store returns a typed *AssociationError and
-// transmits NOTHING — it never reports success on work it did not do (PRD §9.2 fail-closed, the
-// rule the prototype's store violated). Selection is by SOP Class only: the dataset does not carry
-// its own transfer syntax, so transfer-syntax-faithful selection (to avoid transcoding compressed
-// data) is deferred to a later increment — see contextForStorage. A Failure-category status is
-// data the caller inspects with status.IsFailure(), not a Go error; the returned error reports a
-// transport, association, or protocol fault.
+// Store transmits one data set via C-STORE (PS3.4 B.2). WithStoreTransferSyntax declares its
+// transfer syntax. Encapsulated pixel data requires an accepted context for the SOP Class with
+// that exact syntax. Without pixel data, an encapsulated declaration prefers an exact context
+// and permits an uncompressed context as a fallback. An uncompressed or absent declaration
+// selects only an uncompressed context. Store encodes the data set in the selected syntax.
+// A missing context returns an *AssociationError of kind AssociationNoAcceptedContext before
+// any PDU is sent (PRD §9.2 fail-closed). A failure status is reported through status.IsFailure().
+// The Go error reports a validation, transport, association, or protocol fault.
 //
 // The returned Status is meaningful ONLY when the returned error is nil. On a non-nil error the
 // Status is unset (the Status{} zero value, whose code 0x0000 reports success) and must not be
@@ -97,7 +103,9 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	// wire I/O (PRD §9.2), mirroring the SOP Class check above.
 	sopInstance, ok := ds.GetString(tagSOPInstanceUID)
 	if !ok || sopInstance == "" {
-		return Status{}, &ValidationError{Detail: "dataset has no SOP Instance UID (0008,0018); a C-STORE-RQ requires it (Type 1)"}
+		return Status{}, &ValidationError{
+			Detail: "dataset has no SOP Instance UID (0008,0018); a C-STORE-RQ requires it (Type 1)",
+		}
 	}
 
 	cfg := storeConfig{priority: PriorityMedium}
@@ -105,14 +113,22 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 		opt(&cfg)
 	}
 
-	// Select the accepted context for this SOP Class. No match is fail-closed: return before any
-	// PDU is written (PRD §9.2).
-	pcID, ts, ok := a.contextForStorage(dicom.SOPClassUID(sopClass))
+	pixelData, hasPixelData := ds.Get(dicom.TagPixelData)
+	if err := validateStoreTransferSyntax(cfg.transferSyntax, pixelData, hasPixelData); err != nil {
+		return Status{}, err
+	}
+
+	// No matching context is fail-closed: return before any PDU is written (PRD §9.2).
+	pcID, ts, ok := a.contextForStorage(dicom.SOPClassUID(sopClass), cfg.transferSyntax, hasPixelData)
 	if !ok {
-		return Status{}, &AssociationError{
-			Kind:   AssociationNotEstablished,
-			Detail: "no accepted presentation context for SOP Class " + sopClass,
+		assocErr := &AssociationError{Kind: AssociationNoAcceptedContext}
+		if isEncapsulatedDeclaration(cfg.transferSyntax) {
+			assocErr.TransferSyntax = cfg.transferSyntax
 		}
+		if dicom.UID(sopClass).IsValid() {
+			assocErr.SOPClassUID = dicom.SOPClassUID(sopClass)
+		}
+		return Status{}, assocErr
 	}
 
 	conn := a.requestor.Conn()
@@ -164,29 +180,71 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	return NewStatus(rsp.Status, ServiceClassStorage), nil
 }
 
-// contextForStorage returns the accepted presentation context ID and its negotiated transfer
-// syntax for the given SOP Class, or false when none was accepted (so Store fails closed rather
-// than guessing a context). When several contexts were accepted for the same SOP Class the first
-// is chosen, matching the proposal order.
-//
-// Selection is by SOP Class ONLY. The dicom.DataSet does not carry its source transfer syntax (it
-// lives on the File Meta group, separate from the dataset), so this cannot yet prefer a context
-// whose accepted transfer syntax matches the dataset's own. The dataset is therefore encoded in the
-// chosen context's negotiated transfer syntax. Transfer-syntax-faithful selection — required to
-// send compressed pixel data as-is rather than transcoding (which would corrupt it) — is deferred
-// to a later increment.
-func (a *Association) contextForStorage(sopClass dicom.SOPClassUID) (uint8, dicom.TransferSyntax, bool) {
-	for _, pc := range a.accepted {
-		if pc.Result != ContextAccepted {
-			continue
-		}
-		if pc.AbstractSyntax != sopClass {
-			continue
-		}
-		if len(pc.TransferSyntaxes) == 0 {
-			continue
-		}
-		return pc.ID, pc.TransferSyntaxes[0], true
+func validateStoreTransferSyntax(declared dicom.TransferSyntax, pixelData dicom.Element, hasPixelData bool) error {
+	if declared != "" && !declared.IsRecognised() {
+		return &ValidationError{Detail: "unrecognised declared transfer syntax"}
 	}
-	return 0, "", false
+	if !hasPixelData {
+		return nil
+	}
+	encapsulatedSyntax := isEncapsulatedDeclaration(declared)
+	encapsulatedPixels := dicom.IsEncapsulatedValue(pixelData.Value)
+	switch {
+	case encapsulatedSyntax && !encapsulatedPixels:
+		return &ValidationError{Detail: "encapsulated declared transfer syntax cannot carry native pixel data"}
+	case !encapsulatedSyntax && encapsulatedPixels:
+		return &ValidationError{Detail: "encapsulated pixel data requires an encapsulated declared transfer syntax"}
+	default:
+		return nil
+	}
+}
+
+func isEncapsulatedDeclaration(declared dicom.TransferSyntax) bool {
+	return declared != "" && declared.IsEncapsulated()
+}
+
+// contextForStorage preserves proposal order when it selects among the accepted contexts.
+func (a *Association) contextForStorage(
+	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool,
+) (uint8, dicom.TransferSyntax, bool) {
+	candidates := make([]storageContext, 0, len(a.accepted))
+	for _, pc := range a.accepted {
+		if pc.Result != ContextAccepted || len(pc.TransferSyntaxes) == 0 {
+			continue
+		}
+		candidates = append(candidates, storageContext{
+			id:       pc.ID,
+			sopClass: pc.AbstractSyntax,
+			syntax:   pc.TransferSyntaxes[0],
+		})
+	}
+	return selectStorageContext(sopClass, declared, hasPixelData, candidates)
+}
+
+type storageContext struct {
+	id       uint8
+	sopClass dicom.SOPClassUID
+	syntax   dicom.TransferSyntax
+}
+
+func selectStorageContext(
+	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool, candidates []storageContext,
+) (uint8, dicom.TransferSyntax, bool) {
+	preferExact := isEncapsulatedDeclaration(declared)
+	allowUncompressed := !preferExact || !hasPixelData
+	var uncompressed storageContext
+	var foundUncompressed bool
+	for _, candidate := range candidates {
+		if candidate.sopClass != sopClass {
+			continue
+		}
+		if preferExact && candidate.syntax == declared {
+			return candidate.id, candidate.syntax, true
+		}
+		if allowUncompressed && !foundUncompressed && !candidate.syntax.IsEncapsulated() {
+			uncompressed = candidate
+			foundUncompressed = true
+		}
+	}
+	return uncompressed.id, uncompressed.syntax, foundUncompressed
 }
