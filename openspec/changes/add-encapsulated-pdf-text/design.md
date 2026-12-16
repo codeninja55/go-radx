@@ -276,7 +276,8 @@ tool. The search is one read of the reader of the caller.
 The rule has two limits. A document that was saved more than once holds more than one marker, so a cut within 1,024
 bytes after an earlier marker is not reported. A complete document with more than 1,024 bytes after its marker is
 reported as damaged. On the 1,132 files of the corpus the rule reports 6 more documents, 12 in total, and changes no
-other count.
+other count. Of the 6, 5 hold no marker, and 1 holds its marker 11,195 bytes before its end. A file from Ghostscript
+that was cut at its half reads as two pages with no text, and the rule reports it.
 
 ### 10. Tests build their PDF files
 
