@@ -18,17 +18,17 @@ legacy codebase (`legacy-main`) and are not continued here.
   proves it: the stored length is even, the element equals the stored length less one, and the last byte is NULL. In
   every other case it returns the value as stored and reports `EncapsulatedLengthAbsent` or
   `EncapsulatedLengthDisagrees`. An absent or unloadable document, or a value that is not a byte value, is a
-  `*ValueError`. (#PRNUM)
+  `*ValueError`. (#183)
 - `pdftext` module: a new module, `github.com/codeninja55/go-radx/pdftext`, extracts the text of a PDF page by page.
   Each page has a status ("text", "partial", "no text" or "unreadable"), and each call has limits on document size,
   pages, extracted text, decoded stream size and time. The module is separate from the root module, so a user of the root module gets no
   new dependency. It needs Go 1.27.3. Its engine is `github.com/giraffesyo/pdf`. It does not run OCR. Its first tag
-  will be `pdftext/v0.1.0`. (#PRNUM)
+  will be `pdftext/v0.1.0`. (#183)
 
 ### Changed
 
 - The release workflow names the `radx` tag for GoReleaser. A tag of a nested library module (`pdftext/vX.Y.Z`) on
-  or near a commit no longer changes the version that GoReleaser selects. (#PRNUM)
+  or near a commit no longer changes the version that GoReleaser selects. (#183)
 
 ## [0.13.0] - 2026-12-16
 

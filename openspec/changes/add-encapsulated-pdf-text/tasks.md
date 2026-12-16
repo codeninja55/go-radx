@@ -51,5 +51,5 @@
 - [x] 4.2 Add a reference page for `pdftext` with the limits, the costs, and what the module does not do. Add it to
   `mkdocs.yml`.
 - [x] 4.3 Add the terms to `UBIQUITOUS_LANGUAGE.md`.
-- [ ] 4.4 Add the changelog entries with the pull request number.
-- [ ] 4.5 State in the pull request body what is not verified.
+- [x] 4.4 Add the changelog entries with the pull request number.
+- [x] 4.5 State in the pull request body what is not verified.
