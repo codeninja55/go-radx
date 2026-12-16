@@ -277,13 +277,13 @@ files that hold a marker holds it in this form. The search is one read of the re
 the context and of the time limit come after it. When the reader holds fewer bytes than the size that the caller
 gave, the end of the document is not read, and the module reports the document as damaged.
 
-The rule has three limits. A document that was saved more than once holds more than one marker, so a cut within
-1,024 bytes after an earlier marker is not reported. A line that holds only `%%EOF` inside page content counts as the
-marker when it is in the last 1,024 bytes, because the module does not parse the trailer. A complete document with
-more than 1,024 bytes after its marker is reported as damaged. On the 1,132 files of the corpus the rule reports 6 more documents, 12 in total, and changes no
-other count. Of the 6, 5 hold no marker, and 1 holds its marker 11,195 bytes before its end. A file from Ghostscript
-that was cut at its half reads as two pages with no text, and the rule reports it. The rule is a sign and not a
-defence: a producer that wants to hide a cut can add the marker.
+The rule has three limits. A document that was saved more than once holds more than one marker, so a cut within 1,024
+bytes after an earlier marker is not reported. A line that holds only `%%EOF` inside page content counts as the marker
+when it is in the last 1,024 bytes, because the module does not parse the trailer. A complete document with more than
+1,024 bytes after its marker is reported as damaged. On the 1,132 files of the corpus the rule reports 6 more
+documents, 12 in total, and changes no other count. Of the 6, 5 hold no marker, and 1 holds its marker 11,195 bytes
+before its end. A file from Ghostscript that was cut at its half reads as two pages with no text, and the rule reports
+it. The rule is a sign and not a defence: a producer that wants to hide a cut can add the marker.
 
 ### 10. Tests build their PDF files
 
