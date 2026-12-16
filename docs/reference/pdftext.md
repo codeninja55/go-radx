@@ -87,7 +87,8 @@ U+FFFD in the text.
 - The engine reports a problem in the structure of the document and reads the document in spite of it.
 - The last 1,024 bytes of the document hold no `%%EOF` marker at the start of a line. This is the sign of a
   document that is cut. Bytes after the marker, such as the pad byte of a DICOM value, do not set the field. The
-  rule is a sign and not a proof: a document that was saved more than once holds more than one marker.
+  rule is a sign and not a proof: a document that was saved more than once holds more than one marker. The field is
+  also true when your reader holds fewer bytes than the size that you give.
 
 The engine does not report every repair: it rebuilds a missing or wrong cross-reference table with no report. A
 false value does not prove that the document is intact.

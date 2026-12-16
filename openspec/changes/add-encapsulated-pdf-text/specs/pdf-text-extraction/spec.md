@@ -36,6 +36,11 @@ last 1,024 bytes hold no `%%EOF` marker at the start of a line.
 - **WHEN** the context of the call ends while the module reads the end of the document
 - **THEN** the call returns the error of the context and no document
 
+#### Scenario: Reader holds fewer bytes than the given size
+
+- **WHEN** the size that the caller gives is larger than the number of bytes that the reader holds
+- **THEN** the result of the document is marked as damaged
+
 #### Scenario: Bytes follow the end marker
 
 - **WHEN** a PDF has one NULL byte, a line end, or 1,000 other bytes after its `%%EOF` marker
