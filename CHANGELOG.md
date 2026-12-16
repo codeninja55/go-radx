@@ -10,6 +10,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-16
+
 ### Added
 
 - `dicom.DataSet.EncapsulatedDocument` returns the document of an Encapsulated Document instance, for example an
@@ -23,7 +25,7 @@ legacy codebase (`legacy-main`) and are not continued here.
   Each page has a status ("text", "partial", "no text" or "unreadable"), and each call has limits on document size,
   pages, extracted text, decoded stream size and time. The module is separate from the root module, so a user of the
   root module gets no new dependency. It needs Go 1.27.3. Its engine is `github.com/giraffesyo/pdf`. It does not run
-  OCR. Its first tag will be `pdftext/v0.1.0`. (#183)
+  OCR. Its first release is the tag `pdftext/v0.1.0`. (#183)
 - `pdftext`: `Document.Damaged` is also true when the last 1,024 bytes of a PDF do not hold the end of a PDF: the
   `startxref` keyword, a number and the `%%EOF` marker. A PDF that is cut can open with no report from the engine and
   read as pages with no text. Bytes after the marker, such as the pad byte of a DICOM value, do not set the field.
@@ -874,7 +876,8 @@ legacy codebase (`legacy-main`) and are not continued here.
   unpinned tag. The interop-determinism section of the cross-cutting conformance statement now
   documents the contract.
 
-[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/codeninja55/go-radx/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/codeninja55/go-radx/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/codeninja55/go-radx/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/codeninja55/go-radx/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/codeninja55/go-radx/releases/tag/v0.11.0
