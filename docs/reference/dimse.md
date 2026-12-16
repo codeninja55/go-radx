@@ -964,6 +964,22 @@ ID**, and each C-STORE-RSP is read through the same reassembly loop as a normal 
 `MessageID: 0` and read exactly one P-DATA-TF, which miscounted failures and hung against compliant peers (Codex
 DIMSE-016).
 
+### Returning encapsulated pixel data with C-GET
+
+Implement `GetFileHandler.GetFile` to yield a Pending status and a `*dicom.File` for each match.
+
+- The server uses `File.Meta.TransferSyntaxUID` as the declared transfer syntax.
+- Without a File Meta header, an instance has no declared transfer syntax. Valid instances use an uncompressed context.
+- Encapsulated pixel data without a declared transfer syntax counts as a failed sub-operation.
+- Implement `GetFileHandler` to serve compressed instances.
+- If your handler implements both `GetFileHandler` and `GetHandler`, the server calls `GetFileHandler`.
+- List the encapsulated transfer syntax first for that Storage SOP Class in the supported contexts for `NewServer`.
+- The server picks its first supported syntax that the requestor proposed in each presentation context.
+- Use `WithGetStorageRoles` to let the requestor negotiate the Storage SCP role for that SOP Class.
+- The requestor can propose a dedicated presentation context to offer only the required syntax.
+
+If validation fails or no accepted context can carry the file, the server counts one failure and continues the retrieve.
+
 ## Error model
 
 Errors are values (PRD §8.2). Five typed error categories cover the protocol surface, all compatible with
