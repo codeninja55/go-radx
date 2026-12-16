@@ -12,7 +12,8 @@ and with a report of the pages and characters that have no reliable text.
 The module SHALL return one result for each page of a PDF, in page order. Each result SHALL hold the page number, the
 text of the page, and a page status. Lines SHALL be separated by LF. The result of a document SHALL hold the name and
 version of the engine, and SHALL tell if the document is damaged: the engine reported damage in its structure, or its
-last 1,024 bytes do not hold the `startxref` keyword, a number and the `%%EOF` marker, with white space between them.
+last 1,024 bytes do not hold a line that starts with the `startxref` keyword, then a number and the `%%EOF` marker,
+with white space between them.
 
 #### Scenario: Engine reports damage of the document
 
@@ -28,8 +29,19 @@ last 1,024 bytes do not hold the `startxref` keyword, a number and the `%%EOF` m
 
 #### Scenario: Marker text is not the end of a PDF
 
-- **WHEN** the last 1,024 bytes of a PDF hold the text `%%EOF` only inside a comment or inside a longer word
+- **WHEN** the last 1,024 bytes of a PDF hold the text `%%EOF` only inside a comment
 - **THEN** the result of the document is marked as damaged
+
+#### Scenario: Keyword is not at the start of a line
+
+- **WHEN** the `startxref` keyword before the marker is part of a longer word or of a comment
+- **THEN** the result of the document is marked as damaged
+
+#### Scenario: Context ended before the read of the end marker
+
+- **WHEN** the context of the call ended before the engine returned its result
+- **THEN** the module does not read the end of the document
+- **AND** the call returns the error of the context and no document
 
 #### Scenario: Marker has no startxref line before it
 
@@ -53,7 +65,8 @@ last 1,024 bytes do not hold the `startxref` keyword, a number and the `%%EOF` m
 
 #### Scenario: Bytes follow the end marker
 
-- **WHEN** a PDF has one NULL byte, a line end, or 1,000 other bytes after its `%%EOF` marker
+- **WHEN** a PDF has one NULL byte, a line end, a DOS end-of-file byte, or up to 1,019 other bytes after its `%%EOF`
+  marker
 - **THEN** the result of the document is not marked as damaged
 
 #### Scenario: Engine is named

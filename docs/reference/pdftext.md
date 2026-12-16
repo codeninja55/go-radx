@@ -85,11 +85,11 @@ U+FFFD in the text.
 `Damaged` is true in two cases:
 
 - The engine reports a problem in the structure of the document and reads the document in spite of it.
-- The last 1,024 bytes of the document do not hold the end of a PDF: the `startxref` keyword, a number and the
-  `%%EOF` marker, with white space between them. This is the sign of a document that is cut. Bytes after the marker,
-  such as the pad byte of a DICOM value, do not set the field. The rule is a sign and not a proof: a document that was
-  saved more than once holds more than one end. The field is also true when your reader holds fewer bytes than the
-  size that you give.
+- The last 1,024 bytes of the document do not hold the end of a PDF: a line that starts with the `startxref` keyword,
+  then a number and the `%%EOF` marker, with white space between them. This is the sign of a document that is cut.
+  Bytes after the marker, such as the pad byte of a DICOM value, do not set the field. The rule is a sign and not a
+  proof: a document that was saved more than once holds more than one end. The field is also true when your reader
+  holds fewer bytes than the size that you give.
 
 The engine does not report every repair: it rebuilds a missing or wrong cross-reference table with no report. A
 false value does not prove that the document is intact.
