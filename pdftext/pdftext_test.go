@@ -242,6 +242,34 @@ func TestExtractReturnsTheReadErrorOfTheCaller(t *testing.T) {
 	}
 }
 
+// The read of the end of the document, for the end marker, is a read of the
+// caller's reader also.
+func TestExtractReturnsTheReadErrorOfTheEndMarkerRead(t *testing.T) {
+	errRead := errors.New("synthetic read failure")
+	report := append(reportPDF(), bytes.Repeat([]byte{' '}, 500)...)
+	r := &tailErrorReader{r: bytes.NewReader(report), size: int64(len(report)), err: errRead}
+
+	doc, err := newExtractor(t).Extract(t.Context(), r, r.size)
+
+	if !errors.Is(err, errRead) || doc != nil {
+		t.Errorf("Extract = %v, %v, want no document and the read error", doc, err)
+	}
+}
+
+// tailErrorReader fails the one read that covers exactly the last 1024 bytes.
+type tailErrorReader struct {
+	r    *bytes.Reader
+	size int64
+	err  error
+}
+
+func (r *tailErrorReader) ReadAt(p []byte, off int64) (int, error) {
+	if len(p) == 1024 && off == r.size-1024 {
+		return 0, r.err
+	}
+	return r.r.ReadAt(p, off)
+}
+
 type errorReader struct{ err error }
 
 func (r errorReader) ReadAt([]byte, int64) (int, error) { return 0, r.err }
