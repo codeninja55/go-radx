@@ -1,6 +1,10 @@
 package pdftext
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/giraffesyo/pdf"
+)
 
 // The engine drops a character that it cannot decode, so a PDF fixture cannot make
 // it return a control character or U+FFFD. These cases test the function that
@@ -26,5 +30,13 @@ func TestCleanText(t *testing.T) {
 				t.Errorf("cleanText(%q) = %q, %d, want %q, %d", tt.in, got, count, tt.want, tt.count)
 			}
 		})
+	}
+}
+
+func TestNewPageWithACharacterThatHasNoReliableValue(t *testing.T) {
+	got := newPage(pdf.Page{Number: 3, Glyphs: []pdf.Glyph{{Text: "A\x03B", X: 72, Y: 720, Advance: 20, Size: 12}}})
+
+	if want := (Page{Number: 3, Text: "AB", Status: PagePartial, UnmappedChars: 1}); got != want {
+		t.Errorf("newPage = %+v, want %+v", got, want)
 	}
 }

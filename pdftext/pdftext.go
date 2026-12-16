@@ -23,8 +23,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -32,15 +34,40 @@ import (
 	"github.com/giraffesyo/pdf"
 )
 
-// engineName is the name and version of the engine. A test compares it with go.mod.
-const engineName = "giraffesyo/pdf v0.10.0"
+const (
+	enginePath = "github.com/giraffesyo/pdf"
+	// engineVersion is the version that go.mod requires. A test compares the two.
+	engineVersion = "v0.10.0"
+)
+
+// engineName returns the name and version of the engine in this build. A build can
+// select a later version than go.mod requires, or replace the module.
+var engineName = sync.OnceValue(func() string {
+	version := engineVersion
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dep := range info.Deps {
+			if dep.Path != enginePath {
+				continue
+			}
+			version = dep.Version
+			if dep.Replace != nil {
+				version += " (replaced)"
+			}
+		}
+	}
+	return strings.TrimPrefix(enginePath, "github.com/") + " " + version
+})
 
 // Default limits of an Extractor.
 const (
 	DefaultMaxDocumentSize int64 = 64 << 20
 	DefaultMaxPages              = 2000
 	DefaultMaxTextSize           = 16 << 20
-	DefaultTimeout               = 60 * time.Second
+	// DefaultMaxStreamSize bounds the decoded size of one stream of a document. The
+	// engine can use about 70 bytes of memory for each decoded byte of page
+	// content, so this limit bounds the memory of a call.
+	DefaultMaxStreamSize = 8 << 20
+	DefaultTimeout       = 60 * time.Second
 )
 
 // Errors of the package. Match them with errors.Is.
@@ -67,6 +94,7 @@ var (
 	errTextSize     = fmt.Errorf("%w: extracted text size", ErrLimitExceeded)
 	errTime         = fmt.Errorf("%w: time", ErrLimitExceeded)
 	errEngineLimit  = fmt.Errorf("%w: decoded content of a page", ErrLimitExceeded)
+	errPageList     = fmt.Errorf("%w: page list", ErrLimitExceeded)
 )
 
 // PageStatus tells how reliable the text of a page is.
@@ -119,9 +147,11 @@ type Document struct {
 	Pages []Page
 	// Engine is the name and version of the engine, for an audit record.
 	Engine string
-	// Repaired is true when the engine found damage in the structure of the
-	// document and read the document in spite of it.
-	Repaired bool
+	// Damaged is true when the engine reported a problem in the structure of the
+	// document and read the document in spite of it. The engine does not report
+	// every repair: it rebuilds a missing or wrong cross-reference table with no
+	// report. A false value does not prove that the document is intact.
+	Damaged bool
 }
 
 // Option configures an Extractor.
@@ -135,6 +165,10 @@ func WithMaxPages(n int) Option { return func(e *Extractor) { e.maxPages = n } }
 
 // WithMaxTextSize sets the largest size in bytes of the text of one document.
 func WithMaxTextSize(n int) Option { return func(e *Extractor) { e.maxTextSize = n } }
+
+// WithMaxStreamSize sets the largest decoded size in bytes of one stream of a
+// document. A larger value raises the memory that a hostile document can use.
+func WithMaxStreamSize(n int) Option { return func(e *Extractor) { e.maxStreamSize = n } }
 
 // WithTimeout sets the largest time of one call. An earlier deadline of the context
 // of the call applies first.
@@ -160,6 +194,7 @@ type Extractor struct {
 	maxDocumentSize int64
 	maxPages        int
 	maxTextSize     int
+	maxStreamSize   int
 	timeout         time.Duration
 	closed          atomic.Bool
 }
@@ -170,12 +205,13 @@ func New(opts ...Option) (*Extractor, error) {
 		maxDocumentSize: DefaultMaxDocumentSize,
 		maxPages:        DefaultMaxPages,
 		maxTextSize:     DefaultMaxTextSize,
+		maxStreamSize:   DefaultMaxStreamSize,
 		timeout:         DefaultTimeout,
 	}
 	for _, opt := range opts {
 		opt(e)
 	}
-	if e.maxDocumentSize <= 0 || e.maxPages <= 0 || e.maxTextSize <= 0 || e.timeout <= 0 {
+	if e.maxDocumentSize <= 0 || e.maxPages <= 0 || e.maxTextSize <= 0 || e.maxStreamSize <= 0 || e.timeout <= 0 {
 		return nil, errors.New("pdftext: a limit must be larger than zero")
 	}
 	return e, nil
@@ -225,10 +261,12 @@ func (e *Extractor) Extract(
 	limited, cancel := context.WithTimeout(ctx, e.timeout)
 	defer cancel()
 
-	result := &Document{Engine: engineName}
+	result := &Document{Engine: engineName()}
 	textSize := 0
-	parsed, err := pdf.ExtractPages(limited, r, size, pdf.Options{
+	source := &sourceReader{r: r}
+	parsed, err := pdf.ExtractPages(limited, source, size, pdf.Options{
 		Password: cfg.password,
+		Limits:   pdf.Limits{MaxStreamBytes: e.maxStreamSize},
 		// One page at a time, so the memory of a call does not grow with the
 		// number of processors.
 		Concurrency: 1,
@@ -236,7 +274,7 @@ func (e *Extractor) Extract(
 		if p.Number > e.maxPages {
 			return errPageCount
 		}
-		if hasLimitWarning(p.Warnings) {
+		if slices.ContainsFunc(p.Warnings, cutsContent) {
 			return errEngineLimit
 		}
 		page := newPage(p)
@@ -249,7 +287,11 @@ func (e *Extractor) Extract(
 	})
 	timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 	if err != nil {
-		return nil, e.mapError(ctx, err, timedOut, cfg.hasPassword)
+		return nil, mapError(ctx, err, source.err, timedOut, cfg.hasPassword)
+	}
+	// The engine can return a result after the context ended.
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if timedOut {
 		return nil, errTime
@@ -258,15 +300,32 @@ func (e *Extractor) Extract(
 		if w.Page != 0 {
 			continue
 		}
-		if isLimitWarning(w) {
+		if w.Code == pdf.WarningStreamLimit {
 			return nil, errEngineLimit
 		}
-		result.Repaired = true
+		result.Damaged = true
 	}
 	return result, nil
 }
 
-func (e *Extractor) mapError(ctx context.Context, err error, timedOut, hasPassword bool) error {
+// sourceReader keeps the first read error of the caller's reader, so the call can
+// return it and not report the document as unreadable.
+type sourceReader struct {
+	r   io.ReaderAt
+	err error
+}
+
+func (s *sourceReader) ReadAt(p []byte, off int64) (int, error) {
+	n, err := s.r.ReadAt(p, off)
+	if err != nil && !errors.Is(err, io.EOF) && s.err == nil {
+		s.err = err
+	}
+	return n, err
+}
+
+// mapError returns the error of the module for an engine error. An engine error can
+// hold bytes of the document in its text, so it is never returned or wrapped.
+func mapError(ctx context.Context, err, readErr error, timedOut, hasPassword bool) error {
 	switch {
 	case errors.Is(err, ErrLimitExceeded):
 		return err
@@ -274,6 +333,8 @@ func (e *Extractor) mapError(ctx context.Context, err error, timedOut, hasPasswo
 		return ctx.Err()
 	case timedOut, errors.Is(err, context.DeadlineExceeded):
 		return errTime
+	case readErr != nil:
+		return readErr
 	case errors.Is(err, pdf.ErrPasswordRequired):
 		// The engine has one error for a missing and for a wrong password.
 		if hasPassword {
@@ -281,21 +342,21 @@ func (e *Extractor) mapError(ctx context.Context, err error, timedOut, hasPasswo
 		}
 		return ErrPasswordRequired
 	case errors.Is(err, pdf.ErrFIPSUnsupported):
-		return &engineError{kind: ErrEngine, cause: err}
+		return ErrEngine
+	case err.Error() == enginePageListLimit:
+		return errPageList
 	default:
-		return &engineError{kind: ErrNotPDF, cause: err}
+		return ErrNotPDF
 	}
 }
 
-// engineError hides the text of an engine error, which can hold bytes of the
-// document. The cause stays reachable through errors.Is and errors.As.
-type engineError struct {
-	kind  error
-	cause error
-}
-
-func (e *engineError) Error() string   { return e.kind.Error() }
-func (e *engineError) Unwrap() []error { return []error{e.kind, e.cause} }
+// The engine has no error value or code for these conditions. A test for each one
+// fails when a new version of the engine changes the text.
+const (
+	enginePageListLimit   = "pdf: page tree too large"
+	engineImageCountLimit = "image count exceeds per-page limit; further images not recorded"
+	engineWarningsLimit   = "additional page warnings suppressed"
+)
 
 func newPage(p pdf.Page) Page {
 	text, unmapped := cleanText(p.Text())
@@ -342,10 +403,17 @@ func isRemoved(r rune) bool {
 	return unicode.IsControl(r) && r != '\n' && r != '\t'
 }
 
-func hasLimitWarning(warnings []pdf.Warning) bool {
-	return slices.ContainsFunc(warnings, isLimitWarning)
-}
-
-func isLimitWarning(w pdf.Warning) bool {
-	return w.Code == pdf.WarningStreamLimit || w.Code == pdf.WarningWorkLimit
+// cutsContent tells if a page warning means that the engine stopped before the end
+// of the page content. Two work limits of the engine do not cut text: the count of
+// images, and the length of the warning list.
+func cutsContent(w pdf.Warning) bool {
+	switch w.Code {
+	case pdf.WarningStreamLimit:
+		return true
+	case pdf.WarningWorkLimit:
+		text := w.Err.Error()
+		return text != engineImageCountLimit && text != engineWarningsLimit
+	default:
+		return false
+	}
 }

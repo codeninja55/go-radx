@@ -57,7 +57,7 @@ func run(dir string) error {
 	var (
 		failures   = map[string]int{}
 		statuses   = map[pdftext.PageStatus]int{}
-		repaired   int
+		damaged    int
 		compared   int
 		agreement  float64
 		emptyVsRef int
@@ -73,8 +73,8 @@ func run(dir string) error {
 			failures[errorKind(err)]++
 			continue
 		}
-		if doc.Repaired {
-			repaired++
+		if doc.Damaged {
+			damaged++
 		}
 		var text strings.Builder
 		for _, page := range doc.Pages {
@@ -102,7 +102,7 @@ func run(dir string) error {
 	for _, kind := range []string{"not a PDF", "password", "limit", "engine", "other"} {
 		fmt.Printf("failed, %s: %d\n", kind, failures[kind])
 	}
-	fmt.Printf("documents repaired: %d\n", repaired)
+	fmt.Printf("documents with reported damage: %d\n", damaged)
 	for _, status := range []pdftext.PageStatus{
 		pdftext.PageText, pdftext.PagePartial, pdftext.PageNoText, pdftext.PageUnreadable,
 	} {

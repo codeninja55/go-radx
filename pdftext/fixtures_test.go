@@ -51,21 +51,19 @@ func reportPDF() []byte {
 const corruptFlateStream = "<< /Filter /FlateDecode /Length 10 >>\nstream\nNOTFLATE!!\nendstream"
 
 // inflatingPDF builds a PDF of one page whose content has a small stored size and
-// inflates to size bytes.
+// inflates to about size bytes. The content is white space and then the text of
+// page two.
 func inflatingPDF(t *testing.T, size int) []byte {
 	t.Helper()
 	var compressed bytes.Buffer
 	w := zlib.NewWriter(&compressed)
-	chunk := bytes.Repeat([]byte("A"), 1<<20)
-	if _, err := w.Write([]byte("BT /F1 12 Tf 72 720 Td (")); err != nil {
-		t.Fatal(err)
-	}
+	chunk := bytes.Repeat([]byte(" "), 1<<16)
 	for written := 0; written < size; written += len(chunk) {
 		if _, err := w.Write(chunk); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := w.Write([]byte(") Tj ET")); err != nil {
+	if _, err := w.Write([]byte(textStream(pageTwoText))); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {

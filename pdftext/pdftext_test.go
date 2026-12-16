@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -58,8 +59,8 @@ func TestExtractReturnsTheTextOfEachPage(t *testing.T) {
 	if !strings.HasPrefix(doc.Engine, "giraffesyo/pdf v") {
 		t.Errorf("Engine = %q, want the name and version of the engine", doc.Engine)
 	}
-	if doc.Repaired {
-		t.Error("Repaired is true for a document with no damage")
+	if doc.Damaged {
+		t.Error("Damaged is true for a document with no damage")
 	}
 }
 
@@ -130,14 +131,14 @@ func TestExtractReportsAPageWithTextAndAProblemAsPartial(t *testing.T) {
 	}
 }
 
-func TestExtractReportsADocumentThatTheEngineRepaired(t *testing.T) {
+func TestExtractReportsDamageThatTheEngineReports(t *testing.T) {
 	pdf := bytes.Replace(reportPDF(), []byte("0000000009 00000 n"), []byte("0000000123 00000 n"), 1)
 
 	doc := extract(t, newExtractor(t), pdf)
 
 	requireReport(t, doc)
-	if !doc.Repaired {
-		t.Error("Repaired is false for a document with a wrong cross-reference table")
+	if !doc.Damaged {
+		t.Error("Damaged is false for a document with a wrong cross-reference table")
 	}
 }
 
@@ -157,9 +158,10 @@ func TestExtractOfInputThatIsNotAPDF(t *testing.T) {
 			if !errors.Is(err, pdftext.ErrNotPDF) {
 				t.Errorf("error = %v, want ErrNotPDF", err)
 			}
-			// The text of the engine error can hold bytes of the document.
-			if err != nil && err.Error() != pdftext.ErrNotPDF.Error() {
-				t.Errorf("error text = %q, want only %q", err.Error(), pdftext.ErrNotPDF.Error())
+			// An engine error can hold bytes of the document, in its text and in its
+			// chain. The module returns its own error value and nothing of the engine.
+			if err != pdftext.ErrNotPDF { //nolint:errorlint // the identity is the point
+				t.Errorf("error = %#v, want the value ErrNotPDF with no cause", err)
 			}
 		})
 	}
@@ -186,6 +188,72 @@ func TestErrorForADamagedDocumentHoldsNoDocumentText(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "Findings") {
 		t.Errorf("error text holds text of the document: %v", err)
+	}
+}
+
+// A read error of the caller is not a statement about the document.
+func TestExtractReturnsTheReadErrorOfTheCaller(t *testing.T) {
+	errRead := errors.New("synthetic read failure")
+	report := reportPDF()
+
+	_, err := newExtractor(t).Extract(t.Context(), errorReader{errRead}, int64(len(report)))
+
+	if !errors.Is(err, errRead) || errors.Is(err, pdftext.ErrNotPDF) {
+		t.Errorf("error = %v, want the read error and not ErrNotPDF", err)
+	}
+}
+
+type errorReader struct{ err error }
+
+func (r errorReader) ReadAt([]byte, int64) (int, error) { return 0, r.err }
+
+// The engine marks the 256th problem of a page as a limit of its warning list. The
+// text of the page is not cut, so the page is partial and the call does not fail.
+func TestExtractKeepsAPageWithManyProblems(t *testing.T) {
+	objs := []string{pdftest.Catalog(2), pdftest.Pages(4), pdftest.Helvetica()}
+	ids := []int{5}
+	streams := []string{pdftest.Stream("", textStream(pageOneText))}
+	for i := range 300 {
+		ids = append(ids, 6+i)
+		streams = append(streams, corruptFlateStream)
+	}
+	objs = append(objs, pdftest.PageContentsArray(2, fontResources, ids...))
+	pdf := pdftest.Build(1, append(objs, streams...)...)
+
+	doc := extract(t, newExtractor(t), pdf)
+
+	if got, want := doc.Pages[0], (pdftext.Page{Number: 1, Text: pageOneText, Status: pdftext.PagePartial}); got != want {
+		t.Errorf("page 1 = %+v, want %+v", got, want)
+	}
+}
+
+// The engine stops the record of images after 10,000 on one page and reads the text
+// on. A page of scanner tiles is not a failed document.
+func TestExtractKeepsAPageWithManyImages(t *testing.T) {
+	content := strings.Repeat("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI\n", 10001) + textStream(pageTwoText)
+	pdf := pdftest.Build(1,
+		pdftest.Catalog(2), pdftest.Pages(4), pdftest.Helvetica(),
+		pdftest.Page(2, 5, fontResources), pdftest.Stream("", content))
+
+	doc := extract(t, newExtractor(t), pdf)
+
+	if got, want := doc.Pages[0], (pdftext.Page{Number: 1, Text: pageTwoText, Status: pdftext.PagePartial}); got != want {
+		t.Errorf("page 1 = %+v, want %+v", got, want)
+	}
+}
+
+// The engine has a limit for the size of the page list. It applies before the page
+// limit of the module can.
+func TestExtractOfAPageListAboveTheEngineLimit(t *testing.T) {
+	kids := strings.Repeat("4 0 R ", 50000)
+	pdf := pdftest.Build(1,
+		pdftest.Catalog(2), "<< /Type /Pages /Kids ["+kids+"] /Count 50000 >>", pdftest.Helvetica(),
+		pdftest.Page(2, 5, fontResources), pdftest.Stream("", textStream(pageTwoText)))
+
+	_, err := newExtractor(t).Extract(t.Context(), bytes.NewReader(pdf), int64(len(pdf)))
+
+	if !errors.Is(err, pdftext.ErrLimitExceeded) {
+		t.Errorf("error = %v, want ErrLimitExceeded", err)
 	}
 }
 
@@ -256,6 +324,20 @@ func TestExtractEnforcesItsLimits(t *testing.T) {
 	}
 }
 
+func TestExtractStopsContentThatInflatesPastTheDefault(t *testing.T) {
+	bomb := inflatingPDF(t, int(pdftext.DefaultMaxStreamSize)+1<<20)
+
+	_, err := newExtractor(t).Extract(t.Context(), bytes.NewReader(bomb), int64(len(bomb)))
+
+	if !errors.Is(err, pdftext.ErrLimitExceeded) {
+		t.Errorf("error = %v, want ErrLimitExceeded", err)
+	}
+	inside := inflatingPDF(t, 1<<20)
+	if doc := extract(t, newExtractor(t), inside); doc.Pages[0].Text != pageTwoText {
+		t.Errorf("content below the limit: page text = %q, want the fixture text", doc.Pages[0].Text)
+	}
+}
+
 func TestExtractAcceptsADocumentAtItsLimits(t *testing.T) {
 	report := reportPDF()
 	e := newExtractor(t,
@@ -269,6 +351,7 @@ func TestExtractAcceptsADocumentAtItsLimits(t *testing.T) {
 func TestNewRejectsALimitThatIsNotPositive(t *testing.T) {
 	for _, opt := range []pdftext.Option{
 		pdftext.WithMaxDocumentSize(0), pdftext.WithMaxPages(0), pdftext.WithMaxTextSize(-1), pdftext.WithTimeout(0),
+		pdftext.WithMaxStreamSize(0),
 	} {
 		if _, err := pdftext.New(opt); err == nil {
 			t.Error("New accepted a limit that is not larger than zero")
@@ -276,15 +359,12 @@ func TestNewRejectsALimitThatIsNotPositive(t *testing.T) {
 	}
 }
 
-// The content of the page has a stored size of about 100 KiB and inflates past the
-// limit of the engine for one decoded stream.
+// The content of the page has a stored size of a few KiB and inflates past the
+// limit for one decoded stream.
 func TestExtractStopsContentThatInflates(t *testing.T) {
-	if testing.Short() {
-		t.Skip("inflates 80 MiB")
-	}
-	e := newExtractor(t)
-	bomb := inflatingPDF(t, 80<<20)
-	if len(bomb) > 1<<20 {
+	e := newExtractor(t, pdftext.WithMaxStreamSize(1<<20))
+	bomb := inflatingPDF(t, 2<<20)
+	if len(bomb) > 16<<10 {
 		t.Fatalf("the fixture has %d bytes, want a small stored size", len(bomb))
 	}
 
@@ -336,6 +416,35 @@ func TestExtractReturnsTheErrorOfAContextThatEndsDuringTheCall(t *testing.T) {
 		t.Errorf("error %v matches ErrNotPDF, want the error of the context only", err)
 	}
 	requireReport(t, extract(t, e, report))
+}
+
+// lateContext ends when the document is read, and the engine cannot see it: its
+// Done channel is never closed. It stands for a context that ends after the last
+// check of the engine.
+type lateContext struct {
+	context.Context
+	ended atomic.Bool
+}
+
+func (c *lateContext) Done() <-chan struct{} { return nil }
+
+func (c *lateContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestExtractReturnsNoDocumentWhenTheContextEndedBeforeTheResult(t *testing.T) {
+	report := reportPDF()
+	ctx := &lateContext{Context: t.Context()}
+	reader := &cancellingReader{Reader: bytes.NewReader(report), cancel: func() { ctx.ended.Store(true) }}
+
+	doc, err := newExtractor(t).Extract(ctx, reader, int64(len(report)))
+
+	if !errors.Is(err, context.Canceled) || doc != nil {
+		t.Errorf("document %v and error %v, want no document and context.Canceled", doc, err)
+	}
 }
 
 // A deadline of the caller that is earlier than the time limit is the error of the
