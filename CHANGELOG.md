@@ -15,45 +15,45 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
   SOP Class, an encapsulated declaration selects the first exact accepted match and permits the first
   non-encapsulated context as a fallback only when there is no Pixel Data. An absent or non-encapsulated declaration
-  selects the first accepted non-encapsulated context. DIMSE preserves encapsulated pixel data on send.
+  selects the first accepted non-encapsulated context. DIMSE preserves encapsulated pixel data on send. (#188)
 - `dimse.AddDedicatedContexts` adds one dedicated presentation context per distinct encapsulated SOP Class and
   transfer syntax pair supplied as a `dimse.StorageSyntax`. It returns a `*dimse.ValidationError` for an empty or
-  unrecognised transfer syntax or if the result would exceed 128 presentation contexts.
+  unrecognised transfer syntax or if the result would exceed 128 presentation contexts. (#188)
 - `dimse.AssociationNoAcceptedContext` identifies a missing presentation context on an established association.
   The `*dimse.AssociationError` carries `SOPClassUID` when valid and `TransferSyntax` when encapsulated pixel data
-  requires an exact match.
+  requires an exact match. (#188)
 - `dimse.GetFileHandler` and `dimse.MoveFileHandler` yield Part 10 files so the server can use the transfer syntax
   from File Meta Information. The Move SCP reopens its destination association with the Storage preset and all
-  known pairs when encapsulated pixel data requires a new SOP Class and transfer syntax pair.
+  known pairs when encapsulated pixel data requires a new SOP Class and transfer syntax pair. (#188)
 - `dicom.TransferSyntax.IsRecognised` reports whether the data set reader and writer support a transfer syntax,
-  independently of pixel codec availability.
+  independently of pixel codec availability. (#188)
 - `radx store` scans file headers up to Pixel Data before opening associations when you omit `--transcode-to`.
   It proposes a dedicated presentation context per distinct recognised encapsulated SOP Class and transfer syntax
-  pair and sends encapsulated pixel data unchanged when the peer accepts the declared transfer syntax.
+  pair and sends encapsulated pixel data unchanged when the peer accepts the declared transfer syntax. (#188)
 
 ### Changed
 
 - **Breaking:** `Association.Store` returns `dimse.AssociationNoAcceptedContext` where it returned
   `dimse.AssociationNotEstablished` when no accepted presentation context matched. Update callers that test the
-  error kind for this case.
+  error kind for this case. (#188)
 - **Breaking:** `radx store` without `--transcode-to` now sends files with encapsulated pixel data unchanged.
   Previously those files failed. The peer must accept the declared transfer syntax. If the Storage preset and
   dedicated presentation contexts together exceed 128 contexts, the batch exits with code `2` before opening an
-  association.
+  association. (#188)
 - `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer syntax and the
   form of Pixel Data disagree. Encapsulated pixel data with no declared transfer syntax previously returned a
-  `*dicom.ValueError` from the encoder when the selected context used a non-encapsulated transfer syntax.
+  `*dicom.ValueError` from the encoder when the selected context used a non-encapsulated transfer syntax. (#188)
 - **Breaking:** `Association.Store` and the C-GET sub-operations of the server skip encapsulated presentation
   contexts when the declared transfer syntax is absent or non-encapsulated, including for data sets without Pixel
   Data. Previously each selected the first accepted context for the SOP Class. A send that used an encapsulated
-  context for a data set without Pixel Data now returns `dimse.AssociationNoAcceptedContext`.
+  context for a data set without Pixel Data now returns `dimse.AssociationNoAcceptedContext`. (#188)
 - When an existing `dimse.GetHandler` or `dimse.MoveHandler` yields an instance with encapsulated pixel data, the
-  server counts one failed sub-operation and continues the retrieve.
+  server counts one failed sub-operation and continues the retrieve. (#188)
 
 ### Fixed
 
 - The Move SCP closes the destination transport if association release fails, including when the destination does
-  not answer before the release timeout.
+  not answer before the release timeout. (#188)
 
 ## [0.14.0] - 2026-12-16
 
