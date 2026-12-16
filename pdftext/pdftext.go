@@ -150,7 +150,8 @@ type Document struct {
 	Engine string
 	// Damaged is true when the engine reported a problem in the structure of the
 	// document and read the document in spite of it, or when the last 1024 bytes
-	// of the document hold no %%EOF marker, which is the sign of a cut document.
+	// of the document hold no %%EOF marker at the start of a line, which is the
+	// sign of a cut document.
 	// The engine does not report every repair: it rebuilds a missing or wrong
 	// cross-reference table with no report. A false value does not prove that the
 	// document is intact.
@@ -288,17 +289,24 @@ func (e *Extractor) Extract(
 		result.Pages = append(result.Pages, page)
 		return nil
 	})
-	timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 	if err != nil {
+		timedOut := ctx.Err() == nil && time.Since(start) >= e.timeout
 		return nil, mapError(ctx, err, source.err, timedOut, cfg.hasPassword)
 	}
+	// This read is the last work of the call, so the checks of the context and
+	// of the time that follow cover it.
+	ended, readErr := hasEndMarker(source, size)
 	// The engine can return a result after the context ended.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if timedOut {
+	if time.Since(start) >= e.timeout {
 		return nil, errTime
 	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	result.Damaged = !ended
 	for _, w := range parsed.Warnings {
 		if w.Page != 0 {
 			continue
@@ -307,13 +315,6 @@ func (e *Extractor) Extract(
 			return nil, errEngineLimit
 		}
 		result.Damaged = true
-	}
-	if !result.Damaged {
-		ended, err := hasEndMarker(source, size)
-		if err != nil {
-			return nil, err
-		}
-		result.Damaged = !ended
 	}
 	return result, nil
 }
@@ -329,13 +330,35 @@ var endMarker = []byte("%%EOF")
 // document does not hold it, and the engine can read such a document with no
 // report.
 func hasEndMarker(r io.ReaderAt, size int64) (bool, error) {
-	tail := make([]byte, min(size, endMarkerWindow))
+	// One byte more than the window, so the byte before a marker is known.
+	tail := make([]byte, min(size, endMarkerWindow+1))
 	n, err := r.ReadAt(tail, size-int64(len(tail)))
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
-	return bytes.Contains(tail[:n], endMarker), nil
+	return holdsEndMarker(tail[:n]), nil
 }
+
+// holdsEndMarker tells if the last endMarkerWindow bytes of tail hold the end
+// marker at the start of a line, with a line end, white space, a NULL byte or the
+// end of tail after it. The same text in a comment or in page content is not the
+// marker.
+func holdsEndMarker(tail []byte) bool {
+	for at := max(0, len(tail)-endMarkerWindow); ; {
+		i := bytes.Index(tail[at:], endMarker)
+		if i < 0 {
+			return false
+		}
+		start, end := at+i, at+i+len(endMarker)
+		lineStart := start == 0 || tail[start-1] == '\n' || tail[start-1] == '\r'
+		if lineStart && (end == len(tail) || bytes.IndexByte(afterEndMarker, tail[end]) >= 0) {
+			return true
+		}
+		at = end
+	}
+}
+
+var afterEndMarker = []byte{'\n', '\r', ' ', '\t', '\f', 0x00}
 
 // sourceReader keeps the first read error of the caller's reader, so the call can
 // return it and not report the document as unreadable.

@@ -150,7 +150,14 @@ func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
 		"cut before the end marker":             whole[:bytes.LastIndex(whole, []byte("%%EOF"))],
 		"cut before the cross-reference table":  whole[:bytes.Index(whole, []byte("\nxref"))],
 		"end marker before the last 1024 bytes": append(reportPDF(), bytes.Repeat([]byte{' '}, 1024)...),
+		"marker text inside a comment":          bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n% no %%EOF here"), 1),
+		"marker text inside a word":             bytes.Replace(whole, []byte("\n%%EOF"), []byte("\n%%EOFX"), 1),
 	}
+	bare := bytes.TrimRight(whole, "\r\n")
+	tests["1020 bytes after the end marker"] = append(bare[:len(bare):len(bare)], bytes.Repeat([]byte{' '}, 1020)...)
+	inWord := bytes.Replace(bare, []byte("\n%%EOF"), []byte("\nx%%EOF"), 1)
+	tests["marker text inside a word that starts before the last 1024 bytes"] = append(
+		inWord[:len(inWord):len(inWord)], bytes.Repeat([]byte{' '}, 1019)...)
 	for name, pdf := range tests {
 		t.Run(name, func(t *testing.T) {
 			doc := extract(t, newExtractor(t), pdf)
@@ -165,7 +172,11 @@ func TestExtractReportsDamageWhenTheEndMarkerIsMissing(t *testing.T) {
 
 func TestExtractAcceptsBytesAfterTheEndMarker(t *testing.T) {
 	tests := map[string][]byte{
-		"one NULL byte":          append(reportPDF(), 0x00),
+		"one NULL byte":               append(reportPDF(), 0x00),
+		"a NULL byte and no line end": append(bytes.TrimRight(reportPDF(), "\r\n"), 0x00),
+		"no line end":                 bytes.TrimRight(reportPDF(), "\r\n"),
+		"1019 bytes after the end marker": append(
+			bytes.TrimRight(reportPDF(), "\r\n"), bytes.Repeat([]byte{' '}, 1019)...),
 		"a line end":             append(reportPDF(), '\r', '\n'),
 		"1000 bytes of a signer": append(reportPDF(), bytes.Repeat([]byte{'x'}, 1000)...),
 	}
@@ -256,18 +267,37 @@ func TestExtractReturnsTheReadErrorOfTheEndMarkerRead(t *testing.T) {
 	}
 }
 
-// tailErrorReader fails the one read that covers exactly the last 1024 bytes.
+// tailErrorReader fails the one read that covers exactly the last 1025 bytes: the
+// window of the end marker and the byte before it. When it has a cancel function,
+// it calls it and then reads.
 type tailErrorReader struct {
-	r    *bytes.Reader
-	size int64
-	err  error
+	r      *bytes.Reader
+	size   int64
+	err    error
+	cancel context.CancelFunc
 }
 
 func (r *tailErrorReader) ReadAt(p []byte, off int64) (int, error) {
-	if len(p) == 1024 && off == r.size-1024 {
-		return 0, r.err
+	if len(p) == 1025 && off == r.size-1025 {
+		if r.cancel == nil {
+			return 0, r.err
+		}
+		r.cancel()
 	}
 	return r.r.ReadAt(p, off)
+}
+
+func TestExtractReturnsTheErrorOfAContextThatEndsDuringTheEndMarkerRead(t *testing.T) {
+	report := append(reportPDF(), bytes.Repeat([]byte{' '}, 500)...)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	r := &tailErrorReader{r: bytes.NewReader(report), size: int64(len(report)), cancel: cancel}
+
+	doc, err := newExtractor(t).Extract(ctx, r, r.size)
+
+	if !errors.Is(err, context.Canceled) || doc != nil {
+		t.Errorf("Extract = %v, %v, want no document and context.Canceled", doc, err)
+	}
 }
 
 type errorReader struct{ err error }
