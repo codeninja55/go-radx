@@ -232,6 +232,30 @@ func TestEncapsulatedDocumentWithoutAMIMEType(t *testing.T) {
 	}
 }
 
+// A length element with a signed VR can hold a negative number. With an empty
+// document, that number is the stored length less one.
+func TestEncapsulatedDocumentThatIsEmptyWithANegativeLengthDisagrees(t *testing.T) {
+	ds := dicom.NewDataSet()
+	ds.Set(dicom.Element{
+		Tag:   dicom.TagEncapsulatedDocumentLength,
+		VR:    dicom.VRSL,
+		Value: dicom.NewInts(dicom.VRSL, -1),
+	})
+	ds.Set(dicom.Element{
+		Tag:   dicom.TagEncapsulatedDocument,
+		VR:    dicom.VROB,
+		Value: dicom.NewBytes(dicom.VROB, nil),
+	})
+
+	doc, err := ds.EncapsulatedDocument()
+	if err != nil {
+		t.Fatalf("EncapsulatedDocument: %v", err)
+	}
+	if len(doc.Bytes) != 0 || doc.Length != dicom.EncapsulatedLengthDisagrees {
+		t.Errorf("got %d bytes and state %v, want no bytes and the state disagrees", len(doc.Bytes), doc.Length)
+	}
+}
+
 func TestEncapsulatedDocumentAbsentIsAValueError(t *testing.T) {
 	_, err := dicom.NewDataSet().EncapsulatedDocument()
 	requireEncapsulatedDocumentError(t, err)

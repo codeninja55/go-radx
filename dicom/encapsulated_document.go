@@ -85,7 +85,7 @@ func (ds *DataSet) EncapsulatedDocument() (*EncapsulatedDocument, error) {
 	}
 	switch {
 	case length == int64(stored):
-	case stored%2 == 0 && length == int64(stored)-1 && doc.Bytes[stored-1] == 0x00:
+	case stored > 0 && stored%2 == 0 && length == int64(stored)-1 && doc.Bytes[stored-1] == 0x00:
 		doc.Bytes = doc.Bytes[:stored-1]
 	default:
 		doc.Length = EncapsulatedLengthDisagrees
