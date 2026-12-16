@@ -373,11 +373,14 @@ func dispatchMessage(
 		}
 		return serveFindMessage(ctx, acc, fh, limits, sink, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
+		if fh, ok := h.(MoveFileHandler); ok {
+			return serveMoveMessage(ctx, acc, fh, move, limits, sink, cmd, ds, pcID, base)
+		}
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, limits, sink, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, dataSetMoveAdapter{mh}, move, limits, sink, cmd, ds, pcID, base)
 	case CommandCGetRQ:
 		if fh, ok := h.(GetFileHandler); ok {
 			return serveGetMessage(ctx, acc, fh, limits, cmd, ds, pcID, base)

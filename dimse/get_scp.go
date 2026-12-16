@@ -112,11 +112,7 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 		// C-STORE the matched instance back to the requestor on the SAME association as a sub-operation.
 		// A wire fault here breaks the association: end the retrieve with a terminal Failure rather than
 		// reporting partial progress over a connection that is gone (PRD §9.2/§9.4).
-		var declared dicom.TransferSyntax
-		if file.Meta != nil {
-			declared = file.Meta.TransferSyntaxUID
-		}
-		subStatus, canceled, storeErr := store.send(ctx, file.DataSet, declared)
+		subStatus, canceled, storeErr := store.send(ctx, file.DataSet, fileTransferSyntax(file))
 		if storeErr != nil {
 			return storeErr
 		}

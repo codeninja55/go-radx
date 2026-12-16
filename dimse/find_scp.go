@@ -197,23 +197,23 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 // the goroutine so it exits promptly.
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
-// findMatch is one yield pulled from a FindHandler's iterator: a status, its identifier (Pending
+// findMatch is one yield pulled from a handler's iterator: a status, its identifier or file (Pending
 // only), and ok=false once the iterator is exhausted. panicked is non-nil when the iterator panicked;
 // the consumer re-panics with it on the association goroutine, where it is reported and aborted.
-type findMatch struct {
+type findMatch[T any] struct {
 	status     Status
-	identifier *dicom.DataSet
+	identifier T
 	ok         bool
 	panicked   *HandlerPanicError
 }
 
-// findMatchPump drives a FindHandler's iter.Seq2 in a tracked goroutine, delivering each yield over a
+// findMatchPump drives a handler's iter.Seq2 in a tracked goroutine, delivering each yield over a
 // channel so the dispatch loop can select between the next match and an inbound C-CANCEL-RQ without a
 // blocking handler wedging the SCP. The goroutine ends when the iterator is exhausted, when the
 // handler's context is cancelled, or when stop is called (idempotent), so it is never fire-and-forget
 // (PRD §9.4).
-type findMatchPump struct {
-	ch       chan findMatch
+type findMatchPump[T any] struct {
+	ch       chan findMatch[T]
 	quit     chan struct{}
 	stopOnce sync.Once
 }
@@ -225,9 +225,11 @@ type findMatchPump struct {
 // still waiting (it is then reported once, by the association), and reports it here with info
 // otherwise. The goroutine is started through sink so Server.Shutdown joins it: an iterator that
 // ignores its context keeps Shutdown from reporting a clean stop, as any other handler does.
-func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet], sink faultSink, info ServerErrorInfo) *findMatchPump {
-	p := &findMatchPump{
-		ch:   make(chan findMatch),
+func newFindMatchPump[T any](
+	ctx context.Context, seq iter.Seq2[Status, T], sink faultSink, info ServerErrorInfo,
+) *findMatchPump[T] {
+	p := &findMatchPump[T]{
+		ch:   make(chan findMatch[T]),
 		quit: make(chan struct{}),
 	}
 	sink.spawn(func() {
@@ -238,7 +240,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 			}
 			hp := newHandlerPanicError(r)
 			select {
-			case p.ch <- findMatch{panicked: hp}:
+			case p.ch <- findMatch[T]{panicked: hp}:
 			case <-ctx.Done():
 				sink.reportFault(hp, info)
 			case <-p.quit:
@@ -247,7 +249,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		}()
 		for status, identifier := range seq {
 			select {
-			case p.ch <- findMatch{status: status, identifier: identifier, ok: true}:
+			case p.ch <- findMatch[T]{status: status, identifier: identifier, ok: true}:
 			case <-ctx.Done():
 				return
 			case <-p.quit:
@@ -256,7 +258,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		}
 		// Iterator exhausted: signal end-of-matches once, then exit.
 		select {
-		case p.ch <- findMatch{ok: false}:
+		case p.ch <- findMatch[T]{ok: false}:
 		case <-ctx.Done():
 		case <-p.quit:
 		}
@@ -268,7 +270,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 // so a handler blocked between yields — once its context is also cancelled — observes the signal and
 // returns; stop covers the case where the dispatch loop ends the query (cancel, terminal, or fault)
 // before the handler is done.
-func (p *findMatchPump) stop() { p.stopOnce.Do(func() { close(p.quit) }) }
+func (p *findMatchPump[T]) stop() { p.stopOnce.Do(func() { close(p.quit) }) }
 
 // sendFindResponse writes one C-FIND-RSP: a Pending response carries the matching identifier dataset
 // (CommandDataSetType present), a terminal response carries none (not present), echoing the request's

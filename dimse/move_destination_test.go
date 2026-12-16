@@ -1,0 +1,290 @@
+package dimse
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/codeninja55/go-radx/dicom"
+	"github.com/codeninja55/go-radx/dimse/acse"
+	"github.com/codeninja55/go-radx/dimse/dul"
+	"github.com/codeninja55/go-radx/dimse/pdu"
+)
+
+type moveDestinationProbe struct {
+	t         *testing.T
+	wantStore *dicom.DataSet
+	stores    int
+	releases  int
+}
+
+func (a *moveDestinationProbe) Store(_ context.Context, ds *dicom.DataSet, _ ...StoreOption) (Status, error) {
+	a.t.Helper()
+	if a.wantStore == nil || ds != a.wantStore {
+		a.t.Fatal("unexpected Store on destination association")
+	}
+	a.stores++
+	return StatusStoreSuccess, nil
+}
+
+func (a *moveDestinationProbe) nextMessageID() uint16 {
+	a.t.Helper()
+	if a.wantStore == nil {
+		a.t.Fatal("unexpected nextMessageID on destination association")
+	}
+	return 1
+}
+
+func (a *moveDestinationProbe) closeTransport() {
+	a.t.Helper()
+	a.t.Fatal("unexpected closeTransport on destination association")
+}
+
+func (a *moveDestinationProbe) Release(ctx context.Context) error {
+	a.releases++
+	return ctx.Err()
+}
+
+func TestMoveDestinationAssociation(t *testing.T) {
+	firstPair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.2", TransferSyntax: dicom.JPEG2000Lossless}
+	secondPair := StorageSyntax{SOPClass: firstPair.SOPClass, TransferSyntax: dicom.JPEGLSLossless}
+	bothPairs := []StorageSyntax{firstPair, secondPair}
+	for _, tt := range []struct {
+		name       string
+		hasCurrent bool
+		pairs      []StorageSyntax
+		pair       StorageSyntax
+		exact      bool
+		wantOpen   []StorageSyntax
+		reject     bool
+	}{
+		{name: "native uses initial", hasCurrent: true},
+		{name: "first pair reopens", hasCurrent: true, pair: firstPair, exact: true, wantOpen: bothPairs[:1]},
+		{name: "known pair reuses", hasCurrent: true, pairs: bothPairs[:1], pair: firstPair, exact: true},
+		{
+			name: "second pair fails to reopen", hasCurrent: true, pairs: bothPairs[:1],
+			pair: secondPair, exact: true, wantOpen: bothPairs, reject: true,
+		},
+		{name: "next native instance retries", pairs: bothPairs, wantOpen: bothPairs},
+		{name: "second pair reuses", hasCurrent: true, pairs: bothPairs, pair: secondPair, exact: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			current := &moveDestinationProbe{t: t}
+			next := &moveDestinationProbe{t: t}
+			var opens int
+			destination := moveDestination{
+				pairs: append([]StorageSyntax(nil), tt.pairs...),
+				open: func(_ context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
+					opens++
+					if tt.wantOpen == nil {
+						t.Fatal("unexpected destination open")
+					}
+					want, err := AddDedicatedContexts(StorageContexts(), tt.wantOpen...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(contexts, want) {
+						t.Error("open did not propose the preset and all known pairs")
+					}
+					if tt.reject {
+						return nil, &AssociationError{Kind: AssociationRejected}
+					}
+					return next, nil
+				},
+			}
+			if tt.hasCurrent {
+				destination.assoc = current
+			}
+
+			got, err := destination.association(t.Context(), tt.pair, tt.exact)
+			var want moveStorageAssociation = current
+			wantOpens, wantReleases := 0, 0
+			if tt.wantOpen != nil {
+				want, wantOpens = next, 1
+				if tt.hasCurrent {
+					wantReleases = 1
+				}
+			}
+			if tt.reject {
+				want = nil
+				rejection, ok := errors.AsType[*AssociationError](err)
+				if !ok || rejection.Kind != AssociationRejected {
+					t.Fatalf("reopen error = %v, want AssociationRejected", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got != want || destination.assoc != want || opens != wantOpens {
+				t.Fatalf("association = %p, current = %p, opens = %d, want %p, %p, %d",
+					got, destination.assoc, opens, want, want, wantOpens)
+			}
+			if current.releases != wantReleases || next.releases != 0 {
+				t.Fatalf("releases = %d/%d, want %d/0", current.releases, next.releases, wantReleases)
+			}
+		})
+	}
+	t.Run("release is idempotent", func(t *testing.T) {
+		current := &moveDestinationProbe{t: t}
+		destination := moveDestination{assoc: current}
+		destination.release()
+		destination.release()
+		if current.releases != 1 || destination.assoc != nil {
+			t.Fatalf("releases = %d, current = %v, want one release and no association", current.releases, destination.assoc)
+		}
+	})
+}
+
+func TestMoveDestinationAssociationContextLimit(t *testing.T) {
+	file := readStoreFixture(t, "liver_j2k.dcm")
+	sop, ok := file.DataSet.GetString(tagSOPClassUID)
+	if !ok {
+		t.Fatal("fixture has no SOP Class UID")
+	}
+	known := StorageSyntax{SOPClass: dicom.SOPClassUID(sop), TransferSyntax: dicom.JPEG2000Lossless}
+	pairs := []StorageSyntax{known}
+	for i := range 128 - len(StorageContexts()) - 1 {
+		pairs = append(pairs, StorageSyntax{
+			SOPClass: dicom.SOPClassUID(fmt.Sprintf("1.2.3.%d", i)), TransferSyntax: dicom.JPEG2000Lossless,
+		})
+	}
+	initial := &moveDestinationProbe{t: t}
+	destination := moveDestination{
+		assoc: initial,
+		pairs: pairs,
+		open: func(context.Context, []PresentationContext) (moveStorageAssociation, error) {
+			t.Fatal("a pair over the context limit must not open an association")
+			return nil, nil
+		},
+	}
+	file.DataSet.SetString(tagSOPClassUID, "1.2.3.128")
+	_, err := destination.store(t.Context(), file, "SCU", 1)
+	var validationErr *ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatalf("over-limit store error = %v, want *ValidationError", err)
+	}
+	if initial.releases != 0 || destination.assoc != initial || !reflect.DeepEqual(destination.pairs, pairs) {
+		t.Fatalf("over-limit pair changed the current association or its pairs: releases = %d", initial.releases)
+	}
+	file.DataSet.SetString(tagSOPClassUID, sop)
+	initial.wantStore = file.DataSet
+	status, err := destination.store(t.Context(), file, "SCU", 1)
+	if err != nil || !status.IsSuccess() || initial.stores != 1 || initial.releases != 0 || destination.assoc != initial {
+		t.Fatalf("known-pair store = (%s, %v), stores = %d, releases = %d, current = %p",
+			status, err, initial.stores, initial.releases, destination.assoc)
+	}
+}
+
+func TestMoveDestinationCancelDuringReopenDial(t *testing.T) {
+	file := readStoreFixture(t, "liver_j2k.dcm")
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	if err := ln.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithDeadline(t.Context(), deadline)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ae, err := NewAE("MOVE", WithTLS(&tls.Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dialReturned := make(chan struct{})
+	peerResult := make(chan error, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			peerResult <- err
+			return
+		}
+		defer conn.Close()
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			peerResult <- err
+			return
+		}
+		// Receiving the first TLS record synchronizes cancellation with AE.dial.
+		var recordType [1]byte
+		_, err = io.ReadFull(conn, recordType[:])
+		cancel()
+		<-dialReturned
+		peerResult <- err
+	}()
+
+	initial := &moveDestinationProbe{t: t}
+	var dialErr error
+	destination := moveDestination{
+		assoc: initial,
+		open: func(ctx context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
+			assoc, err := ae.Associate(ctx, ln.Addr().String(), "DEST", contexts)
+			dialErr = err
+			return assoc, err
+		},
+	}
+	_, err = destination.store(ctx, file, "SCU", 1)
+	close(dialReturned)
+	if peerErr := <-peerResult; peerErr != nil {
+		t.Fatal(peerErr)
+	}
+	var associationErr *AssociationError
+	if !errors.As(dialErr, &associationErr) || associationErr.Kind != AssociationNotEstablished || initial.releases != 1 {
+		t.Fatalf("reopen dial error = %v, initial releases = %d", dialErr, initial.releases)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("store error = %v, want context.Canceled so C-CANCEL excludes it from Failed", err)
+	}
+}
+
+func TestMoveDestinationClosesTransportWhenReleaseTimesOut(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	clientConn := dul.NewConn(client, time.Second)
+	peerConn := dul.NewConn(peer, time.Second)
+	contexts := StorageContexts()
+	peerResult := make(chan error, 1)
+	go func() {
+		_, err := acse.Accept(ctx, peerConn, acse.AcceptParams{
+			CalledAETitle: "DEST", Supported: toSupportedContexts(contexts),
+		})
+		if err != nil {
+			peerResult <- err
+			return
+		}
+		request, err := peerConn.ReadPDU(ctx)
+		if err != nil {
+			peerResult <- err
+			return
+		}
+		if _, ok := request.(*pdu.ReleaseRQ); !ok {
+			peerResult <- fmt.Errorf("got %T, want A-RELEASE-RQ", request)
+			return
+		}
+		_, err = peerConn.ReadPDU(ctx)
+		peerResult <- err
+	}()
+
+	requestor, err := acse.Associate(ctx, clientConn, acse.Request{
+		CalledAETitle: "DEST", CallingAETitle: "MOVE", MaxPDULength: 16384, Contexts: toPDUContextsRQ(contexts),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := moveDestination{assoc: &Association{requestor: requestor}, acseTimeout: 50 * time.Millisecond}
+	destination.release()
+	if err := <-peerResult; !errors.Is(err, io.EOF) {
+		t.Fatalf("destination transport read after unanswered release = %v, want EOF", err)
+	}
+}

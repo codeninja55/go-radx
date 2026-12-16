@@ -3,6 +3,9 @@ package dimse
 import (
 	"context"
 	"errors"
+	"iter"
+	"slices"
+	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/dimse/acse"
@@ -25,11 +28,117 @@ func (s moveSupport) resolveDestination(dest AETitle) (string, bool) {
 	return addr, ok
 }
 
+type moveStorageAssociation interface {
+	Store(context.Context, *dicom.DataSet, ...StoreOption) (Status, error)
+	Release(context.Context) error
+	nextMessageID() uint16
+	closeTransport()
+}
+
+func (a *Association) closeTransport() {
+	_ = a.requestor.Conn().Close()
+}
+
+type moveDestination struct {
+	assoc       moveStorageAssociation
+	open        func(context.Context, []PresentationContext) (moveStorageAssociation, error)
+	acseTimeout time.Duration
+	pairs       []StorageSyntax
+}
+
+func (d *moveDestination) store(
+	ctx context.Context, file *dicom.File, originator AETitle, messageID uint16,
+) (Status, error) {
+	declared := fileTransferSyntax(file)
+	pixelData, hasPixelData := file.DataSet.Get(dicom.TagPixelData)
+	if err := validateStoreTransferSyntax(declared, pixelData, hasPixelData); err != nil {
+		return Status{}, err
+	}
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	pair := StorageSyntax{SOPClass: dicom.SOPClassUID(sop), TransferSyntax: declared}
+	exact := hasPixelData && isEncapsulatedDeclaration(declared) && dicom.UID(sop).IsValid()
+	assoc, err := d.association(ctx, pair, exact)
+	if err != nil {
+		return Status{}, err
+	}
+	return assoc.Store(ctx, file.DataSet,
+		WithStoreMessageID(assoc.nextMessageID()),
+		WithMoveOriginator(originator, messageID),
+		WithStoreTransferSyntax(declared),
+	)
+}
+
+func (d *moveDestination) association(
+	ctx context.Context, pair StorageSyntax, exact bool,
+) (moveStorageAssociation, error) {
+	newPair := exact && !slices.Contains(d.pairs, pair)
+	if d.assoc != nil && !newPair {
+		return d.assoc, nil
+	}
+	pairs := d.pairs
+	if newPair {
+		pairs = append(pairs, pair)
+	}
+	contexts, err := AddDedicatedContexts(StorageContexts(), pairs...)
+	if err != nil {
+		return nil, err
+	}
+	d.release()
+	d.pairs = pairs
+	assoc, err := d.open(ctx, contexts)
+	if err != nil {
+		// Association setup wraps dial and negotiation errors. Use the handler context to
+		// distinguish an interrupted reopen from a timeout while the handler is still live.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	d.assoc = assoc
+	return assoc, nil
+}
+
+func (d *moveDestination) release() {
+	if d.assoc == nil {
+		return
+	}
+	// Track and release every destination association; never fire-and-forget (PRD §9.4).
+	// The release rides a fresh context (NOT the move ctx, which may be cancelled) bounded
+	// by the AE's ACSE timeout; a non-positive timeout means unbounded (mirroring AE.acseContext) so a
+	// Server configured with WithACSETimeout(0) still writes the A-RELEASE-RQ rather than handing the
+	// release an already-expired context.
+	releaseCtx := context.Background()
+	if d.acseTimeout > 0 {
+		var cancel context.CancelFunc
+		releaseCtx, cancel = context.WithTimeout(releaseCtx, d.acseTimeout)
+		defer cancel()
+	}
+	if err := d.assoc.Release(releaseCtx); err != nil {
+		// An incomplete release can leave the transport open after the requestor stops reading.
+		d.assoc.closeTransport()
+	}
+	d.assoc = nil
+}
+
+type dataSetMoveAdapter struct{ MoveHandler }
+
+func (h dataSetMoveAdapter) MoveFile(
+	ctx context.Context, query *dicom.DataSet, level QueryLevel, dest AETitle, info OpInfo,
+) iter.Seq2[Status, *dicom.File] {
+	return func(yield func(Status, *dicom.File) bool) {
+		for status, ds := range h.Move(ctx, query, level, dest, info) {
+			if !yield(status, &dicom.File{DataSet: ds}) {
+				return
+			}
+		}
+	}
+}
+
 // serveMoveMessage services one inbound C-MOVE-RQ over an established acceptor association. It
 // validates the negotiated context is a Query/Retrieve MOVE model (the guard analogous to
 // validateFindContext), reads the query identifier and level, resolves the Move Destination AE
 // against the Server's known-AE table, opens a SEPARATE outbound association to that destination,
-// drives the MoveHandler's iterator, and C-STOREs each matched instance to the destination as a
+// drives the MoveHandler or MoveFileHandler iterator, and C-STOREs each matched instance to the destination as a
 // sub-operation — each with a distinct, non-zero Message ID read through the full receiveMessage
 // reassembly loop (DIMSE-016). It reports the running Remaining/Completed/Failed/Warning counts in
 // one Pending C-MOVE-RSP per matched instance, then a terminal C-MOVE-RSP: 0x0000 when all
@@ -37,9 +146,9 @@ func (s moveSupport) resolveDestination(dest AETitle) (string, bool) {
 // (never laundered into Success, PRD §9.2). An unresolvable destination is answered with a single
 // terminal 0xA801 RSP before any match is requested.
 //
-// The outbound destination association is opened from this dispatch goroutine, released cleanly when
-// the move ends (success, failure, or fault), and never left dangling (PRD §9.4); a failure to open
-// it is a terminal 0xA702, not a panic. The handler's context is derived from ctx, so Server.Shutdown
+// The outbound destination association is opened from this dispatch goroutine and released when
+// superseded or when the move ends (success, failure, or fault). It never dangles (PRD §9.4). Failure to open
+// the initial association is a terminal 0xA702, not a panic. The handler's context is derived from ctx, so Server.Shutdown
 // (which cancels ctx) stops an in-flight move and the destination association is torn down.
 //
 // The dispatcher honours a C-CANCEL-RQ arriving on the inbound association mid-retrieve by cancelling
@@ -49,7 +158,7 @@ func (s moveSupport) resolveDestination(dest AETitle) (string, bool) {
 // Pending (PS3.4 C.4.2.2.3, PS3.7 §9.3.2.3). It reuses the C-FIND cancel watcher: the sub-operation
 // C-STOREs ride the separate destination association, so the only valid inbound message while a move
 // is in flight is a C-CANCEL-RQ.
-func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, move moveSupport, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
+func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler, move moveSupport, limits receiveLimits, sink faultSink, cmd CommandSet, ds *dicom.DataSet, pcID uint8, info OpInfo) error {
 	m := acc.Machine()
 	if err := validateMoveContext(cmd, pcID, acceptedAbstractSyntaxResolver(acc), m.CurrentState()); err != nil {
 		return err
@@ -100,27 +209,22 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 	if err != nil {
 		return sendMoveResponse(ctx, acc, cmd, pcID, NewStatus(0xA702, ServiceClassMove), SubOperationCounts{})
 	}
-	// The destination association is tracked and released when the move ends — never fire-and-forget
-	// (PRD §9.4). The release rides a fresh context (NOT the move ctx, which may be cancelled) bounded
-	// by the AE's ACSE timeout; a non-positive timeout means unbounded (mirroring AE.acseContext) so a
-	// Server configured with WithACSETimeout(0) still writes the A-RELEASE-RQ rather than handing the
-	// release an already-expired context.
-	defer func() {
-		releaseCtx := context.Background()
-		if d := move.ae.config().acseTimeout; d > 0 {
-			var cancel context.CancelFunc
-			releaseCtx, cancel = context.WithTimeout(releaseCtx, d)
-			defer cancel()
-		}
-		_ = destAssoc.Release(releaseCtx)
-	}()
+	destination := moveDestination{
+		assoc:       destAssoc,
+		acseTimeout: move.ae.config().acseTimeout,
+		open: func(ctx context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
+			return move.ae.Associate(ctx, destAddr, dest, contexts)
+		},
+	}
+	defer destination.release()
 
 	// Derive a cancellable context for the handler so a C-CANCEL-RQ (or Server.Shutdown) stops its
 	// iterator.
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	matches := newFindMatchPump(handlerCtx, h.Move(handlerCtx, query, level, dest, info), sink, errorInfoFor(info))
+	instances := h.MoveFile(handlerCtx, query, level, dest, info)
+	matches := newFindMatchPump(handlerCtx, instances, sink, errorInfoFor(info))
 	defer matches.stop()
 
 	// A single inbound watcher reads the inbound association for an interleaved C-CANCEL-RQ for the
@@ -185,7 +289,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 				return sendMoveResponse(ctx, acc, cmd, pcID, moveTerminalStatus(counts), counts)
 			}
 			instance := match.identifier
-			if instance == nil {
+			if instance == nil || instance.DataSet == nil {
 				// A Pending match must carry an instance to store; a nil instance is a handler bug.
 				// Count it as a failed sub-operation rather than panicking (fail-closed).
 				counts.Failed++
@@ -202,10 +306,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 			// the originator is the request SCU, not this Move SCP, so destinations attribute the
 			// retrieve to the right AE). The store rides handlerCtx so the cancel watcher aborts an
 			// in-flight store the moment a C-CANCEL-RQ arrives.
-			subStatus, storeErr := destAssoc.Store(handlerCtx, instance,
-				WithStoreMessageID(destAssoc.nextMessageID()),
-				WithMoveOriginator(info.CallingAETitle, cmd.MessageID),
-			)
+			subStatus, storeErr := destination.store(handlerCtx, instance, info.CallingAETitle, cmd.MessageID)
 
 			// Re-check the cancel watch BEFORE counting or sending the Pending: a C-CANCEL-RQ that
 			// arrived while the store was in flight queued its result and only THEN cancelled
@@ -229,11 +330,10 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveHandler, mo
 				// The store was interrupted by the C-CANCEL (it unwound from the context
 				// cancellation), not refused by the destination: it is neither completed nor a
 				// destination failure, so it is left out of the counts the terminal Cancel
-				// reports. A genuine wire fault that merely raced the cancel does not satisfy
-				// errors.Is(context.Canceled) and still counts as failed below.
+				// reports. Other errors still count as failed below.
 			case storeErr != nil:
-				// The sub-operation C-STORE faulted on the wire (the destination association broke);
-				// count it as a failed sub-operation and continue reporting progress.
+				// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
+				// break the destination association, but the retrieve can continue reporting progress.
 				counts.Failed++
 			case subStatus.IsWarning():
 				counts.Warning++
