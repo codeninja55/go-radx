@@ -204,7 +204,7 @@ func (e *Extractor) Close() error
 type Document struct {
 	Pages    []Page
 	Engine   string // name and version of the engine, for an audit record
-	Repaired bool   // the engine found damage in the document structure and read the document
+	Damaged  bool   // the engine reported a problem in the document structure and read the document
 }
 
 type Page struct {
@@ -216,8 +216,9 @@ type Page struct {
 ```
 
 `PageUnreadable` means that the document opened and this page gave a warning and no text. The other pages are still
-returned. `Repaired` is true when the engine reports a warning for the document and not for one page, for example a
-cross-reference table that it rebuilt.
+returned. `Damaged` is true when the engine reports a warning for the document and not for one page. The engine does
+not report every repair: it rebuilds a missing or wrong cross-reference table with no report. Two reviews showed
+this, so the field does not claim more.
 
 Limits, each with a default and an option:
 
@@ -226,14 +227,28 @@ Limits, each with a default and an option:
 | Document size | 64 MiB |
 | Pages | 2,000 |
 | Extracted text of one document | 16 MiB |
+| Decoded size of one stream | 8 MiB |
 | Time of one call, when the context has no earlier deadline | 60 s |
 
 The errors are `ErrNotPDF`, `ErrPasswordRequired`, `ErrWrongPassword`, `ErrLimitExceeded`, `ErrEngine` and
 `ErrClosed`, matched with `errors.Is`. `ErrEngine` is a failure of the engine that is not one of the others.
 
-The engine has its own limits for the decoded size of a stream and for the operators and glyphs of a page. The module
-keeps the defaults of the engine. When the engine reports that one of them was reached, the call returns
-`ErrLimitExceeded`.
+The engine has its own limits for the operators and glyphs of a page and for the size of the page list. When the
+engine reports one of them, the call returns `ErrLimitExceeded`. Two limits of the engine do not cut text (the count
+of images of a page, and the length of the warning list of a page), and the page is then "partial".
+
+The module sets the limit of the engine for the decoded size of one stream to 8 MiB. The default of the engine is
+64 MiB. A measurement showed why: the engine uses about 70 bytes of memory for each byte of a string in the page
+content, before its glyph limit applies. A PDF of 121 KiB with one string of 60 MiB used 3.7 GiB. With 8 MiB the
+largest use that was measured is about 530 MiB. This is a measured worst case and not a proven bound.
+
+An error of the module does not wrap an error of the engine. A review showed that the cause in the chain held a name
+from the document. The module passes on one error only: a read error of the reader of the caller.
+
+The engine has no error value for a page list that is too large, and no code that tells its limits apart. The module
+compares three message texts of the engine. A test for each one fails when a new engine version changes the text.
+
+`Document.Engine` comes from the build information, so it names the version that the build of the caller selected.
 
 An `Extractor` is safe for concurrent use. It extracts the pages of one document one after the other, so the memory of
 a call does not grow with the number of processors. The text covers the page content and the text that annotations

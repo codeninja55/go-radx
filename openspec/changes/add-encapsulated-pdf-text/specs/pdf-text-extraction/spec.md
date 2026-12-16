@@ -13,11 +13,11 @@ The module SHALL return one result for each page of a PDF, in page order. Each r
 text of the page, and a page status. Lines SHALL be separated by LF. The result of a document SHALL hold the name and
 version of the engine, and SHALL tell if the engine reported damage in the structure of the document.
 
-#### Scenario: Engine repaired the document
+#### Scenario: Engine reports damage of the document
 
-- **WHEN** the cross-reference table of a PDF is wrong and the engine rebuilds it
+- **WHEN** an entry of the cross-reference table of a PDF is wrong and the engine reports that it rebuilt the table
 - **THEN** the result holds the text of each page
-- **AND** the result of the document is marked as repaired
+- **AND** the result of the document is marked as damaged
 
 #### Scenario: Engine is named
 
@@ -67,6 +67,16 @@ The module SHALL NOT guess a character. A page that has text and a warning of th
 "partial". The module SHALL remove control characters other than LF and TAB from the page text. The page result SHALL
 hold the count of removed characters plus the U+FFFD characters that the engine returned, and a count above zero SHALL
 give the status "partial".
+
+#### Scenario: Page has many problems
+
+- **WHEN** a page has text and more than 255 content parts that the engine cannot decode
+- **THEN** the page text holds the text and the page has the status "partial"
+
+#### Scenario: Page has many images
+
+- **WHEN** a page has text and more than 10,000 images
+- **THEN** the page text holds the text and the page has the status "partial"
 
 #### Scenario: Engine returns a control character
 
@@ -140,10 +150,10 @@ module SHALL return an error that matches `ErrPasswordRequired` when the caller 
 
 ### Requirement: Resource limits are enforced
 
-The module SHALL enforce a largest document size, a largest page count, a largest size of the extracted text of one
-document, and a largest time of one call. Each limit SHALL have a default and an option. The time limit SHALL apply when
-the context of the call has no earlier deadline. When a document exceeds a limit, the module SHALL return an error that
-matches `ErrLimitExceeded`. A limit of the engine that is reached SHALL give the same error.
+The module SHALL limit the document size, the page count, the extracted text size, the decoded size of one stream, and
+the time of one call. Each limit SHALL have a default and an option. A document that exceeds a limit SHALL give an
+error that matches `ErrLimitExceeded`. A limit of the engine that cuts the content of a page SHALL give the same
+error. The time limit SHALL apply when the context has no earlier deadline.
 
 #### Scenario: Document is larger than the size limit
 
@@ -162,15 +172,18 @@ matches `ErrLimitExceeded`. A limit of the engine that is reached SHALL give the
 
 #### Scenario: Time limit with a context that has no deadline
 
-- **WHEN** the caller passes a context with no deadline, sets the time limit to the smallest value, and the page has
-  many operators
+- **WHEN** the caller passes a context with no deadline and sets the time limit to the smallest value
 - **THEN** the error matches `ErrLimitExceeded`
 
 #### Scenario: Content inflates far past its stored size
 
-- **WHEN** a small PDF has content that inflates to 512 MiB
+- **WHEN** a small PDF has content that inflates past the stream limit
 - **THEN** the call returns an error that matches `ErrLimitExceeded`
-- **AND** the process uses less than 1 GiB for the call
+
+#### Scenario: Page list is larger than the limit of the engine
+
+- **WHEN** the page list of a PDF has 50,000 entries
+- **THEN** the error matches `ErrLimitExceeded`
 
 #### Scenario: Extractor is used after a limit error
 
@@ -179,8 +192,8 @@ matches `ErrLimitExceeded`. A limit of the engine that is reached SHALL give the
 
 ### Requirement: A context stops an extraction
 
-The module SHALL stop an extraction when its context ends, and SHALL return the context error. The extractor SHALL stay
-usable.
+The module SHALL stop an extraction when its context ends, and SHALL return the context error. It SHALL NOT return a
+document when the context ended before the result. The extractor SHALL stay usable.
 
 #### Scenario: Context is already done
 
@@ -194,24 +207,32 @@ usable.
 
 ### Requirement: Document text stays out of errors and logs
 
-The module SHALL NOT write a log. An error of the module SHALL NOT hold text or bytes of the document.
+The module SHALL NOT write a log. An error of the module SHALL NOT hold text or bytes of the document, in its text or
+in its chain. The module SHALL return a read error of the reader of the caller as it is.
+
+#### Scenario: Reader of the caller fails
+
+- **WHEN** the reader of the caller returns an error
+- **THEN** the call returns that error and not `ErrNotPDF`
 
 #### Scenario: Error for a damaged document
 
 - **WHEN** a document that holds text fails to open
 - **THEN** the error text holds no text of the document
+- **AND** the error wraps no error of the engine
 
 ### Requirement: The module is independent of the root module
 
-The module SHALL NOT import a package of the root module. It SHALL build with cgo off. The packages that the module
-imports SHALL NOT include a network package or a package that starts a process.
+The module SHALL NOT import a package of the root module. It SHALL build with cgo off. The packages that the library
+package imports SHALL NOT include a network package or a package that starts a process. The maintainer command for
+the corpus comparison is not part of the library package.
 
 #### Scenario: Build without cgo and without the workspace
 
 - **WHEN** the module is built with `CGO_ENABLED=0` and `GOWORK=off`
 - **THEN** the build passes
 - **AND** the module graph does not hold the root module
-- **AND** the package list of the module holds no `net` package and no `os/exec`
+- **AND** the package list of the library package holds no `net` package and no `os/exec`
 
 ### Requirement: An extractor is safe for concurrent use
 

@@ -59,7 +59,7 @@ A document that still has its DICOM pad byte is read: one NULL byte after the PD
 type Document struct {
     Pages    []Page
     Engine   string // name and version of the engine, for an audit record
-    Repaired bool   // the engine found damage in the document structure and read it in spite of it
+    Damaged  bool   // the engine reported a problem in the document structure and read it in spite of it
 }
 
 type Page struct {
@@ -81,6 +81,10 @@ Each page has one status:
 
 `UnmappedChars` counts each control character other than LF and TAB that the module removed from the text, and each
 U+FFFD in the text.
+
+`Damaged` is true when the engine reports a problem in the structure of the document. The engine does not report
+every repair: it rebuilds a missing or wrong cross-reference table with no report. A false value does not prove that
+the document is intact.
 
 ## What a status does not tell you
 
@@ -104,10 +108,18 @@ Each limit has a default and an option of `New`. A document that exceeds a limit
 | Document size | 64 MiB | `WithMaxDocumentSize` |
 | Pages | 2,000 | `WithMaxPages` |
 | Extracted text of one document | 16 MiB | `WithMaxTextSize` |
+| Decoded size of one stream | 8 MiB | `WithMaxStreamSize` |
 | Time of one call | 60 s | `WithTimeout` |
 
-The engine has its own limits for the decoded size of one stream (64 MiB) and for the operators and glyphs of one
-page. When the engine reaches one of them, the call returns `ErrLimitExceeded`.
+The engine has its own limits for the operators and glyphs of one page and for the size of the page list. When the
+engine reaches one of them, the call returns `ErrLimitExceeded`. Two limits of the engine do not cut text, and the
+page then has the status `PagePartial`: more than 10,000 images on one page, and more than 255 problems on one page.
+
+The stream limit bounds the memory of a call. The engine can use about 70 bytes of memory for each decoded byte of
+page content. With the default, the largest use that was measured is about 530 MiB, for a PDF of 14 KiB whose page
+is one string of 7 MiB. With the default of the engine (64 MiB), a PDF of 121 KiB used 3.7 GiB. Raise
+`WithMaxStreamSize` only for documents that you trust. A stream above the limit can also be a large embedded font:
+the call then returns `ErrLimitExceeded`.
 
 The context of `Extract` stops the call. When the context has a deadline that is earlier than the time limit, the
 call returns the error of the context.
@@ -134,8 +146,9 @@ doc, err := extractor.Extract(ctx, r, size, pdftext.WithPassword(password))
 
 ## Protected health information
 
-Extracted text can hold protected health information (PHI). The module does not log. The text of an error holds no
-text and no bytes of the document.
+Extracted text can hold protected health information (PHI). The module does not log. An error of the module holds
+no text and no bytes of the document, in its text and in its chain: the module does not wrap an error of the engine.
+The one error that the module passes on is a read error of your own reader.
 
 ## Text order and content
 
@@ -147,8 +160,9 @@ text and no bytes of the document.
 ## Engine
 
 The engine is [`github.com/giraffesyo/pdf`](https://github.com/giraffesyo/pdf) v0.10.0, a pure Go library under the
-Apache-2.0 licence. `Document.Engine` holds the name and version. The module hides the engine, so a later change of
-engine does not change your code.
+Apache-2.0 licence. `Document.Engine` holds the name and the version that your build selected, which can be later
+than the version that the module requires. The module hides the engine, so a later change of engine does not change
+your code.
 
 Before a version change of the engine, a maintainer runs the corpus comparison on a directory of PDF files with the
 old and the new version:
@@ -158,7 +172,9 @@ cd pdftext
 GOWORK=off go run ./cmd/corpus-compare <directory>
 ```
 
-The command prints counts only. It compares the text with Poppler `pdftotext` when that program is installed.
+The command prints counts only. It compares the text with Poppler `pdftotext` when that program is installed. The
+baseline for v0.10.0 on the 1,132 files of the pdf.js test set (commit `79cabe3`) is: 19 files failed, 1,481 pages
+with text, 32 partial, 448 with no text, 35 unreadable, and a mean word agreement of 0.888 on 147 files.
 
 ## Not verified
 

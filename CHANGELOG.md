@@ -21,7 +21,7 @@ legacy codebase (`legacy-main`) and are not continued here.
   `*ValueError`. (#PRNUM)
 - `pdftext` module: a new module, `github.com/codeninja55/go-radx/pdftext`, extracts the text of a PDF page by page.
   Each page has a status ("text", "partial", "no text" or "unreadable"), and each call has limits on document size,
-  pages, extracted text and time. The module is separate from the root module, so a user of the root module gets no
+  pages, extracted text, decoded stream size and time. The module is separate from the root module, so a user of the root module gets no
   new dependency. It needs Go 1.27.3. Its engine is `github.com/giraffesyo/pdf`. It does not run OCR. Its first tag
   will be `pdftext/v0.1.0`. (#PRNUM)
 

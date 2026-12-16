@@ -212,8 +212,8 @@ errors, and the resourceType registry. The `convert` package returns release-exp
   "No text" is not the same as "scan": it also covers a blank page and characters that the engine dropped.
 - **Unmapped character** (`UnmappedChars`) — a character with no reliable Unicode value: a removed control character
   or a U+FFFD.
-- **Repaired document** (`Document.Repaired`) — a document whose structure was damaged and that the engine read in
-  spite of it.
+- **Damaged document** (`Document.Damaged`) — a document for which the engine reported a problem in its structure
+  and that the engine read in spite of it. The engine does not report every repair.
 
 ## Go-API canonical types (PRD §8.1)
 

@@ -43,7 +43,7 @@
 - [x] 3.4 State the engine, its version and its licence notices in the module documentation.
 - [x] 3.5 Add the corpus comparison as a script that a maintainer runs before a version change of the engine.
 - [x] 3.6 Run a GoReleaser snapshot with a `pdftext/` tag on the commit and record the result.
-- [x] 3.7 Check that the package list of `pdftext` holds no `net` package and no `os/exec`.
+- [x] 3.7 Check that the package list of the `pdftext` library package holds no `net` package and no `os/exec`.
 
 ## 4. Documentation
 
