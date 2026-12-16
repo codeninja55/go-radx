@@ -122,7 +122,7 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	pcID, ts, ok := a.contextForStorage(dicom.SOPClassUID(sopClass), cfg.transferSyntax, hasPixelData)
 	if !ok {
 		assocErr := &AssociationError{Kind: AssociationNoAcceptedContext}
-		if isEncapsulatedDeclaration(cfg.transferSyntax) {
+		if isEncapsulatedDeclaration(cfg.transferSyntax) && hasPixelData {
 			assocErr.TransferSyntax = cfg.transferSyntax
 		}
 		if dicom.UID(sopClass).IsValid() {

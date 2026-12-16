@@ -204,7 +204,6 @@ func TestStoreOnlyEncapsulatedContextAccepted(t *testing.T) {
 			dataSet: sampleStoreDataSet(),
 			options: []StoreOption{WithStoreTransferSyntax(dicom.JPEGLSLossless)},
 			wantSOP: sopClass,
-			wantTS:  dicom.JPEGLSLossless,
 		},
 	}
 	for _, tt := range tests {

@@ -58,8 +58,9 @@ type AssociationError struct {
 	Detail string
 	// SOPClassUID identifies the required abstract syntax for AssociationNoAcceptedContext.
 	SOPClassUID dicom.SOPClassUID
-	// TransferSyntax is the declared transfer syntax for AssociationNoAcceptedContext when
-	// the declaration is encapsulated. It is empty when only an uncompressed context was acceptable.
+	// TransferSyntax is the declared transfer syntax for AssociationNoAcceptedContext when the
+	// operation required a context with exactly that syntax. It is empty when any uncompressed
+	// syntax was acceptable.
 	TransferSyntax dicom.TransferSyntax
 }
 
