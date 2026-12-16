@@ -14,6 +14,8 @@
 // The text is in the reading order that the engine works out from the positions of
 // the characters. It includes the text that annotations paint on the page, such as
 // a filled form field. It can include text that a viewer does not show.
+//
+// Stability: experimental. Pre-1.0; the API may change between v0.x releases.
 package pdftext
 
 import (
