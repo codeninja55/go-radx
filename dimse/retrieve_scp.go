@@ -28,7 +28,8 @@ func countRetrieve(ctx context.Context, h any, query *dicom.DataSet, level Query
 
 // statusSubOperationsAllFailed is the final status of a retrieve whose sub-operations all failed:
 // "Failed: Sub-operations Complete - All yielding Failure" in the Cxxx range (PS3.4 Tables C.4-2 and
-// C.4-3). 0xA702 is "Refused: Out of resources", which names another condition.
+// C.4-3). 0xA702 is "Refused: Out of resources", which names another condition. DCMTK and
+// pynetdicom answer 0xA702 for this case, so a requestor must accept either Failure status.
 const statusSubOperationsAllFailed = 0xC000
 
 // maxFailedUIDListLength is the longest UI value that an explicit VR transfer syntax can carry (PS3.5 7.1.2).

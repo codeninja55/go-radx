@@ -63,7 +63,8 @@ func TestGetFilePreservesCompressedPixelData(t *testing.T) {
 }
 
 func TestGetFileSkipsMissingCompressedContext(t *testing.T) {
-	file := readStoreFixture(t, getCompressedFixture)
+	// The fixture is lossy, so no build decompresses it for an uncompressed context.
+	file := readStoreFixture(t, "JPGExtended.dcm")
 	sop, _ := file.DataSet.GetString(tagSOPClassUID)
 	checkGetFilePartialFailure(t, file, dicom.SOPClassUID(sop))
 }

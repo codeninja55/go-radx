@@ -44,8 +44,8 @@ type moveDestination struct {
 	open        func(context.Context, []PresentationContext) (moveStorageAssociation, error)
 	acseTimeout time.Duration
 	pairs       []StorageSyntax
-	// opened records that one association opened. Until then, a failed open marks the destination
-	// unreachable, and the later instances fail without another dial.
+	// opened records that one association opened. Until then, a failed open that proposed no new
+	// pair marks the destination unreachable, and the later instances fail without another dial.
 	opened      bool
 	unreachable error
 }
@@ -103,7 +103,9 @@ func (d *moveDestination) association(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		if !d.opened {
+		// A refusal of a proposal with a new pair can be a refusal of that pair, so only a failed
+		// open of the pairs that are already known marks the destination unreachable.
+		if !d.opened && !newPair {
 			d.unreachable = err
 		}
 		return nil, err

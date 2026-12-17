@@ -270,6 +270,9 @@ func TestMoveFileSubOperations(t *testing.T) {
 	nativeFile := &dicom.File{DataSet: native}
 	rle := rleStoreFixture(t, "MR2_UNCI.dcm")
 	rle.DataSet.SetString(tagSOPClassUID, sop)
+	// A lossy instance is never decompressed, in any build.
+	lossy := readStoreFixture(t, "JPGExtended.dcm")
+	lossy.DataSet.SetString(tagSOPClassUID, sop)
 	const explicit = dicom.ExplicitVRLittleEndian
 	const j2k = dicom.JPEG2000Lossless
 	const jls = dicom.JPEGLSLossless
@@ -290,7 +293,7 @@ func TestMoveFileSubOperations(t *testing.T) {
 			wantSyntax: []dicom.TransferSyntax{explicit, explicit}, opens: 1,
 		},
 		{
-			name: "compressed presentation context refused", handler: moveFileTestHandler{first, nativeFile},
+			name: "compressed presentation context refused", handler: moveFileTestHandler{lossy, nativeFile},
 			wantSyntax: []dicom.TransferSyntax{explicit}, failed: 1, opens: 1,
 		},
 		{

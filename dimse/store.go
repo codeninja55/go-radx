@@ -76,8 +76,11 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 }
 
 // Store transmits one data set via C-STORE (PS3.4 B.2). WithStoreTransferSyntax declares its
-// transfer syntax. Encapsulated pixel data requires an accepted context for the SOP Class with
-// that exact syntax. Without pixel data, an encapsulated declaration selects only an
+// transfer syntax. Encapsulated pixel data goes unchanged in an accepted context for the SOP Class
+// with that exact syntax. Without such a context, Store decompresses lossless pixel data and sends
+// a copy in an accepted uncompressed context (PS3.5 10.1); ds is unchanged, and
+// WithStoreSentTransferSyntax reports the syntax in use. Store never decompresses lossy pixel data.
+// Without pixel data, an encapsulated declaration selects only an
 // uncompressed context (PS3.5 A.4). An uncompressed or absent declaration
 // selects only an uncompressed context. Store encodes the data set in the selected syntax.
 // A missing context returns an *AssociationError of kind AssociationNoAcceptedContext before

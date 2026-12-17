@@ -53,47 +53,51 @@ func rleStoreFixture(t *testing.T, name string) *dicom.File {
 }
 
 func TestStoreDecompressesLosslessPixelData(t *testing.T) {
-	original := readStoreFixture(t, "MR2_UNCI.dcm")
-	originalPixels, _ := original.DataSet.Get(dicom.TagPixelData)
-	file := rleStoreFixture(t, "MR2_UNCI.dcm")
-	declared := file.Meta.TransferSyntaxUID
-	sop, _ := file.DataSet.GetString(tagSOPClassUID)
-	sopClass := dicom.SOPClassUID(sop)
-	want := nativeStorePixels(t, file.DataSet, declared)
-	before := encodeStorePixelElement(t, file.DataSet, declared)
+	for _, accepted := range []dicom.TransferSyntax{
+		dicom.ImplicitVRLittleEndian, dicom.ExplicitVRLittleEndian, dicom.ExplicitVRBigEndian,
+	} {
+		t.Run(accepted.Name(), func(t *testing.T) {
+			original := readStoreFixture(t, "MR2_UNCI.dcm")
+			file := rleStoreFixture(t, "MR2_UNCI.dcm")
+			declared := file.Meta.TransferSyntaxUID
+			sop, _ := file.DataSet.GetString(tagSOPClassUID)
+			sopClass := dicom.SOPClassUID(sop)
+			want := nativeStorePixels(t, original.DataSet, original.Meta.TransferSyntaxUID)
+			before := encodeStorePixelElement(t, file.DataSet, declared)
 
-	supported := []PresentationContext{NewPresentationContext(1, sopClass, dicom.ExplicitVRLittleEndian)}
-	proposed := []PresentationContext{
-		NewPresentationContext(1, sopClass, dicom.ExplicitVRLittleEndian),
-		NewPresentationContext(3, sopClass, declared),
-	}
-	handler := &serverTestHandler{storeStatus: StatusStoreSuccess}
-	assoc, _ := associateToStoreServer(t, supported, proposed, handler)
+			supported := []PresentationContext{NewPresentationContext(1, sopClass, accepted)}
+			proposed := []PresentationContext{
+				NewPresentationContext(1, sopClass, accepted),
+				NewPresentationContext(3, sopClass, declared),
+			}
+			handler := &serverTestHandler{storeStatus: StatusStoreSuccess}
+			assoc, _ := associateToStoreServer(t, supported, proposed, handler)
 
-	var sent dicom.TransferSyntax
-	status, err := assoc.Store(t.Context(), file.DataSet,
-		WithStoreTransferSyntax(declared), WithStoreSentTransferSyntax(&sent))
-	if err != nil || !status.IsSuccess() {
-		t.Fatalf("Store status = %v, error type = %T", status, err)
-	}
-	if sent != dicom.ExplicitVRLittleEndian {
-		t.Errorf("sent transfer syntax = %q, want Explicit VR Little Endian", sent)
-	}
-	if !bytes.Equal(encodeStorePixelElement(t, file.DataSet, declared), before) {
-		t.Error("Store changed the caller's data set")
-	}
+			var sent dicom.TransferSyntax
+			status, err := assoc.Store(t.Context(), file.DataSet,
+				WithStoreTransferSyntax(declared), WithStoreSentTransferSyntax(&sent))
+			if err != nil || !status.IsSuccess() {
+				t.Fatalf("Store status = %v, error type = %T", status, err)
+			}
+			if sent != accepted {
+				t.Errorf("sent transfer syntax = %q, want %q", sent, accepted)
+			}
+			if !bytes.Equal(encodeStorePixelElement(t, file.DataSet, declared), before) {
+				t.Error("Store changed the caller's data set")
+			}
 
-	handler.mu.Lock()
-	defer handler.mu.Unlock()
-	if op := handler.storeOp; op == nil || op.PresentationID != 1 || op.TransferSyntax != dicom.ExplicitVRLittleEndian {
-		t.Fatal("server did not receive the store on the uncompressed presentation context")
-	}
-	got := nativeStorePixels(t, handler.storedDS, dicom.ExplicitVRLittleEndian)
-	if !bytes.Equal(got, want) {
-		t.Error("received pixel data differs from the decoded source")
-	}
-	if !bytes.Equal(got, originalPixels.Value.(*dicom.Bytes).Bytes()) {
-		t.Error("received pixel data differs from the pixel data before compression")
+			handler.mu.Lock()
+			defer handler.mu.Unlock()
+			if op := handler.storeOp; op == nil || op.PresentationID != 1 || op.TransferSyntax != accepted {
+				t.Fatal("server did not receive the store on the uncompressed presentation context")
+			}
+			// The receiver decodes the wire bytes into its own byte order, so both sides compare as
+			// Explicit VR Little Endian.
+			got := nativeStorePixels(t, handler.storedDS, dicom.ExplicitVRLittleEndian)
+			if !bytes.Equal(got, want) {
+				t.Error("received pixel data differs from the pixel data before compression")
+			}
+		})
 	}
 }
 

@@ -371,3 +371,30 @@ func TestMoveDestinationDialsUnreachableDestinationOnce(t *testing.T) {
 		t.Errorf("destination dialled %d times, want 1", opens)
 	}
 }
+
+func TestMoveDestinationDialsAgainAfterRefusedFirstPair(t *testing.T) {
+	refused := errors.New("association refused")
+	probe := &moveDestinationProbe{t: t}
+	opens := 0
+	destination := moveDestination{
+		open: func(_ context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
+			opens++
+			if len(contexts) > len(StorageContexts()) {
+				return nil, refused
+			}
+			return probe, nil
+		},
+	}
+	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.7", TransferSyntax: dicom.JPEG2000Lossless}
+	if _, err := destination.association(t.Context(), pair, true); !errors.Is(err, refused) {
+		t.Fatalf("association error = %v, want the refusal of the first pair", err)
+	}
+	// The refusal can come from the proposal of the pair, so the Storage preset alone gets its own dial.
+	assoc, err := destination.association(t.Context(), StorageSyntax{}, false)
+	if err != nil || assoc != probe {
+		t.Fatalf("association for a native instance: error = %v, want the association of the preset", err)
+	}
+	if opens != 2 {
+		t.Errorf("destination dialled %d times, want 2", opens)
+	}
+}

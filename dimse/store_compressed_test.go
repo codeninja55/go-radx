@@ -371,7 +371,8 @@ func encodeStorePixelElement(t *testing.T, ds *dicom.DataSet, syntax dicom.Trans
 }
 
 func TestStoreRefusesMissingCompressedContext(t *testing.T) {
-	file := readStoreFixture(t, "liver_j2k.dcm")
+	// The fixture is lossy, so no build decompresses it for an uncompressed context.
+	file := readStoreFixture(t, "JPGExtended.dcm")
 	sop, _ := file.DataSet.GetString(tagSOPClassUID)
 	sopClass := dicom.SOPClassUID(sop)
 	declared := file.Meta.TransferSyntaxUID
