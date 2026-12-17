@@ -29,7 +29,9 @@ for format in cyclonedx spdx; do
   test -s "$archive.$format.sbom.json"
 done
 if [[ "$ext" == zip ]]; then
-  unzip -q "$archive" -d "$work"
+  RADX_ARCHIVE="$(cygpath -w "$archive")" RADX_EXTRACT_DIR="$(cygpath -w "$work")" \
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath \$env:RADX_ARCHIVE -DestinationPath \$env:RADX_EXTRACT_DIR"
 else
   tar -xzf "$archive" -C "$work"
 fi
