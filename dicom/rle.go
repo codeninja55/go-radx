@@ -167,7 +167,9 @@ func decodeRLEFrame(frame []byte, geom PixelGeometry) ([]byte, error) {
 // produced or the input is exhausted. A literal or replicate run that would read past
 // the input is a typed truncation error rather than an out-of-bounds read.
 func unpackBits(src []byte, want int) ([]byte, error) {
-	out := make([]byte, 0, want)
+	// Two input bytes give at most 128 output bytes, so a short segment cannot fill a large frame.
+	// The bound keeps a malformed header from reserving the frame it describes.
+	out := make([]byte, 0, min(want, 64*len(src)+64))
 	i := 0
 	for i < len(src) && len(out) < want {
 		n := int8(src[i]) // #nosec G115 -- same-width reinterpretation: the PackBits control byte is signed per PS3.5 G.3

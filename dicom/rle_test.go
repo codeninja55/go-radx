@@ -127,3 +127,15 @@ func TestRLEDecodeLiverFixture(t *testing.T) {
 		t.Errorf("decoded %d frames, want 3", frames)
 	}
 }
+
+// A segment of n bytes decodes to at most 64n+64 bytes, so a short segment must not reserve the
+// whole frame that a malformed header describes.
+func TestUnpackBitsBoundsItsBuffer(t *testing.T) {
+	out, err := unpackBits([]byte{0x00, 0x7F}, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || cap(out) > 64*2+64 {
+		t.Errorf("decoded %d bytes with capacity %d, want 1 byte and a capacity of at most 192", len(out), cap(out))
+	}
+}
