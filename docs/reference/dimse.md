@@ -1044,13 +1044,15 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
 - If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. The
   server then tries to decompress a lossless instance when the destination accepted an uncompressed context for its
   SOP Class. An instance that it cannot decompress, and each lossy instance, counts as a failure.
-- If the destination never opens, the server dials it at most twice. It counts every match as a failed
-  sub-operation.
-- A destination that opens, and that refuses the association for one pair, is asked again for each later instance
-  with that pair.
-- If a replacement association fails to open, the server counts one failure and forgets the new pair. For the next
-  instance, the server opens an association with the pairs that the destination accepted before. A later instance
-  with the same pair tries the larger proposal again.
+- If the destination does not answer, or answers with a transient rejection, the server dials it at most twice
+  before the first association opens. It counts every match as a failed sub-operation.
+- A permanent rejection (A-ASSOCIATE-RJ, result 1) is an answer to one proposal. The server does not send that
+  proposal again in the same retrieve: a later instance with the rejected pair goes with the pairs that the
+  destination accepted, and a later instance with a pair that the destination has not seen gets its own proposal.
+  So the count of dials follows the count of distinct pairs, not the count of instances.
+- If a replacement association fails to open for another reason, the server counts one failure and forgets the new
+  pair. For the next instance, the server opens an association with the pairs that the destination accepted before.
+  A later instance with the same pair tries the larger proposal again.
 
 If validation fails or the destination refuses the required context, the server counts one failure and continues the
 retrieve. When the destination refuses the transfer syntax of a lossless instance, the server decompresses the
@@ -1096,6 +1098,9 @@ so implement the interface for full conformance.
 The server calls `CountRetrieve` before it starts the matches of your handler, so the two calls can share a
 resource. A C-CANCEL from the requestor during the count ends the context of the count, and the server answers
 Cancel.
+
+A C-CANCEL-RQ that is partly received when the count or the matches end is not lost. The server reads the rest of it
+for at most two seconds, and then answers Cancel.
 
 ## Error model
 
