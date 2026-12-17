@@ -89,7 +89,7 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 
 	var observations []*r5.Observation
 	for i := range group.Observations {
-		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.Enc, report), report)
+		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.UnescapeText, report), report)
 		if !ok {
 			// An OBX with no OBX-3 identifier has no FHIR home (Observation.code is
 			// required); record the loss by locus so the OBX-5 clinical value is not
@@ -160,7 +160,7 @@ func diagnosticReportStatus(msg *hl7v2.Message, report *Report) r5.DiagnosticRep
 // rather than rejecting the observation, so the coded identity survives.
 func OBXToObservationR5(obx hl7v2.OBX, _ ...Option) (*r5.Observation, *Report, bool) {
 	report := &Report{}
-	o, _, ok := obxToObservationR5(decodeOBXText(obx, hl7v2.DefaultEncoding(), report), report)
+	o, _, ok := obxToObservationR5(decodeOBXText(obx, defaultUnescapeText, report), report)
 	return o, report, ok
 }
 
@@ -394,17 +394,24 @@ func splitRange(raw string) (low, high string, isRange bool) {
 	return "", "", false
 }
 
-func decodeOBXText(obx hl7v2.OBX, enc hl7v2.EncodingCharacters, report *Report) hl7v2.OBX {
+// defaultUnescapeText decodes a leaf read outside a parsed message, where no
+// character set is declared, so hex escapes must already carry UTF-8.
+func defaultUnescapeText(value string) (string, bool) {
+	decoded, _ := hl7v2.Unescape(value, hl7v2.DefaultEncoding())
+	return decoded, utf8.ValidString(decoded)
+}
+
+func decodeOBXText(obx hl7v2.OBX, unescape func(string) (string, bool), report *Report) hl7v2.OBX {
 	switch obx.ValueType {
 	case "ST", "TX", "FT":
 		if len(obx.Value) != 0 {
-			decoded, _ := hl7v2.Unescape(obx.Value[0], enc)
+			decoded, ok := unescape(obx.Value[0])
+			if !ok {
+				report.dropped("OBX-5 ObservationValue",
+					"the hex escape bytes are not decodable in the message character set; the escape was preserved")
+			}
 			if !utf8.ValidString(decoded) {
-				if utf8.ValidString(obx.Value[0]) {
-					report.dropped("OBX-5 ObservationValue", "the decoded text is not valid UTF-8; original escaped text was preserved")
-					return obx
-				}
-				report.dropped("OBX-5 ObservationValue", "the original and decoded text are not valid UTF-8; valueString was not set")
+				report.dropped("OBX-5 ObservationValue", "the decoded text is not valid UTF-8; valueString was not set")
 				decoded = ""
 			}
 			if decoded != obx.Value[0] {

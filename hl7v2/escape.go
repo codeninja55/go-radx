@@ -236,11 +236,14 @@ type UnescapeNote struct {
 // round-trips byte-exact through Parse and MarshalText regardless of how it is
 // read.
 func Unescape(value string, enc EncodingCharacters, opts ...EscapeOption) (string, []UnescapeNote) {
+	return unescape(value, enc, newEscapeConfig(opts...), nil)
+}
+
+func unescape(value string, enc EncodingCharacters, cfg escapeConfig, decodeTextHex func(string) (string, bool)) (string, []UnescapeNote) {
 	if !strings.ContainsRune(value, rune(enc.Escape)) {
 		return value, nil
 	}
 
-	cfg := newEscapeConfig(opts...)
 	table := escapeTable{enc: enc}
 	var b strings.Builder
 	b.Grow(len(value))
@@ -286,6 +289,13 @@ func Unescape(value string, enc EncodingCharacters, opts ...EscapeOption) (strin
 			b.WriteString(seq)
 			i = end + 1
 			continue
+		}
+		if decodeTextHex != nil && body[0] == 'X' {
+			if text, valid := decodeTextHex(decoded); valid {
+				decoded = text
+			} else {
+				decodedNote = &UnescapeNote{Reason: undecodableHexText}
+			}
 		}
 		if decodedNote != nil {
 			decodedNote.Sequence = seq
