@@ -188,8 +188,8 @@ func (s *getSubOperationStore) send(
 	if err := validateStoreTransferSyntax(declared, pixelData, hasPixelData); err != nil {
 		return StatusStoreCannotUnderstand, false, nil
 	}
-	pcID, ts, ok := s.contextForStorage(dicom.SOPClassUID(sopClass), declared, hasPixelData)
-	if !ok {
+	pcID, ts, ds, err := prepareStorage(ds, dicom.SOPClassUID(sopClass), declared, s.storageCandidates(dicom.SOPClassUID(sopClass)))
+	if err != nil {
 		return StatusStoreCannotUnderstand, false, nil
 	}
 
@@ -248,8 +248,12 @@ func (s *getSubOperationStore) send(
 func (s *getSubOperationStore) contextForStorage(
 	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool,
 ) (uint8, dicom.TransferSyntax, bool) {
+	return selectStorageContext(sopClass, declared, hasPixelData, s.storageCandidates(sopClass))
+}
+
+func (s *getSubOperationStore) storageCandidates(sopClass dicom.SOPClassUID) []storageContext {
 	if !s.storageSCPRoleGranted(sopClass) {
-		return 0, "", false
+		return nil
 	}
 	requested := s.acc.RequestedContexts()
 	accepted := s.acc.AcceptedContexts()
@@ -269,7 +273,7 @@ func (s *getSubOperationStore) contextForStorage(
 			}
 		}
 	}
-	return selectStorageContext(sopClass, declared, hasPixelData, candidates)
+	return candidates
 }
 
 // storageSCPRoleGranted reports whether role selection granted the requestor the Storage SCP role for

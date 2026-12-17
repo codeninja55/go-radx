@@ -62,7 +62,13 @@ type AssociationError struct {
 	// operation required a context with exactly that syntax. It is empty when any uncompressed
 	// syntax was acceptable.
 	TransferSyntax dicom.TransferSyntax
+	// Err is the reason the pixel data could not be decompressed for an accepted uncompressed
+	// context, for example a *dicom.CodecUnavailableError. It is nil otherwise.
+	Err error
 }
+
+// Unwrap returns the underlying cause, or nil.
+func (e *AssociationError) Unwrap() error { return e.Err }
 
 func (e *AssociationError) Error() string {
 	if e.Kind == AssociationNoAcceptedContext {

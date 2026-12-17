@@ -268,6 +268,8 @@ func TestMoveFileSubOperations(t *testing.T) {
 	second.DataSet.SetString(tagSOPClassUID, sop)
 	native := nativeStoreDataSet(dicom.SOPClassUID(sop))
 	nativeFile := &dicom.File{DataSet: native}
+	rle := rleStoreFixture(t, "MR2_UNCI.dcm")
+	rle.DataSet.SetString(tagSOPClassUID, sop)
 	const explicit = dicom.ExplicitVRLittleEndian
 	const j2k = dicom.JPEG2000Lossless
 	const jls = dicom.JPEGLSLossless
@@ -290,6 +292,11 @@ func TestMoveFileSubOperations(t *testing.T) {
 		{
 			name: "compressed presentation context refused", handler: moveFileTestHandler{first, nativeFile},
 			wantSyntax: []dicom.TransferSyntax{explicit}, failed: 1, opens: 2,
+		},
+		{
+			name:       "lossless pixel data decompressed for a refused presentation context",
+			handler:    moveFileTestHandler{rle, nativeFile},
+			wantSyntax: []dicom.TransferSyntax{explicit, explicit}, opens: 2,
 		},
 		{
 			name: "native pixel data with encapsulated declaration",

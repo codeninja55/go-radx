@@ -68,6 +68,29 @@ func TestGetFileSkipsMissingCompressedContext(t *testing.T) {
 	checkGetFilePartialFailure(t, file, dicom.SOPClassUID(sop))
 }
 
+func TestGetFileDecompressesLosslessPixelData(t *testing.T) {
+	file := rleStoreFixture(t, "MR2_UNCI.dcm")
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	want := nativeStorePixels(t, file.DataSet, dicom.RLELossless)
+	assoc := associateToGetServer(t, getFileTestHandler{file}, dicom.SOPClassUID(sop), dicom.ExplicitVRLittleEndian)
+	var received *dicom.DataSet
+	var receivedInfo OpInfo
+	sink := &funcStoreHandler{fn: func(_ context.Context, ds *dicom.DataSet, info OpInfo) Status {
+		received, receivedInfo = ds, info
+		return StatusStoreSuccess
+	}}
+	checkGetFileResult(t, assoc, sink, StatusGetSuccess, SubOperationCounts{Completed: 1})
+	if received == nil || receivedInfo.TransferSyntax != dicom.ExplicitVRLittleEndian {
+		t.Fatal("requestor did not receive the C-STORE on the uncompressed presentation context")
+	}
+	if !bytes.Equal(nativeStorePixels(t, received, dicom.ExplicitVRLittleEndian), want) {
+		t.Error("received pixel data differs from the decoded source")
+	}
+	if pixels, _ := file.DataSet.Get(dicom.TagPixelData); !dicom.IsEncapsulatedValue(pixels.Value) {
+		t.Error("the C-GET SCP changed the handler's data set")
+	}
+}
+
 func TestGetFileSkipsInvalidDeclaredSyntax(t *testing.T) {
 	file := readStoreFixture(t, getCompressedFixture)
 	sop, _ := file.DataSet.GetString(tagSOPClassUID)
