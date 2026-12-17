@@ -134,8 +134,16 @@ caller's data set. The caller SHALL be able to learn the transfer syntax in use.
 #### Scenario: The pixel data cannot be decompressed
 
 - **WHEN** the build has no decoder for the declared lossless transfer syntax, the decoded frames do not match the
-  Image Pixel attributes, or the peer accepted only an Explicit VR Big Endian context
+  Image Pixel attributes, or a sequence item of the data set holds encapsulated Pixel Data
 - **THEN** the send returns an association error of the kind "no accepted presentation context" that holds the cause
+- **AND** no PDU leaves
+
+#### Scenario: Peer accepted only an Explicit VR Big Endian context
+
+- **WHEN** the declared transfer syntax is lossless and the peer accepted only an Explicit VR Big Endian context for
+  the SOP Class
+- **THEN** the send returns an association error of the kind "no accepted presentation context" without a cause,
+  because it does not try to decompress
 - **AND** no PDU leaves
 
 ### Requirement: No accepted presentation context is a typed error and nothing is sent

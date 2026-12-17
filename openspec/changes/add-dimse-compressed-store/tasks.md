@@ -121,6 +121,8 @@
 - [x] 7.2 Report the transfer syntax in each `radx store` result. Verify: the scenario "Peer accepts uncompressed
   transfer syntaxes only, lossless file" passes.
 - [x] 7.3 Record the decision in ADR 0002 and update the reference documents and `CHANGELOG.md`.
+- [x] 7.4 Refuse to decompress a data set with encapsulated Pixel Data in a sequence item, and name the transfer
+  syntax in the human output of `radx store`. Verify: the scenario "The pixel data cannot be decompressed" passes.
 
 ## 8. Retrieve responses
 
@@ -132,6 +134,8 @@
   instance. Verify: the scenario "Destination does not open" passes.
 - [x] 8.4 Decide the final status from counts wider than 16 bits. Verify: the test
   `TestRetrieveStatusPastTheSixteenBitCounts` passes.
+- [x] 8.5 Count before the Move SCP starts the matches, and read a C-CANCEL-RQ during the count of a C-GET. Verify:
+  the tests `TestServeMoveCountsBeforeItStartsTheMatches` and `TestServeGetCancelDuringCountAnswersCancel` pass.
 
 ## Workflow follow-up
 

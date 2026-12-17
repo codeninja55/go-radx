@@ -49,8 +49,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   lossless pixel data when the peer accepted no presentation context with the declared transfer syntax, and send it in
   an accepted uncompressed context (PS3.5 10.1). Previously the send failed. The caller's data set is unchanged.
   `dimse.WithStoreSentTransferSyntax` and the `transfer_syntax` field of each `radx store` result report the transfer
-  syntax in use. Lossy pixel data still fails. The fallback uses a little-endian context only. A missing decoder, or
-  decoded frames that do not match the Image Pixel attributes, fails with the cause in `AssociationError.Err`. ADR
+  syntax in use. Lossy pixel data still fails. The fallback uses a little-endian context only. A missing decoder,
+  decoded frames that do not match the Image Pixel attributes, or encapsulated Pixel Data in a sequence item fails
+  with the cause in `AssociationError.Err`. The human output of `radx store` names the transfer syntax in each line. ADR
   0002 records the decision. (#188)
 - **Breaking:** `Association.Store` returns `dimse.AssociationNoAcceptedContext` where it returned
   `dimse.AssociationNotEstablished` when no accepted presentation context matched. Update callers that test the

@@ -767,9 +767,11 @@ context, with the cause in `Err`, in these cases:
 - The decompressed pixel data is too long for a 32-bit length.
 - The count of decoded frames, or the length of one decoded frame, does not match the Image Pixel attributes.
 - The data set holds several frames of 1-bit samples, and a frame ends inside a byte.
+- A sequence item of the data set holds encapsulated Pixel Data, for example in an Icon Image Sequence.
 
 `Store` does not use an Explicit VR Big Endian context for decompressed pixel data, because the decoders give
-little-endian samples.
+little-endian samples. When the peer accepted only that context, `Store` returns the error with an empty `Err`,
+because it did not try to decompress.
 
 The C-GET and C-MOVE sub-operations of the server follow the same rule.
 
@@ -1036,8 +1038,8 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
 - An uncompressed retrieve uses one association. When every open succeeds, the server opens one association for the
   first match, plus one for each later distinct pair it has not proposed before.
 - If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. The
-  server then decompresses a lossless instance when the destination accepted an uncompressed context for its SOP
-  Class and the build has a decoder. Each other compressed instance counts as a failure.
+  server then tries to decompress a lossless instance when the destination accepted an uncompressed context for its
+  SOP Class. An instance that it cannot decompress, and each lossy instance, counts as a failure.
 - If the destination never opens, the server dials it at most twice. It counts every match as a failed
   sub-operation.
 - A destination that opens, and that refuses the association for one pair, is asked again for each later instance
@@ -1086,6 +1088,10 @@ func (h *archiveHandler) CountRetrieve(
 Return the number of instances that the iterator yields for the same request. Return `false` when you do not know
 it. Without a total, the Pending responses omit the Remaining count. PS3.4 requires that count in a Pending response,
 so implement the interface for full conformance.
+
+The server calls `CountRetrieve` before it starts the matches of your handler, so the two calls can share a
+resource. A C-CANCEL from the requestor during the count ends the context of the count, and the server answers
+Cancel.
 
 ## Error model
 

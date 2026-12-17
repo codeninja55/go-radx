@@ -278,7 +278,8 @@ If the peer refuses the transfer syntax of a file, the result depends on that tr
 - Lossless: store decompresses the pixel data and sends the file in an accepted uncompressed presentation context.
 - Lossy: store reports a per-file failure that names the transfer syntax and `--transcode-to`.
 
-Each per-file result has a `transfer_syntax` field with the transfer syntax in use for the send. Compare it with the
+Each per-file result has a `transfer_syntax` field with the transfer syntax in use for the send. The human output
+names it in each line, for example `stored as Explicit VR Little Endian`. Compare it with the
 transfer syntax of the file to find the files that store decompressed. If store cannot decompress a lossless file,
 for example because the build has no decoder for it, the per-file failure names the cause.
 
