@@ -273,7 +273,7 @@ func decompressForStorage(ds *dicom.DataSet, source, target dicom.TransferSyntax
 	if err != nil {
 		return nil, err
 	}
-	if nativePixelDataLength(pixels.Geometry) > maxNativePixelDataLength {
+	if _, ok := nativePixelDataLength(pixels.Geometry); !ok {
 		return nil, &ValidationError{Detail: "decompressed pixel data is too long for an uncompressed transfer syntax"}
 	}
 	native, err := dicom.Transcode(pixels, target)
@@ -297,14 +297,22 @@ func decompressForStorage(ds *dicom.DataSet, source, target dicom.TransferSyntax
 	if err != nil {
 		return nil, err
 	}
-	if !ok || int64(len(value.Bytes())) != nativePixelDataLength(geometry) {
+	want, fits := nativePixelDataLength(geometry)
+	if !ok || !fits || int64(len(value.Bytes())) != want {
 		return nil, &ValidationError{Detail: "decompressed pixel data does not match the Image Pixel attributes"}
 	}
 	return out, nil
 }
 
-func nativePixelDataLength(geometry dicom.PixelGeometry) int64 {
-	return int64(geometry.FrameLength()) * int64(max(geometry.NumberOfFrames, 1))
+// nativePixelDataLength returns the length of the native Pixel Data that geometry describes. It
+// returns false when that length exceeds maxNativePixelDataLength, without an overflow.
+func nativePixelDataLength(geometry dicom.PixelGeometry) (int64, bool) {
+	frameLength := int64(geometry.FrameLength())
+	frames := int64(max(geometry.NumberOfFrames, 1))
+	if frameLength < 0 || frameLength > maxNativePixelDataLength/frames {
+		return 0, false
+	}
+	return frameLength * frames, true
 }
 
 type storageContext struct {

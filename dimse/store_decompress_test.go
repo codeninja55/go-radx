@@ -164,3 +164,39 @@ func TestStoreDoesNotDecompressLossyPixelData(t *testing.T) {
 	}
 	assertOnlyFollowUpStoreReachedServer(t, assoc, count, nativeStoreDataSet(sopClass))
 }
+
+func TestNativePixelDataLength(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		geometry dicom.PixelGeometry
+		want     int64
+		fits     bool
+	}{
+		{"one frame", dicom.PixelGeometry{Rows: 4, Columns: 4, SamplesPerPixel: 1, BitsAllocated: 16}, 32, true},
+		{"frame count absent", dicom.PixelGeometry{Rows: 2, Columns: 2, SamplesPerPixel: 3, BitsAllocated: 8}, 12, true},
+		{
+			"longest defined length",
+			dicom.PixelGeometry{Rows: 1, Columns: 2, SamplesPerPixel: 1, BitsAllocated: 8, NumberOfFrames: 0x7FFFFFFF},
+			0xFFFFFFFE, true,
+		},
+		{
+			"one byte too long",
+			dicom.PixelGeometry{Rows: 1, Columns: 0xFFFF, SamplesPerPixel: 1, BitsAllocated: 8, NumberOfFrames: 0x10002},
+			0, false,
+		},
+		{
+			"product overflows 64 bits",
+			dicom.PixelGeometry{
+				Rows: 0xFFFF, Columns: 0xFFFF, SamplesPerPixel: 0xFFFF, BitsAllocated: 0xFFF8, NumberOfFrames: 0x7FFFFFFF,
+			},
+			0, false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, fits := nativePixelDataLength(tt.geometry)
+			if got != tt.want || fits != tt.fits {
+				t.Errorf("length = %d, fits = %t, want %d, %t", got, fits, tt.want, tt.fits)
+			}
+		})
+	}
+}
