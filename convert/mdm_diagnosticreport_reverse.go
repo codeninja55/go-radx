@@ -39,6 +39,9 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	if len(pid.AllPatientIDs) == 0 {
 		return nil, report, fmt.Errorf("%w: MDM requires Patient.identifier and name", ErrMissingIdentifier)
 	}
+	if consumeORUSubject(result, pid) {
+		return nil, report, fmt.Errorf("%w: DiagnosticReport.subject.identifier conflicts with Patient.identifier", ErrMalformedSource)
+	}
 	if cfg.patientClass == "" {
 		return nil, report, fmt.Errorf("%w: MDM requires PV1-2 patient class", ErrMalformedSource)
 	}
@@ -88,7 +91,6 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	for _, obx := range contents {
 		msg.AppendSegment(obx.Segment(enc))
 	}
-	consumeORUSubject(result, pid)
 	visit.reportRemaining()
 	pat.reportRemaining()
 	result.reportRemaining()

@@ -147,3 +147,20 @@ func TestMDMPreliminaryDocument(t *testing.T) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
+
+func TestMDMSubjectIdentity(t *testing.T) {
+	dr := mdmFixture[r5.DiagnosticReport](t, mdmReportJSON)
+	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
+	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
+	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("O")}
+	system, other := "urn:example:mrn", "P2"
+	patient.Identifier[0].System = &system
+	dr.Subject = &r5.Reference{Identifier: &r5.Identifier{System: &system, Value: &other}}
+	if msg, _, err := DiagnosticReportToMDMR5(dr, patient, opts...); msg != nil || !errors.Is(err, ErrMalformedSource) || strings.Contains(err.Error(), other) {
+		t.Fatalf("conflicting patient: %v", err)
+	}
+	patient.Identifier = append(patient.Identifier, *dr.Subject.Identifier)
+	if _, _, err := DiagnosticReportToMDMR5(dr, patient, opts...); err != nil {
+		t.Fatal(err)
+	}
+}
