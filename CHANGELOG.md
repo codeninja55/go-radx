@@ -17,7 +17,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   non-encapsulated declaration, or a data set without Pixel Data, selects the first accepted non-encapsulated
   context (PS3.5 A.4). DIMSE preserves encapsulated pixel data on send. (#188)
 - `dimse.AddDedicatedContexts` adds one dedicated presentation context per distinct encapsulated SOP Class and
-  transfer syntax pair supplied as a `dimse.StorageSyntax`. It returns a `*dimse.ValidationError` for an empty or
+  transfer syntax pair supplied as a `dimse.StorageSyntax`. For a SOP Class that the base list does not cover, it
+  also adds one context with `dimse.DefaultTransferSyntaxes`, so that the proposal offers Implicit VR Little Endian
+  for each SOP Class (PS3.5 10.1). It returns a `*dimse.ValidationError` for an empty or
   unrecognised transfer syntax or if the result would exceed 128 presentation contexts. (#188)
 - `dimse.AssociationNoAcceptedContext` identifies a missing presentation context on an established association.
   The `*dimse.AssociationError` carries `SOPClassUID` when valid and `TransferSyntax` when encapsulated pixel data

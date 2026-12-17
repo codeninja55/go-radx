@@ -63,8 +63,8 @@ file to that target before the send, as before this change. An encapsulated targ
 ### Requirement: radx store stops before any send when the batch needs too many presentation contexts
 
 `radx store` SHALL find the distinct (SOP Class, compressed transfer syntax) pairs of the batch before it opens an
-association. When the Storage preset and those pairs together exceed 128 presentation contexts, the command SHALL stop
-with a usage error and SHALL send no file.
+association. When the Storage preset, those pairs, and one uncompressed context for each SOP Class of a pair outside
+the preset together exceed 128 presentation contexts, the command SHALL stop with a usage error and SHALL send no file.
 
 #### Scenario: More than 92 distinct compressed pairs
 

@@ -604,7 +604,10 @@ The function copies the base contexts in order and keeps their identifiers witho
 It appends contexts in input order and uses the lowest free odd identifier for each added context.
 
 A pair with a recognised non-encapsulated syntax adds no context. This includes uncompressed syntaxes and Deflated.
-You can add a pair for a SOP Class outside the base list.
+You can add a pair for a SOP Class outside the base list. For such a SOP Class, the function first adds one context
+with `DefaultTransferSyntaxes`, so the proposal offers Implicit VR Little Endian for that SOP Class (PS3.5 10.1).
+That SOP Class uses two contexts for its first pair. The function does not change a SOP Class that the base list
+covers: if you build the base list yourself, offer Implicit VR Little Endian for each SOP Class in it.
 
 A pair with an unrecognised or empty transfer syntax returns a `*ValidationError` and no context list.
 The same error type applies if the result would exceed 128 contexts.

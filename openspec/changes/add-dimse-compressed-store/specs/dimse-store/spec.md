@@ -172,6 +172,19 @@ that do not collide.
 - **WHEN** a caller requests the Storage preset after this change
 - **THEN** the preset holds the same SOP Classes and the same four transfer syntaxes, in the same order, as before
 
+### Requirement: Each SOP Class of a dedicated presentation context offers Implicit VR Little Endian
+
+When the library builds a dedicated presentation context for a SOP Class that the supplied list does not cover, the
+library SHALL also add one context for that SOP Class that offers Implicit VR Little Endian (PS3.5 10.1). The library
+SHALL NOT change the contexts of a SOP Class that the supplied list covers.
+
+#### Scenario: SOP Class outside the supplied contexts
+
+- **WHEN** the caller supplies the Storage preset and the pairs (VL Photographic Image Storage, JPEG 2000 Lossless)
+  and (VL Photographic Image Storage, JPEG-LS Lossless), and the preset has no context for that SOP Class
+- **THEN** the result holds one more context for that SOP Class that offers Implicit VR Little Endian
+- **AND** the result holds one dedicated presentation context for each of the two pairs
+
 ### Requirement: A retrieve handler can supply the transfer syntax of each instance
 
 The library SHALL let a C-GET handler and a C-MOVE handler supply each matched instance together with its transfer

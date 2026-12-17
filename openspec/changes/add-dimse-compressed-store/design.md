@@ -129,7 +129,10 @@ in `dimse/presets.go`. It copies `base`, drops duplicate pairs and pairs with an
 context per remaining pair with the next free odd identifier. It returns a `*ValidationError` when the result exceeds
 128 contexts, and when a pair has an empty transfer syntax or one that the library does not recognise: the library
 treats any unknown UID as encapsulated, and a silent skip would hide the mistake until the store fails. It adds a
-context for a pair even when `base` has no context for that SOP Class.
+context for a pair even when `base` has no context for that SOP Class. In that case it first adds one context for the
+SOP Class with `DefaultTransferSyntaxes`, because a requestor offers Implicit VR Little Endian in at least one
+presentation context of each abstract syntax that it proposes (PS3.5 10.1). It does not change a SOP Class that `base`
+covers.
 
 Alternatives considered: a larger preset, rejected because 36 SOP Classes times 12 syntaxes is 432 contexts. Adding
 the compressed syntaxes to each existing context, rejected because the acceptor then picks one syntax and the sender
