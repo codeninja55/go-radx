@@ -208,6 +208,8 @@ failed sub-operations more common, so it corrects them:
   was rejected in decision 6 because it holds a study in memory.
 - A retrieve whose sub-operations all failed answers `0xC000`. Tables C.4-2 and C.4-3 list "Sub-operations Complete -
   All yielding Failure" in the Cxxx range, and `0xA702` is "Refused: Out of resources".
+- The final status comes from counts wider than the 16-bit counts of a response. A failed count that wrapped to zero
+  made a retrieve of 65,536 failed sub-operations answer Success. A response carries 65,535 for a larger count.
 - The destination association opens for the first instance (decision 6).
 
 ### 7. The Get SCP only selects

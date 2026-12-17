@@ -79,6 +79,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 - The Move SCP closes the destination transport if association release fails, including when the destination does
   not answer before the release timeout. (#188)
+- The C-GET and C-MOVE SCPs decide the final status from counts wider than 16 bits. A retrieve with 65,536 failed
+  sub-operations answered Success, because the failed count wrapped to zero. A response now carries 65,535 for a
+  count above that value. (#188)
 
 ## [0.14.0] - 2026-12-16
 

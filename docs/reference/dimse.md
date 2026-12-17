@@ -1016,7 +1016,9 @@ Implement `GetFileHandler.GetFile` to yield a Pending status and a `*dicom.File`
 - The requestor can propose a dedicated presentation context to offer only the required syntax.
 
 If validation fails or no accepted context can carry the file, the server counts one failure and continues the retrieve.
-A lossless instance goes decompressed when the requestor accepted no context with its transfer syntax.
+When the requestor accepted no context with the transfer syntax of a lossless instance, the server decompresses the
+instance. This needs an accepted uncompressed context for the SOP Class and a decoder in the build. Without either,
+the instance counts as a failure. See [the limits of the decompression](#c-store).
 
 ### Sending encapsulated pixel data with C-MOVE
 
@@ -1033,8 +1035,9 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
   the server releases the current association and opens another with the preset and all known pairs.
 - An uncompressed retrieve uses one association. When every open succeeds, the server opens one association for the
   first match, plus one for each later distinct pair it has not proposed before.
-- If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. A
-  lossless instance then goes decompressed, and a lossy instance counts as a failure.
+- If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. The
+  server then decompresses a lossless instance when the destination accepted an uncompressed context for its SOP
+  Class and the build has a decoder. Each other compressed instance counts as a failure.
 - If the destination never opens, the server dials it at most twice. It counts every match as a failed
   sub-operation.
 - A destination that opens, and that refuses the association for one pair, is asked again for each later instance
@@ -1044,7 +1047,9 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
   with the same pair tries the larger proposal again.
 
 If validation fails or the destination refuses the required context, the server counts one failure and continues the
-retrieve. A lossless instance goes decompressed when the destination refuses its transfer syntax.
+retrieve. When the destination refuses the transfer syntax of a lossless instance, the server decompresses the
+instance. This needs an accepted uncompressed context for the SOP Class and a decoder in the build. Without either,
+the instance counts as a failure.
 
 ### Progress and failures in C-GET and C-MOVE responses
 
@@ -1060,6 +1065,9 @@ The server follows PS3.4 sections C.4.2 and C.4.3 for the responses of a retriev
 
 DCMTK and pynetdicom answer `0xA702` when all sub-operations failed. Both codes are Failure statuses, so test the
 status class in a requestor, not one code.
+
+Each count in a response is a 16-bit value. The server sends 65,535 for a count above that value, and it decides
+the final status from the full counts.
 
 The Failed SOP Instance UID List (0008,0058) holds the SOP Instance UID of each failed sub-operation. The server omits
 an instance without a valid UID, and it stops adding UIDs when the list reaches 65,534 bytes.

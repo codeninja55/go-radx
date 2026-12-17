@@ -130,6 +130,8 @@
   supplies the total" and "Handler supplies no total" pass.
 - [x] 8.3 Answer `0xC000` when every sub-operation failed, and open the destination association for the first
   instance. Verify: the scenario "Destination does not open" passes.
+- [x] 8.4 Decide the final status from counts wider than 16 bits. Verify: the test
+  `TestRetrieveStatusPastTheSixteenBitCounts` passes.
 
 ## Workflow follow-up
 
