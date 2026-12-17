@@ -106,9 +106,10 @@ func TestAddDedicatedContextsPairs(t *testing.T) {
 	mrJ2K := StorageSyntax{SOPClass: mr, TransferSyntax: dicom.JPEG2000Lossless}
 	ctJLS := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEGLSLossless}
 	outsideJ2K := StorageSyntax{SOPClass: outside, TransferSyntax: dicom.JPEG2000Lossless}
+	outsideJLS := StorageSyntax{SOPClass: outside, TransferSyntax: dicom.JPEGLSLossless}
 	native := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.ExplicitVRLittleEndian}
 
-	got, err := AddDedicatedContexts(base, ctJ2K, ctJ2K, native, mrJ2K, ctJLS, outsideJ2K)
+	got, err := AddDedicatedContexts(base, ctJ2K, ctJ2K, native, mrJ2K, ctJLS, outsideJ2K, outsideJLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +119,11 @@ func TestAddDedicatedContextsPairs(t *testing.T) {
 		NewPresentationContext(3, ct, dicom.JPEG2000Lossless),
 		NewPresentationContext(7, mr, dicom.JPEG2000Lossless),
 		NewPresentationContext(9, ct, dicom.JPEGLSLossless),
-		NewPresentationContext(11, outside, dicom.JPEG2000Lossless),
+		// A SOP Class that base does not cover also gets the default uncompressed context, which
+		// offers Implicit VR Little Endian (PS3.5 10.1).
+		NewPresentationContext(11, outside),
+		NewPresentationContext(13, outside, dicom.JPEG2000Lossless),
+		NewPresentationContext(15, outside, dicom.JPEGLSLossless),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("contexts = %+v, want %+v", got, want)
@@ -166,6 +171,7 @@ func TestAddDedicatedContextsLimit(t *testing.T) {
 	ctJLS := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEGLSLossless}
 	native := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.ImplicitVRLittleEndian}
 	deflated := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.DeflatedExplicitVRLittleEndian}
+	outsideJ2K := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.77.1.4", TransferSyntax: dicom.JPEG2000Lossless}
 	for _, tt := range []struct {
 		name    string
 		base    []PresentationContext
@@ -182,6 +188,12 @@ func TestAddDedicatedContextsLimit(t *testing.T) {
 			name:    "distinct additions exceed the limit",
 			base:    base[:127],
 			pairs:   []StorageSyntax{ctJ2K, ctJLS},
+			wantErr: true,
+		},
+		{
+			name:    "a SOP Class outside base needs two contexts",
+			base:    base[:127],
+			pairs:   []StorageSyntax{outsideJ2K},
 			wantErr: true,
 		},
 		{name: "oversized base", base: append(slices.Clone(base), base[0]), wantErr: true},

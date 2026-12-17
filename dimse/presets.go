@@ -136,6 +136,10 @@ type StorageSyntax struct {
 // AddDedicatedContexts copies base and keeps its identifiers without checking them.
 // It appends one dedicated presentation context per distinct pair with an encapsulated
 // transfer syntax, in input order. Each added context proposes only that syntax.
+// Before the first dedicated context of a SOP Class that base does not cover, it appends
+// one context for that SOP Class with DefaultTransferSyntaxes, because a requestor offers
+// Implicit VR Little Endian for each abstract syntax it proposes (PS3.5 10.1). It does not
+// change the syntaxes of a SOP Class that base covers.
 // It skips recognised non-encapsulated syntaxes. It returns a *ValidationError and no
 // contexts if a pair has an unrecognised or empty syntax or the result would exceed 128 contexts.
 func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([]PresentationContext, error) {
@@ -151,9 +155,11 @@ func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([
 
 	contexts := slices.Clone(base)
 	var usedIDs [256]bool
+	covered := make(map[dicom.SOPClassUID]struct{}, len(contexts))
 	for i := range contexts {
 		pc := &contexts[i]
 		usedIDs[pc.ID] = true
+		covered[pc.AbstractSyntax] = struct{}{}
 		pc.TransferSyntaxes = slices.Clone(pc.TransferSyntaxes)
 	}
 
@@ -169,15 +175,23 @@ func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([
 		if _, ok := seen[pair]; ok {
 			continue
 		}
-		if len(contexts) == maxContexts {
+		additions := [][]dicom.TransferSyntax{{pair.TransferSyntax}}
+		if _, ok := covered[pair.SOPClass]; !ok {
+			// A nil list proposes DefaultTransferSyntaxes.
+			additions = [][]dicom.TransferSyntax{nil, {pair.TransferSyntax}}
+		}
+		if len(contexts)+len(additions) > maxContexts {
 			return nil, limitError()
 		}
-		for usedIDs[nextID] {
+		for _, syntaxes := range additions {
+			for usedIDs[nextID] {
+				nextID += 2
+			}
+			contexts = append(contexts, NewPresentationContext(uint8(nextID), pair.SOPClass, syntaxes...))
 			nextID += 2
 		}
-		contexts = append(contexts, NewPresentationContext(uint8(nextID), pair.SOPClass, pair.TransferSyntax))
+		covered[pair.SOPClass] = struct{}{}
 		seen[pair] = struct{}{}
-		nextID += 2
 	}
 	return contexts, nil
 }

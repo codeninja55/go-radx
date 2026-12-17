@@ -445,6 +445,26 @@ func TestStoreDeclaredCompressedWithoutPixelData(t *testing.T) {
 			}
 		})
 	}
+	t.Run("dedicated contexts for a SOP Class outside the base", func(t *testing.T) {
+		contexts, err := AddDedicatedContexts(nil, StorageSyntax{SOPClass: sopClass, TransferSyntax: declared})
+		if err != nil {
+			t.Fatal(err)
+		}
+		supported := []PresentationContext{
+			NewPresentationContext(1, sopClass, dicom.ImplicitVRLittleEndian, declared),
+		}
+		handler := &serverTestHandler{storeStatus: StatusStoreSuccess}
+		assoc, _ := associateToStoreServer(t, supported, contexts, handler)
+		status, err := assoc.Store(t.Context(), ds, WithStoreTransferSyntax(declared))
+		if err != nil || !status.IsSuccess() {
+			t.Fatalf("Store without pixel data status = %v, error type = %T", status, err)
+		}
+		handler.mu.Lock()
+		defer handler.mu.Unlock()
+		if op := handler.storeOp; op == nil || op.TransferSyntax != dicom.ImplicitVRLittleEndian {
+			t.Error("server did not receive the store in Implicit VR Little Endian")
+		}
+	})
 	t.Run("only exact syntax accepted", func(t *testing.T) {
 		supported := []PresentationContext{NewPresentationContext(1, sopClass, declared)}
 		assoc, count := associateToStoreServer(t, supported, proposed, &storeOnlyHandler{status: StatusStoreSuccess})
