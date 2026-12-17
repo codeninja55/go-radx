@@ -315,6 +315,27 @@ func TestDecompressForStorageChecksTheContextFirst(t *testing.T) {
 	}
 }
 
+// Each transfer syntax that permits lossy compression stays out of the decompression, in every build.
+func TestPrepareStorageNeverDecompressesALossySyntax(t *testing.T) {
+	const sopClass = dicom.SOPClassUID("1.2.840.10008.5.1.4.1.1.7")
+	candidates := []storageContext{{id: 1, sopClass: sopClass, syntax: dicom.ExplicitVRLittleEndian}}
+	for _, declared := range []dicom.TransferSyntax{
+		dicom.JPEGBaseline8Bit, dicom.JPEGExtended12Bit, dicom.JPEGLSNearLossless, dicom.JPEG2000, dicom.HTJ2K,
+	} {
+		t.Run(declared.Name(), func(t *testing.T) {
+			ds := rleRGBDataSet(t, 3, 3)
+			_, _, sent, err := prepareStorage(t.Context(), ds, sopClass, declared, candidates)
+			assocErr, ok := errors.AsType[*AssociationError](err)
+			if !ok || assocErr.Kind != AssociationNoAcceptedContext || assocErr.TransferSyntax != declared {
+				t.Fatalf("error = %v, want a missing exact presentation context", err)
+			}
+			if assocErr.Err != nil || sent != nil {
+				t.Errorf("cause = %v, data set = %v, want no decompression attempt", assocErr.Err, sent)
+			}
+		})
+	}
+}
+
 func TestSubByteFramesPackContinuously(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

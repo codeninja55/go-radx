@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
 )
@@ -232,5 +233,75 @@ func TestRetrieveStatusPastTheSixteenBitCounts(t *testing.T) {
 	}
 	if got := getTerminalStatus(progress); got != StatusGetSubOpsCompleteWithFailures {
 		t.Errorf("C-GET terminal status with one completion = %s, want the Warning", got)
+	}
+}
+
+type countBlockingMoveHandler struct {
+	*movingFindHandler
+	entered chan struct{}
+}
+
+func (h countBlockingMoveHandler) CountRetrieve(ctx context.Context, _ *dicom.DataSet, _ QueryLevel, _ OpInfo) (int, bool) {
+	select {
+	case h.entered <- struct{}{}:
+	case <-ctx.Done():
+	}
+	<-ctx.Done()
+	return 0, false
+}
+
+// A C-CANCEL-RQ that arrives during the count ends the retrieve with the Cancel status, also when
+// the handler has its first answer ready. The retrieve repeats so that a change in goroutine timing
+// cannot hide another final status.
+func TestServeMoveCancelDuringCountAnswersCancel(t *testing.T) {
+	_, destAddr, _ := startDestinationSCP(t)
+	handler := countBlockingMoveHandler{&movingFindHandler{}, make(chan struct{})}
+	moveAddr := startMoveServer(t, handler, map[AETitle]string{"RADX-DEST": destAddr})
+	assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
+	defer cancel()
+	t.Cleanup(func() { _ = assoc.Abort(context.Background()) })
+
+	pcID, ts, ok := assoc.contextForQuery(studyRootMoveSOPClass)
+	if !ok {
+		t.Fatal("no accepted Study Root MOVE presentation context")
+	}
+	conn := assoc.requestor.Conn()
+	m := assoc.requestor.Machine()
+	identifier := dicom.NewDataSet()
+	identifier.SetString(dicom.TagQueryRetrieveLevel, QueryLevelStudy.String())
+
+	for msgID := uint16(1); msgID <= 50; msgID++ {
+		rq := CommandSet{
+			CommandField:        CommandCMoveRQ,
+			MessageID:           msgID,
+			AffectedSOPClassUID: dicom.UID(studyRootMoveSOPClass),
+			HasPriority:         true,
+			Priority:            PriorityMedium,
+			MoveDestination:     "RADX-DEST",
+			CommandDataSetType:  CommandDataSetPresent,
+		}
+		if err := sendMessage(ctx, conn, m, pcID, rq, identifier, ts, assoc.sendCap()); err != nil {
+			t.Fatalf("send C-MOVE-RQ: error type = %T", err)
+		}
+		select {
+		case <-handler.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the handler never started the count")
+		}
+		cancelRQ := CommandSet{
+			CommandField:              CommandCCancelRQ,
+			MessageIDBeingRespondedTo: msgID,
+			CommandDataSetType:        CommandDataSetNotPresent,
+		}
+		if err := sendCommand(ctx, conn, m, pcID, cancelRQ); err != nil {
+			t.Fatalf("send C-CANCEL-RQ: error type = %T", err)
+		}
+		rsp, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(ts))
+		if err != nil {
+			t.Fatalf("read C-MOVE-RSP: error type = %T", err)
+		}
+		if rsp.Status != StatusMoveCancel.Code {
+			t.Fatalf("retrieve %d: final status = %#04x, want 0xFE00 Cancel", msgID, rsp.Status)
+		}
 	}
 }
