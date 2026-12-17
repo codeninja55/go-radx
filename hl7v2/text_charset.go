@@ -6,6 +6,8 @@ import (
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/ianaindex"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
 const undecodableHexText = "hex escape bytes cannot be decoded in the message character set"
@@ -50,6 +52,10 @@ func declaredTextCharset(name string) encoding.Encoding {
 	switch name {
 	case "", "ASCII", "US-ASCII", "UNICODE UTF-8", "UTF-8":
 		return nil
+	case "GB 18030-2000":
+		return simplifiedchinese.GB18030
+	case "BIG-5":
+		return traditionalchinese.Big5
 	}
 	if suffix, ok := strings.CutPrefix(name, "8859/"); ok {
 		name = "ISO-8859-" + suffix

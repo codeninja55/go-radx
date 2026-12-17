@@ -23,6 +23,18 @@ func TestHexTextUsesWireByteOrder(t *testing.T) {
 	}
 }
 
+func TestMSH18ChineseText(t *testing.T) {
+	for label, value := range map[string]string{"GB 18030-2000": `\XD6D0\`, "BIG-5": `\XA4A4\`} {
+		msg, err := Parse([]byte("MSH|^~\\&|||||||||||2.5.1|||||" + label + "\r"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := msg.UnescapeText(value); !ok || got != "中" {
+			t.Errorf("%s: got %q, %t; want 中, true", label, got, ok)
+		}
+	}
+}
+
 func TestMSH18TextCharset(t *testing.T) {
 	if charset := declaredTextCharset("8859/1"); charset == nil {
 		t.Fatal("8859/1 charset did not resolve")
