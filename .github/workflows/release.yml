@@ -125,18 +125,21 @@ jobs:
           if [[ "$TARGET" == windows-* ]]; then
             binary=radx.exe
           fi
-          echo "binary=$binary" >> "$GITHUB_OUTPUT"
+          {
+            echo "native_dir=$RUNNER_TEMP/native"
+            echo "binary=$RUNNER_TEMP/native/$binary"
+          } >> "$GITHUB_OUTPUT"
         env:
           TARGET: ${{ matrix.target }}
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
           version: v2.20.6
           workdir: cmd/radx
-          args: build --clean --single-target --output "${{ runner.temp }}/native/${{ steps.options.outputs.binary }}" ${{ steps.options.outputs.snapshot }}
+          args: build --clean --single-target --output "${{ steps.options.outputs.binary }}" ${{ steps.options.outputs.snapshot }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: native-${{ matrix.target }}
-          path: ${{ runner.temp }}/native/
+          path: ${{ steps.options.outputs.native_dir }}
           if-no-files-found: error
 
   package:
