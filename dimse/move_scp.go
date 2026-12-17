@@ -306,7 +306,12 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			// fail-closed). Stop the cancel watcher's blocking read FIRST so the PDU the SCU sends
 			// next (an A-RELEASE-RQ or its next request) is not consumed by the watcher and lost
 			// from the main dispatch loop.
-			watcher.stop()
+			if res, ok := watcher.stopAndTake(); ok {
+				if res.err != nil {
+					return res.err
+				}
+				return sendFinal(StatusMoveCancel)
+			}
 			return sendFinal(moveTerminalStatus(&progress))
 		}
 		// A non-Pending yield signals the handler's matches are done. A handler-level FAILURE
@@ -317,7 +322,12 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 		// must surface as 0xB000, never be laundered into the handler's Success — PRD §9.2). Stop
 		// the watcher before sending so the SCU's next PDU reaches the main dispatch loop.
 		if !match.status.IsPending() {
-			watcher.stop()
+			if res, ok := watcher.stopAndTake(); ok {
+				if res.err != nil {
+					return res.err
+				}
+				return sendFinal(StatusMoveCancel)
+			}
 			if match.status.IsFailure() {
 				return sendFinal(match.status)
 			}

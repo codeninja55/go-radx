@@ -108,14 +108,24 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, li
 				// Success RSP, the no-hang contract (zero matches still terminates). Stop the cancel
 				// watcher's blocking read FIRST so the PDU the SCU sends next (an A-RELEASE-RQ or its
 				// next request) is not consumed by the watcher and lost from the main dispatch loop.
-				watcher.stop()
+				if res, ok := watcher.stopAndTake(); ok {
+					if res.err != nil {
+						return res.err
+					}
+					return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
+				}
 				return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(0x0000, svc), nil)
 			}
 			if !match.status.IsPending() {
 				// The handler yielded a terminal status (Success/Warning/Failure); send it with no
 				// dataset and stop. A terminal mid-iteration ends the query (PS3.4 C.4.1.3). Stop the
 				// watcher before sending so the SCU's next PDU reaches the main dispatch loop.
-				watcher.stop()
+				if res, ok := watcher.stopAndTake(); ok {
+					if res.err != nil {
+						return res.err
+					}
+					return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
+				}
 				return sendFindResponse(ctx, acc, cmd, pcID, match.status, nil)
 			}
 			// A Pending match: send it with its identifier dataset.
@@ -201,8 +211,9 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
 // stopAndTake stops the watcher, waits for its read to end, and returns the result that the read
-// queued, if any. A caller that reads the association next uses it, so that no inbound message is
-// still with the watcher.
+// queued, if any. A caller uses it before it lets another reader have the association, and before a
+// final response: stop alone returns while the read can still be in progress, and that read can then
+// take the next message of the peer, such as its A-RELEASE-RQ.
 func (w *findCancelWatcher) stopAndTake() (findCancelResult, bool) {
 	w.stop()
 	<-w.done
