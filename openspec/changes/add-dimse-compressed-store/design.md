@@ -260,8 +260,9 @@ the Image Pixel attributes that `dicom.File.SetPixelData` reconciles.
 
 The function returns the "no accepted presentation context" error, with the cause in `Err`, when the build has no
 decoder, when the decompressed length exceeds a 32-bit length, or when the decoded frames do not fill the Image Pixel
-attributes. The last check exists because a 1-bit image stored as one RLE byte for each pixel decodes to eight times
-the described length.
+attributes. It checks the count of frames and the length of each frame, because frames of unequal length can add to
+the expected total. It selects a little-endian context only, because the decoders give little-endian samples. The last
+check exists because a 1-bit image stored as one RLE byte for each pixel decodes to eight times the described length.
 
 `WithStoreSentTransferSyntax` reports the syntax in use, and `radx store` writes it in each per-file result.
 

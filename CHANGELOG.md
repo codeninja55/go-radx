@@ -15,7 +15,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
   SOP Class, an encapsulated declaration with Pixel Data selects the first exact accepted match. An absent or
   non-encapsulated declaration, or a data set without Pixel Data, selects the first accepted non-encapsulated
-  context (PS3.5 A.4). DIMSE preserves encapsulated pixel data on send. (#188)
+  context (PS3.5 A.4). DIMSE sends encapsulated pixel data unchanged in an exact accepted match. (#188)
 - `dimse.AddDedicatedContexts` adds one dedicated presentation context per distinct encapsulated SOP Class and
   transfer syntax pair supplied as a `dimse.StorageSyntax`. For a SOP Class that the base list does not cover, it
   also adds one context with `dimse.DefaultTransferSyntaxes`, so that the proposal offers Implicit VR Little Endian
@@ -49,13 +49,15 @@ legacy codebase (`legacy-main`) and are not continued here.
   lossless pixel data when the peer accepted no presentation context with the declared transfer syntax, and send it in
   an accepted uncompressed context (PS3.5 10.1). Previously the send failed. The caller's data set is unchanged.
   `dimse.WithStoreSentTransferSyntax` and the `transfer_syntax` field of each `radx store` result report the transfer
-  syntax in use. Lossy pixel data still fails. A missing decoder, or decoded frames that do not match the Image Pixel
-  attributes, fails with the cause in `AssociationError.Err`. ADR 0002 records the decision. (#188)
+  syntax in use. Lossy pixel data still fails. The fallback uses a little-endian context only. A missing decoder, or
+  decoded frames that do not match the Image Pixel attributes, fails with the cause in `AssociationError.Err`. ADR
+  0002 records the decision. (#188)
 - **Breaking:** `Association.Store` returns `dimse.AssociationNoAcceptedContext` where it returned
   `dimse.AssociationNotEstablished` when no accepted presentation context matched. Update callers that test the
   error kind for this case. (#188)
 - **Breaking:** `radx store` without `--transcode-to` now sends files with encapsulated pixel data unchanged.
-  Previously those files failed. The peer must accept the declared transfer syntax. If the Storage preset and
+  Previously those files failed. A peer that refuses the declared transfer syntax receives lossless pixel data
+  decompressed, and a lossy file fails. If the Storage preset and
   dedicated presentation contexts together exceed 128 contexts, the batch exits with code `2` before opening an
   association. (#188)
 - **Breaking:** `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer

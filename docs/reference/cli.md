@@ -258,7 +258,8 @@ opt-in**: objects are sent as stored, and `--transcode-to` names the target tran
 than the prototype's silent default-on transcode to JPEG 2000 (RADX-011) — medical-image fidelity is not altered
 without an explicit instruction. The one exception keeps every pixel value: store decompresses lossless pixel data for
 a peer that refuses its transfer syntax, as PS3.5 section 10.1 requires. The store transport encodes each dataset in
-the negotiated uncompressed transfer syntax when a `--transcode-to` target is given, so the honourable targets are the four uncompressed syntaxes
+the negotiated uncompressed transfer syntax when a `--transcode-to` target is given, so the honourable targets are the
+four uncompressed syntaxes
 (decompress-before-send); an encapsulated or malformed `--transcode-to` target is a usage error, not a silent
 passthrough. Decoding the compressed source needs a codec for its transfer syntax: RLE is always built in, the JPEG
 families need the optional CGo codec tags

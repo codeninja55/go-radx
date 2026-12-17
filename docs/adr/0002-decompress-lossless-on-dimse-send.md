@@ -23,9 +23,10 @@ This ADR supersedes ADR 0001 for lossless pixel data. ADR 0001 still holds for l
 - The conversion is visible. `dimse.WithStoreSentTransferSyntax` reports the transfer syntax in use, and
   `radx store` writes it in each per-file result.
 - The caller's data set is unchanged. The library sends a copy.
-- The send fails with the typed error, and the error carries the cause, in three cases: the build has no decoder
-  for the transfer syntax, the decompressed pixel data is too long for a 32-bit length, or the decoded frames do not
-  match the Image Pixel attributes.
+- The send fails with the typed error, and the error carries the cause, in four cases: the build has no decoder
+  for the transfer syntax, the decompressed pixel data is too long for a 32-bit length, the decoded frames do not
+  match the Image Pixel attributes, or several frames of 1-bit samples end inside a byte.
+- The fallback uses a little-endian uncompressed context only. The decoders give little-endian samples.
 - A pure-Go build decodes RLE Lossless only. The JPEG, JPEG-LS and JPEG 2000 decoders need the optional CGo build
   tags. Without them, a lossless file in those syntaxes still fails for a peer that refuses its transfer syntax.
 - The stored object at the peer has another transfer syntax than the source. Its pixel values are the same.

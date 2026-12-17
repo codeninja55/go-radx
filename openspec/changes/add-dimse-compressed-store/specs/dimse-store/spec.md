@@ -133,8 +133,8 @@ caller's data set. The caller SHALL be able to learn the transfer syntax in use.
 
 #### Scenario: The pixel data cannot be decompressed
 
-- **WHEN** the build has no decoder for the declared lossless transfer syntax, or the decoded frames do not match
-  the Image Pixel attributes
+- **WHEN** the build has no decoder for the declared lossless transfer syntax, the decoded frames do not match the
+  Image Pixel attributes, or the peer accepted only an Explicit VR Big Endian context
 - **THEN** the send returns an association error of the kind "no accepted presentation context" that holds the cause
 - **AND** no PDU leaves
 
@@ -281,7 +281,8 @@ every compressed pair seen so far in the retrieve.
 
 #### Scenario: Destination refuses the compressed transfer syntax
 
-- **WHEN** the destination rejects the dedicated presentation context of an instance
+- **WHEN** the destination rejects the dedicated presentation context of a lossy instance, or of an instance that
+  the library cannot decompress
 - **THEN** the Move SCP counts that sub-operation as failed and sends no C-STORE for it
 - **AND** the Move SCP continues with the next matched instance
 

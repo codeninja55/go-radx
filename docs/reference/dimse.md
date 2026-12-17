@@ -744,8 +744,10 @@ When the peer accepted no exact match, the result depends on the declared transf
 
 | Declared transfer syntax | Result |
 | --- | --- |
-| Lossless | `Store` sends a decompressed copy in the first uncompressed context. Your data set is unchanged. |
+| Lossless | `Store` sends a decompressed copy in the first little-endian uncompressed context. |
 | Lossy | `Store` returns the error for no accepted presentation context. It never decompresses lossy pixel data. |
+
+The decompressed copy leaves your data set unchanged.
 
 Use `WithStoreSentTransferSyntax` to learn the transfer syntax of the presentation context in use:
 
@@ -759,8 +761,16 @@ status, err := assoc.Store(ctx, file.DataSet,
 
 Decompression needs a decoder for the declared transfer syntax. RLE Lossless is always available. The JPEG, JPEG-LS
 and JPEG 2000 decoders need the optional CGo build tags. `Store` returns the error for no accepted presentation
-context, with the cause in `Err`, in three cases: the build has no decoder, the decompressed pixel data is too long
-for a 32-bit length, or the decoded frames do not match the Image Pixel attributes.
+context, with the cause in `Err`, in these cases:
+
+- The build has no decoder for the transfer syntax.
+- The decompressed pixel data is too long for a 32-bit length.
+- The count of decoded frames, or the length of one decoded frame, does not match the Image Pixel attributes.
+- The data set holds several frames of 1-bit samples, and a frame ends inside a byte.
+
+`Store` does not use an Explicit VR Big Endian context for decompressed pixel data, because the decoders give
+little-endian samples.
+
 The C-GET and C-MOVE sub-operations of the server follow the same rule.
 
 An unrecognised declared transfer syntax returns a `*ValidationError`.
@@ -1027,6 +1037,8 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
   lossless instance then goes decompressed, and a lossy instance counts as a failure.
 - If the destination never opens, the server dials it at most twice. It counts every match as a failed
   sub-operation.
+- A destination that opens, and that refuses the association for one pair, is asked again for each later instance
+  with that pair.
 - If a replacement association fails to open, the server counts one failure and forgets the new pair. For the next
   instance, the server opens an association with the pairs that the destination accepted before. A later instance
   with the same pair tries the larger proposal again.
