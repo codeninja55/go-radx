@@ -103,6 +103,8 @@ func TestMoveDestinationAssociation(t *testing.T) {
 			var opens int
 			destination := moveDestination{
 				pairs: append([]StorageSyntax(nil), tt.pairs...),
+				// Each row models a retrieve after its first destination association opened.
+				opened: true,
 				open: func(_ context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
 					opens++
 					if tt.wantOpen == nil {
@@ -386,14 +388,35 @@ func TestMoveDestinationDialsAgainAfterRefusedFirstPair(t *testing.T) {
 		},
 	}
 	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.7", TransferSyntax: dicom.JPEG2000Lossless}
-	if _, err := destination.association(t.Context(), pair, true); !errors.Is(err, refused) {
-		t.Fatalf("association error = %v, want the refusal of the first pair", err)
-	}
 	// The refusal can come from the proposal of the pair, so the Storage preset alone gets its own dial.
-	assoc, err := destination.association(t.Context(), StorageSyntax{}, false)
+	assoc, err := destination.association(t.Context(), pair, true)
 	if err != nil || assoc != probe {
-		t.Fatalf("association for a native instance: error = %v, want the association of the preset", err)
+		t.Fatalf("association for the first pair: error = %v, want the association of the preset", err)
 	}
+	if assoc, err := destination.association(t.Context(), StorageSyntax{}, false); err != nil || assoc != probe {
+		t.Fatalf("association for a native instance: error = %v, want the same association", err)
+	}
+	if opens != 2 {
+		t.Errorf("destination dialled %d times, want 2", opens)
+	}
+}
+
+func TestMoveDestinationBoundsDialsForCompressedInstances(t *testing.T) {
+	refused := errors.New("connection refused")
+	opens := 0
+	destination := moveDestination{
+		open: func(context.Context, []PresentationContext) (moveStorageAssociation, error) {
+			opens++
+			return nil, refused
+		},
+	}
+	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.7", TransferSyntax: dicom.JPEG2000Lossless}
+	for range 4 {
+		if _, err := destination.association(t.Context(), pair, true); !errors.Is(err, refused) {
+			t.Fatalf("association error = %v, want the open error", err)
+		}
+	}
+	// One dial proposes the pair, and one more proposes the Storage preset alone.
 	if opens != 2 {
 		t.Errorf("destination dialled %d times, want 2", opens)
 	}
