@@ -17,12 +17,16 @@ def add_codecs(document, output_format, pins):
     if output_format == "spdx-json":
         radx = next(p for p in document["packages"] if p["name"] == "github.com/codeninja55/go-radx/cmd/radx")
     else:
-        archive_ref = document["metadata"]["component"]["bom-ref"]
+        binary_ref = next(
+            component["bom-ref"]
+            for component in document["components"]
+            if component["type"] == "file" and Path(component["name"]).name in ("radx", "radx.exe")
+        )
         dependencies = document.setdefault("dependencies", [])
-        archive = next((d for d in dependencies if d["ref"] == archive_ref), None)
-        if archive is None:
-            archive = {"ref": archive_ref, "dependsOn": []}
-            dependencies.append(archive)
+        binary = next((d for d in dependencies if d["ref"] == binary_ref), None)
+        if binary is None:
+            binary = {"ref": binary_ref, "dependsOn": []}
+            dependencies.append(binary)
 
     for owner, name, license_expression in CODECS:
         version = pins[f"codec.{name}.version"]
@@ -37,7 +41,7 @@ def add_codecs(document, output_format, pins):
                 "purl": purl,
                 "licenses": [{"expression": license_expression}],
             })
-            archive.setdefault("dependsOn", []).append(purl)
+            binary.setdefault("dependsOn", []).append(purl)
         else:
             package_id = f"SPDXRef-Bundled-{name}"
             document["packages"].append({
