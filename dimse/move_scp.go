@@ -48,6 +48,19 @@ type moveDestination struct {
 	// marks the destination unreachable, and the later instances fail without another dial.
 	opened      bool
 	unreachable error
+	// A permanent A-ASSOCIATE-RJ is an answer to one proposal, not a sign that the destination is
+	// away. refused holds the pairs whose proposal the destination rejected that way, and
+	// knownRefused holds the rejection of the known pairs alone. Neither proposal is sent again in
+	// this retrieve, and a pair that the destination has not seen still gets its own proposal.
+	refused      []StorageSyntax
+	knownRefused error
+}
+
+// rejectedPermanently reports whether err is an A-ASSOCIATE-RJ with the result rejected-permanent
+// (PS3.8 Table 9-21). A transient rejection, a failed dial and a timeout say nothing about the proposal.
+func rejectedPermanently(err error) bool {
+	assocErr, ok := errors.AsType[*AssociationError](err)
+	return ok && assocErr.Kind == AssociationRejected && assocErr.Result == 1
 }
 
 func (d *moveDestination) store(
@@ -75,12 +88,17 @@ func (d *moveDestination) store(
 func (d *moveDestination) association(
 	ctx context.Context, pair StorageSyntax, exact bool,
 ) (moveStorageAssociation, error) {
-	newPair := exact && !slices.Contains(d.pairs, pair)
+	// An instance of a pair that the destination rejected goes with the known pairs. Store then
+	// decompresses it, or fails it, on that association.
+	newPair := exact && !slices.Contains(d.pairs, pair) && !slices.Contains(d.refused, pair)
 	if d.assoc != nil && !newPair {
 		return d.assoc, nil
 	}
 	if d.unreachable != nil {
 		return nil, d.unreachable
+	}
+	if !newPair && d.knownRefused != nil {
+		return nil, d.knownRefused
 	}
 	pairs := d.pairs
 	if newPair {
@@ -103,13 +121,21 @@ func (d *moveDestination) association(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
+		permanent := rejectedPermanently(err)
+		if permanent && newPair {
+			d.refused = append(d.refused, pair)
+		}
 		if !d.opened {
 			if newPair {
 				// The refusal can concern the new pair alone. One more open, with the known pairs,
 				// tells a destination that refuses the pair from a destination that does not answer.
 				return d.association(ctx, pair, false)
 			}
-			d.unreachable = err
+			if permanent {
+				d.knownRefused = err
+			} else {
+				d.unreachable = err
+			}
 		}
 		return nil, err
 	}
@@ -118,6 +144,8 @@ func (d *moveDestination) association(
 	d.pairs = pairs
 	d.assoc = assoc
 	d.opened = true
+	// The known pairs changed, so an earlier rejection of them is no longer an answer.
+	d.knownRefused = nil
 	return assoc, nil
 }
 

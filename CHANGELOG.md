@@ -13,6 +13,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Added
 
 - `convert.DiagnosticReportToORUR4` and `convert.DiagnosticReportToORUR5` build HL7 v2 ORU^R01 messages from FHIR reports and related resources. ([#190](https://github.com/codeninja55/go-radx/pull/190))
+- `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])
+- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) describes full-only releases with bundled codecs and how the release workflow builds and verifies them. ([#189])
 - `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
   SOP Class, an encapsulated declaration with Pixel Data selects the first exact accepted match. An absent or
   non-encapsulated declaration, or a data set without Pixel Data, selects the first accepted non-encapsulated
@@ -46,6 +48,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Changed
 
 - ORU conversion decodes OBX hex text and reports undecodable escapes. BIG-5 and GB 18030-2000 require `hl7v2.WithCharset`. ORM conversion preserves placer and filler roles in `Identifier.type`. ([#190](https://github.com/codeninja55/go-radx/pull/190))
+- `radx` release archives for Linux, macOS, and Windows on amd64 and arm64 now bundle JPEG, JPEG-LS, JPEG 2000, and HTJ2K codecs. The release workflow verifies the packaged binaries on each target before creating a draft release. ([#189])
 - **Breaking:** The C-GET and C-MOVE SCPs answer `0xC000` ("Sub-operations Complete - All yielding Failure") when
   every sub-operation failed. They answered `0xA702`. Both are Failure statuses. (#188)
 - **Breaking:** The C-MOVE SCP opens the destination association for the first matched instance, not before the
@@ -87,6 +90,15 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 - The Move SCP closes the destination transport if association release fails, including when the destination does
   not answer before the release timeout. (#188)
+- A read on a DIMSE connection that its context ends inside a PDU keeps the bytes it took, and the next read
+  continues that PDU. Before, the next read started inside the PDU and the association failed, or a close inside a
+  PDU read as a clean end. This affects a cancel of a C-FIND, C-GET or C-MOVE on both sides. (#191)
+- The C-FIND and C-MOVE SCPs wait for their cancel reader before the final response, so the reader cannot take the
+  next message of the peer, such as its A-RELEASE-RQ. A C-CANCEL-RQ that is partly received when a count or the
+  matches end gets the Cancel status. (#191)
+- The C-MOVE SCP remembers a permanent A-ASSOCIATE-RJ for the proposal that got it. It proposes a pair that the
+  destination has not seen, also after the destination rejected the Storage preset alone, and it does not propose a
+  rejected pair again for each later instance. (#191)
 - The C-GET and C-MOVE SCPs decide the final status from counts wider than 16 bits. A retrieve with 65,536 failed
   sub-operations answered Success, because the failed count wrapped to zero. A response now carries 65,535 for a
   count above that value. (#188)
@@ -966,3 +978,4 @@ legacy codebase (`legacy-main`) and are not continued here.
 [#35]: https://github.com/codeninja55/go-radx/pull/35
 [#36]: https://github.com/codeninja55/go-radx/pull/36
 [#38]: https://github.com/codeninja55/go-radx/pull/38
+[#189]: https://github.com/codeninja55/go-radx/pull/189

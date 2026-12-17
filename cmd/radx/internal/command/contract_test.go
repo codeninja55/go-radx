@@ -2,11 +2,13 @@ package command
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/codeninja55/go-radx/cmd/radx/internal/exitcode"
+	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/dimse"
 )
 
@@ -71,6 +73,27 @@ func TestVersionFlagCoherent(t *testing.T) {
 	// so machine stdout stays clean even for --version.
 	if !strings.Contains(stderr, "radx ") {
 		t.Errorf("--version output = %q, want a coherent build line", stderr)
+	}
+}
+
+func TestVersionFlagReportsRegisteredPixelCodecs(t *testing.T) {
+	for _, args := range [][]string{{"--version"}, {"--format", "json", "--version"}} {
+		stdout, stderr, code := runRadx(t, args...)
+		if code != exitcode.Success || stdout != "" {
+			t.Fatalf("%v: exit = %d, stdout = %q; want success with empty stdout", args, code, stdout)
+		}
+		codecs := dicom.RegisteredCodecs()
+		lines := strings.Split(strings.TrimRight(stderr, "\n"), "\n")
+		if len(lines) != len(codecs)+2 || !strings.HasPrefix(lines[0], "radx ") || lines[1] != "Pixel codecs:" {
+			t.Fatalf("%v: unexpected version report: %q", args, stderr)
+		}
+		for i, codec := range codecs {
+			ts := codec.TransferSyntax
+			want := fmt.Sprintf("  %s (%s): decode=true, encode=%t", ts.Name(), ts, codec.CanEncode)
+			if got := lines[i+2]; got != want {
+				t.Errorf("%v: codec line = %q, want %q", args, got, want)
+			}
+		}
 	}
 }
 

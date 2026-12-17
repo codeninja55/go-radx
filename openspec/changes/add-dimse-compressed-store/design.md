@@ -172,6 +172,12 @@ does not open now counts every instance as failed. The SCP dials such a destinat
 of the first instance, and once with the Storage preset alone, because the first refusal can concern the pair. A
 retrieve of uncompressed instances still opens one association with the same proposals as before.
 
+A permanent A-ASSOCIATE-RJ is an answer to one proposal, not a sign that the destination is away. The SCP records
+it for the pair, or for the known pairs alone, and does not send that proposal again in the retrieve. A pair that
+the destination has not seen still gets its own proposal, so a destination that rejects the preset alone can still
+receive a compressed instance. Dials follow the count of distinct pairs. A failed dial, a timeout and a transient
+rejection keep the bound of two dials before the first association opens.
+
 A small unexported type owns the destination association for one retrieve. It holds the current association and the
 set of compressed pairs that it proposed. For each instance:
 

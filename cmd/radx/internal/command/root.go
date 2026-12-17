@@ -26,7 +26,7 @@ const banner = "radx — go-radx command-line interface"
 type CLI struct {
 	cli.Globals
 
-	Version kong.VersionFlag `short:"V" name:"version" help:"Print build information and exit."`
+	Version kong.VersionFlag `short:"V" name:"version" help:"Print build information and pixel codecs, then exit."`
 
 	Echo EchoCmd `cmd:"" help:"Verify DICOM connectivity (C-ECHO)."`
 	Dump DumpCmd `cmd:"" help:"Inspect DICOM file contents."`
@@ -90,7 +90,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// rather than letting Kong call os.Exit, so Main returns a code and stays testable.
 		kong.Exit(func(int) { panic(kongExitPanic{}) }),
 		kong.Vars{
-			"version":            cli.ResolveBuildInfo().String(),
+			"version":            cli.ResolveBuildInfo().VersionReport(),
 			"default_called_ae":  cli.DefaultCalledAE,
 			"default_calling_ae": cli.DefaultCallingAE,
 			"default_max_pdu":    strconv.Itoa(cli.DefaultMaxPDU),
