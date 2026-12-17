@@ -190,8 +190,9 @@ func WithMaxInflatedBytes(n int64) AEOption {
 // decoder does: the *AssociationError holds a *dicom.LimitExceededError, and a retrieve counts one
 // failed sub-operation. A send in the declared transfer syntax has no such limit.
 //
-// A small compressed instance can describe a large frame, so this limit bounds the memory of one
-// send. Each concurrent send can hold one decompressed instance. n must be greater than zero; NewAE
+// A small compressed instance can describe a large frame, so this limit bounds the native pixel
+// data that one send holds. A decoder also uses working memory of its own for the frame it decodes.
+// Each concurrent send can hold one decompressed instance. n must be greater than zero; NewAE
 // returns a *ValidationError otherwise.
 func WithMaxDecompressedPixelData(n int64) AEOption {
 	return func(c *aeConfig) {

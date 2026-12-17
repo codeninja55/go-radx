@@ -2,6 +2,7 @@ package dicom
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -98,6 +99,11 @@ func DecompressPixelData(ctx context.Context, src *PixelData, target TransferSyn
 		}
 		buf = make([]byte, 0, total)
 	}
+	if src.Geometry.TransferSyntax == RLELossless && src.IsEncapsulated() {
+		if err := checkRLESegmentCounts(src); err != nil {
+			return nil, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,6 +129,27 @@ func DecompressPixelData(ctx context.Context, src *PixelData, target TransferSyn
 	pd := newNativePixelData(geom, buf)
 	pd.frameLen = int(frameLength)
 	return pd, nil
+}
+
+// checkRLESegmentCounts compares the segment count in the header of each RLE frame with the count
+// that the Image Pixel attributes need. The RLE decoder follows the header and reserves one plane of
+// Rows x Columns bytes for each segment, so a header with more segments decodes to more than the
+// frame that the attributes describe.
+func checkRLESegmentCounts(src *PixelData) error {
+	want, _, err := rleSegmentCount(src.Geometry)
+	if err != nil {
+		return ErrDecodedFrameMismatch
+	}
+	frames, err := src.frameEncodedBytes()
+	if err != nil {
+		return err
+	}
+	for _, frame := range frames {
+		if len(frame) < rleHeaderLen || int64(binary.LittleEndian.Uint32(frame[0:4])) != int64(want) {
+			return ErrDecodedFrameMismatch
+		}
+	}
+	return nil
 }
 
 // decodedPhotometricInterpretation maps the declared (0028,0004) colour model of an

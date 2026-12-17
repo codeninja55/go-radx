@@ -3,7 +3,9 @@ package dicom
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"runtime"
 	"testing"
 )
 
@@ -128,5 +130,49 @@ func TestDecompressPixelDataLimit(t *testing.T) {
 				t.Errorf("error = %v after %d decode calls, want *LimitExceededError before any decode", err, codec.calls)
 			}
 		})
+	}
+}
+
+// An RLE frame names its own segment count. A frame with 15 segments for an 8-bit image of one
+// sample decodes to 15 times the frame that the Image Pixel attributes describe, so the limit on
+// those attributes does not bound it.
+func TestDecompressPixelDataRefusesExtraRLESegments(t *testing.T) {
+	const side, segments = 1024, 15
+	segment := bytes.Repeat([]byte{0x81, 0x00}, side*side/128)
+	frame := make([]byte, rleHeaderLen)
+	binary.LittleEndian.PutUint32(frame[0:4], segments)
+	for i := range segments {
+		binary.LittleEndian.PutUint32(frame[4+4*i:], uint32(rleHeaderLen+i*len(segment)))
+		frame = append(frame, segment...)
+	}
+	var stream []byte
+	item := func(tag uint16, value []byte) {
+		stream = append(stream, 0xFE, 0xFF, byte(tag), byte(tag>>8))
+		stream = binary.LittleEndian.AppendUint32(stream, uint32(len(value)))
+		stream = append(stream, value...)
+	}
+	item(0xE000, nil)
+	item(0xE000, frame)
+	item(0xE0DD, nil)
+	enc, err := parseEncapsulated(stream, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &PixelData{
+		Geometry: PixelGeometry{
+			Rows: side, Columns: side, SamplesPerPixel: 1, BitsAllocated: 8, NumberOfFrames: 1,
+			TransferSyntax: RLELossless,
+		},
+		encaps: enc,
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = DecompressPixelData(t.Context(), src, ExplicitVRLittleEndian, 2*side*side)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrDecodedFrameMismatch) {
+		t.Fatalf("error = %v, want ErrDecodedFrameMismatch", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 2*side*side {
+		t.Errorf("allocated %d bytes, want at most the limit of %d", allocated, 2*side*side)
 	}
 }
