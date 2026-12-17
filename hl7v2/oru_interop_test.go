@@ -78,7 +78,7 @@ func TestInteropMLLPPeerParsesConvertedMDM(t *testing.T) {
 				Code:          &r5.CodeableConcept{Coding: []r5.Coding{{Code: &code}}},
 				PresentedForm: []r5.Attachment{{ContentType: &tc.media, Data: &tc.data}},
 			}
-			msg, _, err := convert.DiagnosticReportToMDMR5(dr, patient, convert.WithMDMHeader(header), convert.WithMDMPatientClass("O"))
+			msg, _, err := convert.DiagnosticReportToMDMR5(dr, patient, convert.WithMDMHeader(header), convert.WithMDMTranscriptionTime(when), convert.WithMDMPatientClass("O"))
 			if err != nil {
 				t.Fatal(err)
 			}

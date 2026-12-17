@@ -20,8 +20,14 @@ func WithMDMHeader(header hl7v2.MSH) Option { return WithORUHeader(header) }
 // WithMDMPatientClass supplies the required PV1-2 patient class.
 func WithMDMPatientClass(class string) Option { return WithORUPatientClass(class) }
 
+// WithMDMTranscriptionTime supplies TXA-7. The report issue time does not
+// establish when the document was transcribed.
+func WithMDMTranscriptionTime(when hl7v2.DTM) Option {
+	return func(c *config) { c.transcriptionTime = when }
+}
+
 // DiagnosticReportToMDMR5 builds an MDM^T02 from inline report attachments.
-// Supply a named, identified patient, WithMDMHeader and WithMDMPatientClass.
+// Supply a named, identified patient, WithMDMHeader, WithMDMPatientClass and WithMDMTranscriptionTime.
 func DiagnosticReportToMDMR5(dr *r5.DiagnosticReport, patient *r5.Patient, opts ...Option) (*hl7v2.Message, *Report, error) {
 	return diagnosticReportToMDM(dr, patient, newConfig(opts...))
 }
@@ -67,6 +73,10 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	if txa.CompletionStatus == "" {
 		return nil, report, fmt.Errorf("%w: unsupported DiagnosticReport.status for MDM T02", ErrUnsupportedSource)
 	}
+	if cfg.transcriptionTime.String() == "" {
+		return nil, report, fmt.Errorf("%w: MDM requires TXA-7 transcription time", ErrMalformedSource)
+	}
+	txa.TranscriptionTime = cfg.transcriptionTime
 	result.remove("status")
 	contents := mdmContents(result, escapedORUCWE(code, enc), status, enc)
 	if len(contents) == 0 {

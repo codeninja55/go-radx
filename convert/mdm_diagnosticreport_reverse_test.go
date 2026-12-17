@@ -29,7 +29,7 @@ func mdmFixture[T any](t *testing.T, raw string) *T {
 
 func TestDiagnosticReportToMDM(t *testing.T) {
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
-	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("O"), WithStrictLoss()}
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O"), WithStrictLoss()}
 	msg, report, err := DiagnosticReportToMDMR5(mdmFixture[r5.DiagnosticReport](t, mdmReportJSON), mdmFixture[r5.Patient](t, mdmPatientJSON), opts...)
 	if err != nil {
 		t.Fatalf("%v: %+v", err, report)
@@ -48,7 +48,7 @@ func TestDiagnosticReportToMDM(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"MSH.9.1.1": "MDM", "MSH.9.1.2": "T02", "MSH.9.1.3": "MDM_T02", "EVN.2": "20260531124000-0500",
-		"PID.3": "P1", "PV1.2": "O", "PV1.19": "V1", "TXA.2": "RAD", "TXA.3": "TEXT", "TXA.12.1.1": "DOC|1", "TXA.12.1.2": "LAB", "TXA.17": "DO",
+		"PID.3": "P1", "PV1.2": "O", "PV1.19": "V1", "TXA.2": "RAD", "TXA.3": "TEXT", "TXA.7": header.DateTime.String(), "TXA.12.1.1": "DOC|1", "TXA.12.1.2": "LAB", "TXA.17": "DO",
 		"OBX.2": "TX", "OBX.5": "Hello", "OBX.11": "F", "OBX2.1": "2", "OBX2.2": "ED", "OBX2.5.1.2": "AP", "OBX2.5.1.3": "PDF", "OBX2.5.1.4": "Base64", "OBX2.5.1.5": "JVBERi0A/w==",
 	} {
 		if got, err := parsed.Get(key); err != nil || got != want {
@@ -67,7 +67,7 @@ func TestMDMAttachmentLoss(t *testing.T) {
 	dr.PresentedForm[1].Data = &bad
 	dr.PresentedForm = append(dr.PresentedForm, r5.Attachment{URL: &url})
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
-	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("O")}
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
 	msg, rep, err := DiagnosticReportToMDMR5(dr, patient, opts...)
 	if err != nil || len(rep.Dropped) < 2 {
 		t.Fatalf("%v %+v", err, rep)
@@ -96,7 +96,7 @@ func TestMDMRequiredInputs(t *testing.T) {
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
 	dr := mdmFixture[r5.DiagnosticReport](t, mdmReportJSON)
 	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
-	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("O")}
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
 	for _, tc := range []struct {
 		name    string
 		patient *r5.Patient
@@ -105,7 +105,8 @@ func TestMDMRequiredInputs(t *testing.T) {
 	}{
 		{"missing patient", nil, opts, ErrMissingIdentifier},
 		{"missing identifiers", &r5.Patient{Name: patient.Name}, opts, ErrMissingIdentifier},
-		{"missing visit class", patient, opts[:1], ErrMalformedSource},
+		{"missing visit class", patient, opts[:2], ErrMalformedSource},
+		{"missing transcription time", patient, []Option{opts[0], opts[2]}, ErrMalformedSource},
 		{"missing header", patient, opts[1:], ErrMalformedSource},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,7 +126,7 @@ func TestMDMPreliminaryDocument(t *testing.T) {
 	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
 	header.VersionID = ""
-	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("I")}
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("I")}
 	dr.Issued = nil
 	dr.PresentedForm = dr.PresentedForm[1:]
 	status := r5.DiagnosticReportStatusPreliminary
@@ -152,7 +153,7 @@ func TestMDMSubjectIdentity(t *testing.T) {
 	dr := mdmFixture[r5.DiagnosticReport](t, mdmReportJSON)
 	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
-	opts := []Option{WithMDMHeader(header), WithMDMPatientClass("O")}
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
 	system, other := "urn:example:mrn", "P2"
 	patient.Identifier[0].System = &system
 	dr.Subject = &r5.Reference{Identifier: &r5.Identifier{System: &system, Value: &other}}

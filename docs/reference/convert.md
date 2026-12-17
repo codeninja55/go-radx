@@ -390,6 +390,7 @@ Use `DiagnosticReportToMDMR4` or `DiagnosticReportToMDMR5` to send an original d
 
 - Supply a patient with an identifier and name. Set the visit class with `WithMDMPatientClass`.
 - Pass the timestamp, control ID and processing ID through `WithMDMHeader`. The default version is 2.5.1.
+- Supply the actual transcription time through `WithMDMTranscriptionTime` for TXA-7.
 - Put the document type in the first report coding. The first populated business identifier supplies TXA-12.
 - Use `preliminary` (in progress) or `final` (documented). Neither status asserts a signature.
 - The report issue time supplies EVN-2. The converter records a default when it uses the header timestamp instead.
