@@ -28,8 +28,9 @@ builds:
   - id: radx
     main: .
     binary: radx
+    tool: '{{ if index .Env "RADX_PREBUILT" }}../../tools/import-release-binary.sh{{ else }}go{{ end }}'
     env:
-      - CGO_ENABLED=0
+      - CGO_ENABLED=1
       # Scope the build to cmd/radx/go.mod; the `replace ../..` then compiles the library source in
       # the repository, never a stale module-cache copy. Matches the cmd-radx CI job.
       - GOWORK=off
@@ -43,6 +44,10 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
     flags:
       - -trimpath
+    tags:
+      - dicom_libjpeg
+      - dicom_charls
+      - dicom_openjpeg
     # Inject the build stamp the CLI's `--version` flag prints. The variables live in
     # cmd/radx/internal/cli (version, commit, date); ResolveBuildInfo prefers these ldflags
     # overrides and falls back to the embedded VCS stamp for a plain `go build`.
@@ -58,15 +63,12 @@ archives:
       - radx
     name_template: >-
       {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
-    # Windows users expect a .zip; everything else gets a .tar.gz (the default).
+    files:
+      - licenses/*
     format_overrides:
       - goos: windows
         formats:
           - zip
-    # The archive carries the radx binary only. GoReleaser runs from cmd/radx and resolves archive
-    # `files` globs against a static prefix that cannot traverse out of the working directory with
-    # `../`, so the repository-root LICENSE and READMEs are not bundled here; they live in the
-    # repository and are linked from the release notes. The license is MIT (see LICENSE at the root).
 
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
@@ -101,7 +103,7 @@ sboms:
 # token — no long-lived private key is stored anywhere. Signing the checksums file transitively
 # covers every archive, since each archive's digest is recorded in the checksums file.
 #
-# cosign v3 (installed by sigstore/cosign-installer@v3) replaced the v2 two-file output
+# cosign v3 replaced the v2 two-file output
 # (--output-certificate / --output-signature) with a single Sigstore bundle: `sign-blob --bundle`
 # writes one `${artifact}.sigstore.json` carrying both the certificate and the signature, verified
 # with `cosign verify-blob --bundle ...`. See https://goreleaser.com/blog/cosign-v3/. `--yes` keeps
@@ -129,21 +131,4 @@ changelog:
   disable: true
 
 release:
-  github:
-    owner: codeninja55
-    name: go-radx
-  # Mark every release a draft so a human reviews the artifacts, the SBOMs, and the signatures
-  # before they go public. While the project is pre-1.0, mark it a prerelease automatically.
-  draft: true
-  prerelease: auto
-  name_template: "radx {{ .Version }}"
-  header: |
-    ## radx {{ .Version }}
-
-    The `radx` command-line interface for go-radx. go-radx is a Go library (consumed as a module);
-    this release is its CLI binary. The library itself is licensed MIT (see the repository LICENSE).
-
-    Verify the download against `{{ .ProjectName }}_{{ .Version }}_checksums.txt` and the cosign
-    Sigstore bundle (`{{ .ProjectName }}_{{ .Version }}_checksums.txt.sigstore.json`) with
-    `cosign verify-blob --bundle`. An SBOM (CycloneDX and SPDX) accompanies each archive, and the
-    archives, checksums, and SBOMs carry SLSA build-provenance attestations.
+  disable: true
