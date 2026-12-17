@@ -20,6 +20,27 @@ func TestNativeCodecsRegistered(t *testing.T) {
 	}
 }
 
+func TestRegisteredCodecs(t *testing.T) {
+	got := RegisteredCodecs()
+	if len(got) != len(defaultCodecs.byTS) {
+		t.Fatalf("RegisteredCodecs returned %d codecs, want %d", len(got), len(defaultCodecs.byTS))
+	}
+	for i, capability := range got {
+		ts := capability.TransferSyntax
+		if i > 0 && got[i-1].TransferSyntax >= ts {
+			t.Errorf("transfer syntax UIDs are not strictly ordered: %s, %s", got[i-1].TransferSyntax, ts)
+		}
+		codec, ok := lookupCodec(ts)
+		if !ok {
+			t.Errorf("reported codec for unregistered transfer syntax %s", ts)
+			continue
+		}
+		if want := codec.CanEncode(); capability.CanEncode != want {
+			t.Errorf("CanEncode for %s = %t, want %t", ts, capability.CanEncode, want)
+		}
+	}
+}
+
 func TestCodecUnavailableErrorWrapsSentinelAndNamesSyntax(t *testing.T) {
 	const jpeg2000Lossless TransferSyntax = "1.2.840.10008.1.2.4.90"
 	err := newCodecUnavailable(jpeg2000Lossless)

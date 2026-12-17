@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"runtime"
 	"runtime/debug"
+	"strings"
+
+	"github.com/codeninja55/go-radx/dicom"
 )
 
 // version, commit, and date are the build-stamp variables a release overrides with
@@ -68,7 +71,19 @@ func orUnknown(s string) string {
 	return s
 }
 
-// String renders the build stamp as a single human line for radx --version.
+// String renders the build stamp as a single human line.
 func (b BuildInfo) String() string {
 	return fmt.Sprintf("radx %s (commit %s, built %s, %s)", b.Version, b.Commit, b.Date, b.GoVersion)
+}
+
+// VersionReport renders the build stamp and pixel codec capabilities for radx --version.
+func (b BuildInfo) VersionReport() string {
+	var report strings.Builder
+	report.WriteString(b.String())
+	report.WriteString("\nPixel codecs:")
+	for _, codec := range dicom.RegisteredCodecs() {
+		ts := codec.TransferSyntax
+		fmt.Fprintf(&report, "\n  %s (%s): decode=true, encode=%t", ts.Name(), ts, codec.CanEncode)
+	}
+	return report.String()
 }

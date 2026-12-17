@@ -107,9 +107,11 @@ Global flags (apply to every command):
       --no-color       Disable ANSI colour in human output
   -l, --log-level=info Log verbosity: trace|debug|info|warn|error   [env: RADX_LOG_LEVEL]
       --log-format=text Log encoding: text | json                   [env: RADX_LOG_FORMAT]
-  -V, --version        Print build information and exit
+  -V, --version        Print build information and pixel codecs, then exit
   -h, --help           Show contextual help and exit
 ```
+
+`radx --version` prints the build stamp and registered DICOM pixel codecs as text on stderr, even with `--format json`. Each codec line gives its transfer syntax name and UID, and whether it can decode and encode pixels. An omitted transfer syntax has no pixel codec in this build, but radx may still read and preserve its compressed DICOM data. See [DICOM codec support](../conformance/dicom.md#tier-3-compressed-jpeg-family-negotiated-always-pixel-codec-optional-via-cgo) for the optional codecs.
 
 The contract has three rules, binding on every command:
 
