@@ -4,6 +4,7 @@ import (
 	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/fhir/r4"
 	"github.com/codeninja55/go-radx/fhir/r5"
+	"github.com/codeninja55/go-radx/hl7v2"
 )
 
 // Option configures a conversion. The zero options mean: strict-loss off (drops
@@ -20,6 +21,7 @@ type config struct {
 	strictLoss bool
 	subjectR4  *r4.Reference
 	subjectR5  *r5.Reference
+	oruHeader  hl7v2.MSH
 }
 
 // newConfig resolves the options into a config.
