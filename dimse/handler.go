@@ -79,6 +79,14 @@ type MoveHandler interface {
 	Move(ctx context.Context, query *dicom.DataSet, level QueryLevel, dest AETitle, info OpInfo) iter.Seq2[Status, *dicom.DataSet]
 }
 
+// MoveFileHandler answers a C-MOVE with Part 10 files so the runtime can use each file's
+// declared transfer syntax. It takes precedence when a handler implements both interfaces.
+type MoveFileHandler interface {
+	MoveFile(
+		ctx context.Context, query *dicom.DataSet, level QueryLevel, dest AETitle, info OpInfo,
+	) iter.Seq2[Status, *dicom.File]
+}
+
 // GetHandler answers a C-GET retrieve, mirroring the SCU iterator (dimse.md "SCP handlers and the
 // event model"). It yields one (Status, instance) pair per matched instance — a Pending status
 // (0xFF00) carrying the matched instance dataset the runtime then C-STOREs back to the requestor on
@@ -97,6 +105,19 @@ type GetHandler interface {
 	// status carries the matched instance dataset; the iterator ends after the matches are exhausted
 	// (an optional terminal status from the handler ends the matches early).
 	Get(ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo) iter.Seq2[Status, *dicom.DataSet]
+}
+
+// GetFileHandler answers a C-GET with Part 10 files so the runtime can use each file's
+// declared transfer syntax. It takes precedence when a handler implements both interfaces.
+type GetFileHandler interface {
+	GetFile(ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo) iter.Seq2[Status, *dicom.File]
+}
+
+func fileTransferSyntax(file *dicom.File) dicom.TransferSyntax {
+	if file.Meta != nil {
+		return file.Meta.TransferSyntaxUID
+	}
+	return ""
 }
 
 // Handler answers inbound DIMSE-C operations dispatched by the SCP. An intervention operation is

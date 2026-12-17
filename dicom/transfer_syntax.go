@@ -57,6 +57,12 @@ func (ts TransferSyntax) IsEncapsulated() bool {
 	}
 }
 
+// IsRecognised reports whether the library can read and write data sets in this
+// transfer syntax. It does not report whether a pixel codec is available.
+func (ts TransferSyntax) IsRecognised() bool {
+	return !ts.IsEncapsulated() || supportedEncapsulated(ts)
+}
+
 // IsLossy reports whether the syntax permits lossy compression: JPEG Baseline (.50)
 // and Extended (.51), JPEG-LS Near-Lossless (.81), JPEG 2000 (.91), and HTJ2K
 // (.203). A .91 or .203 codestream may individually be lossless, but the syntax does

@@ -2,6 +2,7 @@ package dimse
 
 import (
 	"context"
+	"slices"
 
 	"github.com/codeninja55/go-radx/dicom"
 )
@@ -20,6 +21,8 @@ var (
 
 // storeConfig holds the resolved StoreOptions.
 type storeConfig struct {
+	transferSyntax   dicom.TransferSyntax
+	sentSyntax       *dicom.TransferSyntax
 	priority         Priority
 	moveOriginatorAE AETitle
 	moveOriginatorID uint16
@@ -34,6 +37,19 @@ type StoreOption func(*storeConfig)
 // WithStorePriority sets the C-STORE operation priority (default medium).
 func WithStorePriority(p Priority) StoreOption {
 	return func(c *storeConfig) { c.priority = p }
+}
+
+// WithStoreTransferSyntax declares the transfer syntax of the data set. An empty syntax leaves
+// the data set without a declared transfer syntax.
+func WithStoreTransferSyntax(ts dicom.TransferSyntax) StoreOption {
+	return func(c *storeConfig) { c.transferSyntax = ts }
+}
+
+// WithStoreSentTransferSyntax records in sent the transfer syntax of the presentation context that
+// carries the data set. It differs from the declared transfer syntax when Store decompresses
+// lossless pixel data. Store leaves sent unchanged when it selects no presentation context.
+func WithStoreSentTransferSyntax(sent *dicom.TransferSyntax) StoreOption {
+	return func(c *storeConfig) { c.sentSyntax = sent }
 }
 
 // WithStoreMessageID overrides the C-STORE-RQ Message ID. An everyday Store uses the fixed
@@ -60,15 +76,18 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 	}
 }
 
-// Store transmits one dataset via C-STORE (PS3.4 B.2). The presentation context is selected by the
-// dataset's SOP Class UID (0008,0016), and the dataset is encoded in that context's negotiated
-// transfer syntax; if no accepted context matches, Store returns a typed *AssociationError and
-// transmits NOTHING — it never reports success on work it did not do (PRD §9.2 fail-closed, the
-// rule the prototype's store violated). Selection is by SOP Class only: the dataset does not carry
-// its own transfer syntax, so transfer-syntax-faithful selection (to avoid transcoding compressed
-// data) is deferred to a later increment — see contextForStorage. A Failure-category status is
-// data the caller inspects with status.IsFailure(), not a Go error; the returned error reports a
-// transport, association, or protocol fault.
+// Store transmits one data set via C-STORE (PS3.4 B.2). WithStoreTransferSyntax declares its
+// transfer syntax. Encapsulated pixel data goes unchanged in an accepted context for the SOP Class
+// with that exact syntax. Without such a context, Store decompresses lossless pixel data and sends
+// a copy in an accepted uncompressed context (PS3.5 10.1); ds is unchanged, and
+// WithStoreSentTransferSyntax reports the syntax in use. Store never decompresses lossy pixel data.
+// Without pixel data, an encapsulated declaration selects only an
+// uncompressed context (PS3.5 A.4). An uncompressed or absent declaration
+// selects only an uncompressed context. Store encodes the data set in the selected syntax.
+// A missing context returns an *AssociationError of kind AssociationNoAcceptedContext before
+// any PDU is sent: it never reports success on work it did not do (PRD §9.2 fail-closed).
+// A failure status is reported through status.IsFailure().
+// The Go error reports a validation, transport, association, or protocol fault.
 //
 // The returned Status is meaningful ONLY when the returned error is nil. On a non-nil error the
 // Status is unset (the Status{} zero value, whose code 0x0000 reports success) and must not be
@@ -97,7 +116,9 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	// wire I/O (PRD §9.2), mirroring the SOP Class check above.
 	sopInstance, ok := ds.GetString(tagSOPInstanceUID)
 	if !ok || sopInstance == "" {
-		return Status{}, &ValidationError{Detail: "dataset has no SOP Instance UID (0008,0018); a C-STORE-RQ requires it (Type 1)"}
+		return Status{}, &ValidationError{
+			Detail: "dataset has no SOP Instance UID (0008,0018); a C-STORE-RQ requires it (Type 1)",
+		}
 	}
 
 	cfg := storeConfig{priority: PriorityMedium}
@@ -105,14 +126,20 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 		opt(&cfg)
 	}
 
-	// Select the accepted context for this SOP Class. No match is fail-closed: return before any
-	// PDU is written (PRD §9.2).
-	pcID, ts, ok := a.contextForStorage(dicom.SOPClassUID(sopClass))
-	if !ok {
-		return Status{}, &AssociationError{
-			Kind:   AssociationNotEstablished,
-			Detail: "no accepted presentation context for SOP Class " + sopClass,
-		}
+	pixelData, hasPixelData := ds.Get(dicom.TagPixelData)
+	if err := validateStoreTransferSyntax(cfg.transferSyntax, pixelData, hasPixelData); err != nil {
+		return Status{}, err
+	}
+
+	// No matching context is fail-closed: return before any PDU is written (PRD §9.2).
+	pcID, ts, ds, err := prepareStorage(
+		ctx, ds, dicom.SOPClassUID(sopClass), cfg.transferSyntax, a.storageCandidates(), a.limits.maxDecompressedBytes)
+	if err != nil {
+		return Status{}, err
+	}
+
+	if cfg.sentSyntax != nil {
+		*cfg.sentSyntax = ts
 	}
 
 	conn := a.requestor.Conn()
@@ -164,29 +191,216 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	return NewStatus(rsp.Status, ServiceClassStorage), nil
 }
 
-// contextForStorage returns the accepted presentation context ID and its negotiated transfer
-// syntax for the given SOP Class, or false when none was accepted (so Store fails closed rather
-// than guessing a context). When several contexts were accepted for the same SOP Class the first
-// is chosen, matching the proposal order.
-//
-// Selection is by SOP Class ONLY. The dicom.DataSet does not carry its source transfer syntax (it
-// lives on the File Meta group, separate from the dataset), so this cannot yet prefer a context
-// whose accepted transfer syntax matches the dataset's own. The dataset is therefore encoded in the
-// chosen context's negotiated transfer syntax. Transfer-syntax-faithful selection — required to
-// send compressed pixel data as-is rather than transcoding (which would corrupt it) — is deferred
-// to a later increment.
-func (a *Association) contextForStorage(sopClass dicom.SOPClassUID) (uint8, dicom.TransferSyntax, bool) {
-	for _, pc := range a.accepted {
-		if pc.Result != ContextAccepted {
-			continue
-		}
-		if pc.AbstractSyntax != sopClass {
-			continue
-		}
-		if len(pc.TransferSyntaxes) == 0 {
-			continue
-		}
-		return pc.ID, pc.TransferSyntaxes[0], true
+func validateStoreTransferSyntax(declared dicom.TransferSyntax, pixelData dicom.Element, hasPixelData bool) error {
+	if declared != "" && !declared.IsRecognised() {
+		return &ValidationError{Detail: "unrecognised declared transfer syntax"}
 	}
-	return 0, "", false
+	if !hasPixelData {
+		return nil
+	}
+	encapsulatedSyntax := isEncapsulatedDeclaration(declared)
+	encapsulatedPixels := dicom.IsEncapsulatedValue(pixelData.Value)
+	switch {
+	case encapsulatedSyntax && !encapsulatedPixels:
+		return &ValidationError{Detail: "encapsulated declared transfer syntax cannot carry native pixel data"}
+	case !encapsulatedSyntax && encapsulatedPixels:
+		return &ValidationError{Detail: "encapsulated pixel data requires an encapsulated declared transfer syntax"}
+	default:
+		return nil
+	}
+}
+
+func isEncapsulatedDeclaration(declared dicom.TransferSyntax) bool {
+	return declared != "" && declared.IsEncapsulated()
+}
+
+// contextForStorage preserves proposal order when it selects among the accepted contexts.
+func (a *Association) contextForStorage(
+	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool,
+) (uint8, dicom.TransferSyntax, bool) {
+	return selectStorageContext(sopClass, declared, hasPixelData, a.storageCandidates())
+}
+
+func (a *Association) storageCandidates() []storageContext {
+	candidates := make([]storageContext, 0, len(a.accepted))
+	for _, pc := range a.accepted {
+		if pc.Result != ContextAccepted || len(pc.TransferSyntaxes) == 0 {
+			continue
+		}
+		candidates = append(candidates, storageContext{
+			id:       pc.ID,
+			sopClass: pc.AbstractSyntax,
+			syntax:   pc.TransferSyntaxes[0],
+		})
+	}
+	return candidates
+}
+
+// prepareStorage selects the presentation context for ds and returns the data set to send in it.
+// A sender converts lossless pixel data to an uncompressed transfer syntax when the peer accepted
+// no context with the declared syntax (PS3.5 10.1). The returned data set is then a decompressed
+// copy, and ds is unchanged. Lossy pixel data is never decompressed.
+func prepareStorage(
+	ctx context.Context, ds *dicom.DataSet, sopClass dicom.SOPClassUID, declared dicom.TransferSyntax,
+	candidates []storageContext, maxDecompressedBytes int64,
+) (uint8, dicom.TransferSyntax, *dicom.DataSet, error) {
+	_, hasPixelData := ds.Get(dicom.TagPixelData)
+	if id, ts, ok := selectStorageContext(sopClass, declared, hasPixelData, candidates); ok {
+		return id, ts, ds, nil
+	}
+	noContext := &AssociationError{Kind: AssociationNoAcceptedContext}
+	if dicom.UID(sopClass).IsValid() {
+		noContext.SOPClassUID = sopClass
+	}
+	if !isEncapsulatedDeclaration(declared) || !hasPixelData {
+		return 0, "", nil, noContext
+	}
+	noContext.TransferSyntax = declared
+	if declared.IsLossy() {
+		return 0, "", nil, noContext
+	}
+	// The decoders give little-endian samples, so a Big Endian context cannot carry them unchanged.
+	littleEndian := slices.DeleteFunc(slices.Clone(candidates), func(c storageContext) bool {
+		return c.syntax.IsBigEndian()
+	})
+	id, ts, ok := selectStorageContext(sopClass, "", false, littleEndian)
+	if !ok {
+		return 0, "", nil, noContext
+	}
+	decompressed, err := decompressForStorage(ctx, ds, declared, ts, maxDecompressedBytes)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return 0, "", nil, ctxErr
+		}
+		noContext.Err = err
+		return 0, "", nil, noContext
+	}
+	return id, ts, decompressed, nil
+}
+
+// maxNativePixelDataLength is the longest Pixel Data value with a defined 32-bit length (PS3.5 7.1).
+const maxNativePixelDataLength = 0xFFFFFFFE
+
+func decompressForStorage(
+	ctx context.Context, ds *dicom.DataSet, source, target dicom.TransferSyntax, maxBytes int64,
+) (*dicom.DataSet, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pixels, err := dicom.NewPixelData(ds, source)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := nativePixelDataLength(pixels.Geometry); !ok {
+		return nil, &ValidationError{Detail: "decompressed pixel data is too long for an uncompressed transfer syntax"}
+	}
+	if hasNestedEncapsulatedPixelData(ds) {
+		return nil, &ValidationError{Detail: "encapsulated pixel data in a sequence item cannot be decompressed"}
+	}
+	if !framesEndOnByteBoundary(pixels.Geometry) {
+		return nil, &ValidationError{Detail: "frames of sub-byte samples that end inside a byte cannot be decompressed"}
+	}
+	// One pass decodes each frame, compares it with the Image Pixel attributes, and stops when ctx
+	// ends or the attributes describe more than maxBytes.
+	native, err := dicom.DecompressPixelData(ctx, pixels, target, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	// The copy shares every element value with ds. SetPixelData replaces elements and changes no value.
+	out := dicom.NewDataSet()
+	for element := range ds.All() {
+		out.Set(element)
+	}
+	file := &dicom.File{Meta: &dicom.FileMeta{TransferSyntaxUID: source}, DataSet: out}
+	if err := file.SetPixelData(native); err != nil {
+		return nil, err
+	}
+	// Decoded frames that do not fill the Image Pixel attributes of the copy give a data set
+	// that a receiver reads as other pixels, so it is not sent.
+	element, _ := out.Get(dicom.TagPixelData)
+	value, ok := element.Value.(*dicom.Bytes)
+	geometry, err := dicom.ResolvePixelGeometry(out, target)
+	if err != nil {
+		return nil, err
+	}
+	want, fits := nativePixelDataLength(geometry)
+	if !ok || !fits || int64(len(value.Bytes())) != want {
+		return nil, &ValidationError{Detail: "decompressed pixel data does not match the Image Pixel attributes"}
+	}
+	return out, nil
+}
+
+// hasNestedEncapsulatedPixelData reports whether a sequence item of ds, at any depth, holds
+// encapsulated Pixel Data, for example in an Icon Image Sequence. The decompression replaces the
+// Pixel Data of ds only, and an uncompressed transfer syntax cannot carry the nested fragments.
+func hasNestedEncapsulatedPixelData(ds *dicom.DataSet) bool {
+	for element := range ds.All() {
+		sequence, ok := ds.GetSequence(element.Tag)
+		if !ok {
+			continue
+		}
+		for item := range sequence.Items() {
+			if item.DataSet == nil {
+				continue
+			}
+			if pixelData, ok := item.DataSet.Get(dicom.TagPixelData); ok && dicom.IsEncapsulatedValue(pixelData.Value) {
+				return true
+			}
+			if hasNestedEncapsulatedPixelData(item.DataSet) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// framesEndOnByteBoundary reports whether joined frames are valid native Pixel Data. Native frames
+// are packed without padding between them (PS3.5 8.1.1), and each decoded frame is padded to a
+// whole byte, so several frames of sub-byte samples are valid only when each frame fills its bytes.
+func framesEndOnByteBoundary(geometry dicom.PixelGeometry) bool {
+	if geometry.BitsAllocated >= 8 || geometry.NumberOfFrames <= 1 {
+		return true
+	}
+	bits := int64(geometry.Rows) * int64(geometry.Columns) * int64(geometry.SamplesPerPixel) * int64(geometry.BitsAllocated)
+	return bits%8 == 0
+}
+
+// nativePixelDataLength returns the length of the native Pixel Data that geometry describes. It
+// returns false when that length exceeds maxNativePixelDataLength, without an overflow.
+func nativePixelDataLength(geometry dicom.PixelGeometry) (int64, bool) {
+	frameLength := int64(geometry.FrameLength())
+	frames := int64(max(geometry.NumberOfFrames, 1))
+	if frameLength < 0 || frameLength > maxNativePixelDataLength/frames {
+		return 0, false
+	}
+	return frameLength * frames, true
+}
+
+type storageContext struct {
+	id       uint8
+	sopClass dicom.SOPClassUID
+	syntax   dicom.TransferSyntax
+}
+
+func selectStorageContext(
+	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool, candidates []storageContext,
+) (uint8, dicom.TransferSyntax, bool) {
+	// An encapsulated transfer syntax applies only when Pixel Data is present (PS3.5 A.4).
+	preferExact := isEncapsulatedDeclaration(declared) && hasPixelData
+	allowUncompressed := !preferExact
+	var uncompressed storageContext
+	var foundUncompressed bool
+	for _, candidate := range candidates {
+		if candidate.sopClass != sopClass {
+			continue
+		}
+		if preferExact && candidate.syntax == declared {
+			return candidate.id, candidate.syntax, true
+		}
+		if allowUncompressed && !foundUncompressed && !candidate.syntax.IsEncapsulated() {
+			uncompressed = candidate
+			foundUncompressed = true
+		}
+	}
+	return uncompressed.id, uncompressed.syntax, foundUncompressed
 }

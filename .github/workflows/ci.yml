@@ -537,6 +537,10 @@ jobs:
         run: go build -tags "dicom_openjpeg dicom_libjpeg dicom_charls" ./...
       - name: Test with codec tags
         run: go test -tags "dicom_openjpeg dicom_libjpeg dicom_charls" ./dicom/...
+      # A DIMSE send decodes lossless pixel data for a peer that refuses its transfer syntax, and only
+      # this job has the JPEG, JPEG-LS and JPEG 2000 decoders.
+      - name: Test the DIMSE decompression with codec tags
+        run: go test -tags "dicom_openjpeg dicom_libjpeg dicom_charls" ./dimse
       - name: Lint with codec tags
         run: mise exec -- golangci-lint run --build-tags "dicom_openjpeg dicom_libjpeg dicom_charls" ./...
       # Race pass over the codec entry points, using the clean Release-built libs above (BEFORE the

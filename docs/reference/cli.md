@@ -302,7 +302,8 @@ radx store <path>... [flags]
       --timeout=5m           Operation timeout                  [env: RADX_TIMEOUT]
       --max-pdu=16382        Maximum PDU length in bytes (cap 131072) [env: RADX_MAX_PDU]
       --workers=4            Concurrent worker associations (1-128)
-      --transcode-to=""      Transcode to this transfer syntax before sending (default: send as stored)
+      --transcode-to=""      Decompress every file to this uncompressed transfer syntax before sending (default: send
+                             as stored; decompress lossless data only for a peer that refuses its transfer syntax)
       --continue-on-error    Keep processing after a failed object (final exit still non-zero)
 ```
 
@@ -311,18 +312,38 @@ Lines, one object per file (`{"file":"a.dcm","sop_instance_uid":"…","status":"
 in `human`, a progress bar on stderr and a final tally.
 
 Three behaviours diverge deliberately from the prototype. First, transcoding is **off by default and is an explicit
-opt-in**: objects are sent as stored, matching `storescu`, and `--transcode-to` names the target transfer syntax rather
+opt-in**: objects are sent as stored, and `--transcode-to` names the target transfer syntax rather
 than the prototype's silent default-on transcode to JPEG 2000 (RADX-011) — medical-image fidelity is not altered
-without an explicit instruction. The store transport encodes each dataset in the negotiated uncompressed transfer
-syntax, so the honourable targets are the four uncompressed syntaxes (decompress-before-send); an encapsulated or
-malformed `--transcode-to` target is a usage error, not a silent passthrough, and a compressed object sent without
-`--transcode-to` is a per-file failure naming the flag rather than a silent decompress. Decoding the compressed source
-needs a codec for its transfer syntax: RLE is always built in, the JPEG families need the optional CGo codec tags
+without an explicit instruction. The one exception keeps every pixel value: store decompresses lossless pixel data for
+a peer that refuses its transfer syntax, as PS3.5 section 10.1 requires. The store transport encodes each dataset in
+the negotiated uncompressed transfer syntax when a `--transcode-to` target is given, so the honourable targets are the
+four uncompressed syntaxes
+(decompress-before-send); an encapsulated or malformed `--transcode-to` target is a usage error, not a silent
+passthrough. Decoding the compressed source needs a codec for its transfer syntax: RLE is always built in, the JPEG
+families need the optional CGo codec tags
 (per `conformance/dicom.md`); a missing decoder is a typed per-file failure.
 Second, any failed transfer makes the command exit non-zero; `--continue-on-error` changes only whether the batch stops,
 not the final status (RADX-003). Third, each worker owns its association lifecycle, so a reconnect replaces the worker's
 client cleanly rather than leaking the original (RADX-009). A study with files larger than the PDU is streamed in PDV
 fragments; there is no rate-limit window that turns a valid large object into a failure (RADX-010).
+
+By default, store reads the header of every file before it opens an association. It proposes a dedicated presentation
+context for each encapsulated transfer syntax and SOP Class pair. The peer must accept the declared transfer syntax to
+receive encapsulated pixel data. Uncompressed files use an accepted uncompressed presentation context.
+
+If the peer refuses the transfer syntax of a file, the result depends on that transfer syntax:
+
+- Lossless: store decompresses the pixel data and sends the file in an accepted uncompressed presentation context.
+- Lossy: store reports a per-file failure that names the transfer syntax and `--transcode-to`.
+
+Each per-file result has a `transfer_syntax` field with the transfer syntax in use for the send. The human output
+names it in each line, for example `stored as Explicit VR Little Endian`. Compare it with the
+transfer syntax of the file to find the files that store decompressed. If store cannot decompress a lossless file,
+for example because the build has no decoder for it or its native pixel data is over 256 MiB, the per-file failure
+names the cause. Use `--transcode-to` for a file over that limit.
+
+A batch that needs more than 128 presentation contexts stops with exit code `2` before any send. Send fewer distinct
+compressed SOP Class and transfer syntax pairs in one batch, or pass `--transcode-to`.
 
 ### find / get / move — query and retrieve (C-FIND / C-GET / C-MOVE)
 
@@ -823,8 +844,9 @@ Details this document committed that the PRD left open, for review:
   Single-result commands (`echo`, `convert`) emit one JSON object.
 - **Default output format.** `human` is the default; scripts opt into `json`/`csv`. The alternative — defaulting to a
   machine format — was rejected because the primary interactive user is a practitioner.
-- **`store --transcode-to` semantics.** Transcoding is off by default (matching `storescu`); `--transcode-to` takes an
-  explicit `TransferSyntax`. The prototype's boolean default-on `--transcode` is not carried forward.
+- **`store --transcode-to` semantics.** Transcoding is off by default, except the decompression of lossless pixel data
+  for a peer that refuses its transfer syntax (PS3.5 section 10.1); `--transcode-to` takes an explicit
+  `TransferSyntax`. The prototype's boolean default-on `--transcode` is not carried forward.
 - **Catalogue PHI gate.** Indexing cleartext PHI requires `--confirm-phi`; `--redact` hashes every direct identifier
   (patient name/ID, accession) so a redacted catalogue carries no cleartext PHI and needs no acknowledgement; the
   database is `0600`. The PRD requires the store be opt-in with a redacted mode but names no flags.

@@ -167,7 +167,9 @@ func decodeRLEFrame(frame []byte, geom PixelGeometry) ([]byte, error) {
 // produced or the input is exhausted. A literal or replicate run that would read past
 // the input is a typed truncation error rather than an out-of-bounds read.
 func unpackBits(src []byte, want int) ([]byte, error) {
-	out := make([]byte, 0, want)
+	// The buffer holds what the segment decodes to, so a malformed header cannot reserve the frame
+	// it describes.
+	out := make([]byte, 0, unpackedLength(src, want))
 	i := 0
 	for i < len(src) && len(out) < want {
 		n := int8(src[i]) // #nosec G115 -- same-width reinterpretation: the PackBits control byte is signed per PS3.5 G.3
@@ -195,6 +197,25 @@ func unpackBits(src []byte, want int) ([]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// unpackedLength returns the number of bytes that unpackBits gives for src, at most limit. It reads
+// the control bytes only.
+func unpackedLength(src []byte, limit int) int {
+	total := 0
+	for i := 0; i < len(src) && total < limit; {
+		n := int(int8(src[i])) // #nosec G115 -- same-width reinterpretation: the PackBits control byte is signed per PS3.5 G.3
+		i++
+		switch {
+		case n >= 0:
+			total += n + 1
+			i += n + 1
+		case n != -128:
+			total += 1 - n
+			i++
+		}
+	}
+	return min(total, limit)
 }
 
 // encodeRLEFrame packs one contiguous frame into an RLE-encoded frame: a 64-byte

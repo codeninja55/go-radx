@@ -393,10 +393,9 @@ func (a *Association) firstAcceptedContext() (uint8, bool) {
 	return 0, false
 }
 
-// contextForQuery returns the accepted presentation context ID and its negotiated transfer syntax
-// for the Query/Retrieve Information Model SOP Class, or false when none was accepted (so Find
-// fails closed rather than guessing a context). It mirrors contextForStorage: selection is by
-// abstract syntax, and the first accepted matching context wins.
+// contextForQuery returns the ID and negotiated transfer syntax of the first accepted
+// presentation context for the Query/Retrieve Information Model SOP Class, or false
+// when none matches.
 func (a *Association) contextForQuery(model dicom.SOPClassUID) (uint8, dicom.TransferSyntax, bool) {
 	for _, pc := range a.accepted {
 		if pc.Result != ContextAccepted {

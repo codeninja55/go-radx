@@ -294,6 +294,7 @@ divides transfer syntaxes into three tiers, and this distinction is the heart of
 ### Tier 1 — uncompressed: read and write, always available
 
 These are pure Go, require no build tags, and are always available. The dataset codec reads and writes all four.
+Deflated Explicit VR Little Endian compresses the data set without encapsulating pixel data.
 The recognised encapsulated syntaxes in Tiers 2 and 3 are also readable and writable at the dataset level — their
 main dataset is Explicit VR LE (PS3.5 A.4) and the `(7FE0,0010)` fragment stream is retained verbatim, undecoded —
 so `dicom.Read`/`Write` round-trip a compressed file byte-identically regardless of which pixel codecs are built in,
@@ -334,6 +335,15 @@ foundational defect (PRD §2.2).
 
 RLE is encapsulated pixel data but uses a simple run-length scheme implementable in pure Go, so it is always available
 without CGo.
+
+For the encapsulated transfer syntaxes in Tiers 2 and 3, propose a dedicated presentation context for the SOP Class
+and transfer syntax. When you declare that transfer syntax and the peer accepts it, DIMSE sends the encapsulated
+pixel data unchanged in that context. When the peer accepts no exact match, DIMSE decompresses lossless pixel data and
+sends it in an accepted uncompressed context (PS3.5 section 10.1). DIMSE never decompresses lossy pixel data on send.
+The decompression needs a decoder for the transfer syntax: RLE Lossless is always available, and the Tier 3 decoders
+need the optional CGo build tags. Without a decoder, the send fails with a typed error.
+The AE limits the native pixel data of one decompressed instance (256 MiB by default); a send over the limit fails
+with a typed error.
 
 ### Tier 3 — compressed JPEG family: negotiated always, pixel codec optional via CGo
 

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -37,14 +38,26 @@ type StoreCmd struct {
 	MaxPDU    uint32        `name:"max-pdu" default:"${default_max_pdu}" env:"RADX_MAX_PDU" help:"Maximum PDU length in bytes (cap 131072)."`
 	Workers   int           `name:"workers" default:"4" help:"Concurrent worker associations (1-128)."`
 
-	TranscodeTo     string `name:"transcode-to" help:"Transcode to this transfer syntax before sending (default: send as stored)."`
+	TranscodeTo     string `name:"transcode-to" help:"Decompress every file to this uncompressed transfer syntax before sending (default: send as stored; decompress lossless data only for a peer that refuses its transfer syntax)."`
 	ContinueOnError bool   `name:"continue-on-error" help:"Keep processing after a failed object (final exit still non-zero)."`
 
 	TLSFlags tlsFlags `embed:""`
 
 	// tlsConfig is the TLS configuration resolved once in Run from TLSFlags (nil = plaintext),
 	// shared read-only by every worker's associate; Kong ignores unexported fields.
-	tlsConfig *tls.Config
+	tlsConfig        *tls.Config
+	proposedContexts []dimse.PresentationContext
+}
+
+// Help describes the default negotiation and explicit decompression for radx store.
+func (*StoreCmd) Help() string {
+	return "By default, store proposes a dedicated presentation context for each encapsulated transfer syntax " +
+		"and SOP Class pair. The peer must accept the declared transfer syntax to receive encapsulated pixel data. " +
+		"When the peer refuses it, store decompresses lossless pixel data and sends it in an accepted uncompressed " +
+		"presentation context. It never decompresses lossy pixel data without --transcode-to. " +
+		"Each result names the transfer syntax in use. " +
+		"Uncompressed files use an accepted uncompressed presentation context. " +
+		"The --transcode-to option decompresses every file before sending."
 }
 
 // storeResult is the canonical per-object machine shape (one JSON Line per file). It names the
@@ -55,6 +68,9 @@ type storeResult struct {
 	SOPInstanceUID string `json:"sop_instance_uid,omitempty"`
 	Status         string `json:"status"`
 	DIMSEStatus    string `json:"dimse_status,omitempty"`
+	// TransferSyntax is the transfer syntax of the presentation context that carried the file. It
+	// differs from the file's transfer syntax when the pixel data was decompressed.
+	TransferSyntax string `json:"transfer_syntax,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
@@ -88,8 +104,11 @@ func (c *StoreCmd) Run(rc *RunContext) error {
 		return &exitcode.UsageErr{Message: fmt.Sprintf("--workers %d out of range (1-128)", c.Workers)}
 	}
 	// Transcode-on-store is an explicit data-integrity operation (RADX-011: fidelity is
-	// never altered by a silent default). The store transport encodes each dataset in the
-	// negotiated uncompressed transfer syntax (dimse.DefaultTransferSyntaxes), so the
+	// never altered by a silent default). The one conversion without --transcode-to is the
+	// decompression of lossless pixel data for a peer that refuses its transfer syntax (PS3.5 10.1),
+	// which keeps every pixel value and is named in the per-file result. The store transport encodes each dataset in the
+	// negotiated uncompressed transfer syntax (dimse.DefaultTransferSyntaxes) when a
+	// --transcode-to target is given, so the
 	// honourable targets are the uncompressed syntaxes — decompress-before-send. An
 	// encapsulated or malformed target fails closed here as a usage error rather than
 	// surprising the operator per file at encode time.
@@ -129,6 +148,11 @@ func (c *StoreCmd) Run(rc *RunContext) error {
 		return err
 	}
 	c.tlsConfig = tlsCfg
+
+	c.proposedContexts, err = c.storeContexts(files)
+	if err != nil {
+		return err
+	}
 
 	log.Debug("store: starting batch",
 		zap.String("host", c.Host),
@@ -175,6 +199,41 @@ func (c *StoreCmd) Run(rc *RunContext) error {
 		return &exitcode.UsageErr{Message: fmt.Sprintf("%d of %d objects failed to store", failed, summary.Total)}
 	}
 	return nil
+}
+
+// storeContexts scans the headers because presentation contexts are fixed when an association opens.
+// The scan skips an unreadable file because it fails alone when a worker reads it.
+func (c *StoreCmd) storeContexts(files []string) ([]dimse.PresentationContext, error) {
+	base := dimse.StorageContexts()
+	if c.TranscodeTo != "" {
+		return base, nil
+	}
+
+	var pairs []dimse.StorageSyntax
+	for _, path := range files {
+		f, err := dicom.ReadFile(path, dicom.WithStopAtPixelData())
+		if err != nil {
+			continue
+		}
+		ts := f.Meta.TransferSyntaxUID
+		// AddDedicatedContexts fails the whole batch for an unrecognised pair.
+		if !ts.IsRecognised() || !ts.IsEncapsulated() {
+			continue
+		}
+		sopClass, _ := f.DataSet.GetString(dicom.TagSOPClassUID)
+		if !dicom.UID(sopClass).IsValid() {
+			continue
+		}
+		pairs = append(pairs, dimse.StorageSyntax{SOPClass: dicom.SOPClassUID(sopClass), TransferSyntax: ts})
+	}
+	contexts, err := dimse.AddDedicatedContexts(base, pairs...)
+	if err != nil {
+		return nil, &exitcode.UsageErr{
+			Message: "the batch needs more than 128 presentation contexts: " +
+				"send fewer distinct compressed SOP Class and transfer syntax pairs in one batch, or pass --transcode-to",
+		}
+	}
+	return contexts, nil
 }
 
 // transferAll fans the files across the worker pool. Each worker opens ONE Storage association and
@@ -238,11 +297,10 @@ func (c *StoreCmd) transferAll(ctx context.Context, files []string, calling, cal
 // job and sends every subsequent job over that same held association, releasing it when the worker's
 // queue drains or its association fails. A file read or parse error is recorded per-file and does NOT
 // tear down the association — the worker skips that file and continues with the next, so a single
-// bad object never costs a re-association. Only a transport/association fault (a failed Associate or a
-// C-STORE error from the held association) ends the association: its remaining queued jobs are then
-// recorded as failures rather than silently dropped, and a fresh association is opened for the next
-// job if the batch is still running. The typed error of every failure is preserved through record so
-// exitcode.Classify routes the run to its real class.
+// bad object never costs a re-association. A missing presentation context leaves the association
+// usable because Store sends nothing for that file. Other Store errors end the association, and a
+// fresh association is opened for the next job if the batch is still running. The typed error of
+// every failure is preserved through record so exitcode.Classify routes the run to its real class.
 //
 // onSend is invoked with (jobIndex, associationGeneration) immediately before each C-STORE over a
 // live association, so a test can observe how many distinct associations a worker opened; production
@@ -300,12 +358,29 @@ func (c *StoreCmd) runWorker(
 		}
 
 		onSend(j.idx, generation)
-		status, serr := assoc.Store(ctx, f.DataSet)
+		var sent dicom.TransferSyntax
+		status, serr := assoc.Store(ctx, f.DataSet,
+			dimse.WithStoreTransferSyntax(f.Meta.TransferSyntaxUID), dimse.WithStoreSentTransferSyntax(&sent))
 		if serr != nil {
-			// A transport/association fault on the held association: this file fails and the association is
-			// no longer usable, so release it and let the next job re-associate.
-			record(j.idx, storeResult{File: j.path, SOPInstanceUID: sopInstance, Status: "failure", Error: structuralError(serr)}, serr)
-			releaseAssoc()
+			message := structuralError(serr)
+			assocErr, ok := errors.AsType[*dimse.AssociationError](serr)
+			noContext := ok && assocErr.Kind == dimse.AssociationNoAcceptedContext
+			switch {
+			case noContext && assocErr.Err != nil:
+				// Store tried to decompress lossless pixel data and failed, so --transcode-to fails too.
+				message = fmt.Sprintf("%s (%s); the pixel data cannot be decompressed: %s",
+					message, assocErr.TransferSyntax.Name(), structuralError(assocErr.Err))
+			case noContext && assocErr.TransferSyntax != "":
+				message = fmt.Sprintf("%s (%s); pass --transcode-to to decompress before sending",
+					message, assocErr.TransferSyntax.Name())
+			}
+			record(j.idx, storeResult{
+				File: j.path, SOPInstanceUID: sopInstance, Status: "failure", Error: message,
+				TransferSyntax: string(sent),
+			}, serr)
+			if !noContext {
+				releaseAssoc()
+			}
 			continue
 		}
 		if !status.IsSuccess() {
@@ -318,6 +393,7 @@ func (c *StoreCmd) runWorker(
 				SOPInstanceUID: sopInstance,
 				Status:         "failure",
 				DIMSEStatus:    status.String(),
+				TransferSyntax: string(sent),
 			}, &exitcode.StatusError{Status: status})
 			continue
 		}
@@ -326,6 +402,7 @@ func (c *StoreCmd) runWorker(
 			SOPInstanceUID: sopInstance,
 			Status:         "success",
 			DIMSEStatus:    status.String(),
+			TransferSyntax: string(sent),
 		}, nil)
 	}
 }
@@ -337,18 +414,15 @@ func (c *StoreCmd) runWorker(
 // frame count) and keeps the lossy bookkeeping (0028,2110) for a lossy source; a pixel-less
 // object and an already-uncompressed object pass through unchanged, so nothing is silently
 // altered. Without a
-// target, a compressed pixel-bearing object is a per-file failure naming the flag: the transport
-// cannot carry encapsulated pixel data and never silently decompresses it (RADX-011).
+// target, a compressed pixel-bearing object passes through unchanged and Store sends it under
+// its declared transfer syntax. Store decompresses it only when it is lossless and the peer
+// accepted no presentation context with that syntax (PS3.5 10.1), and never silently (RADX-011).
 func prepareForStore(f *dicom.File, target dicom.TransferSyntax) error {
-	if !f.Meta.TransferSyntaxUID.IsEncapsulated() {
+	if target == "" || !f.Meta.TransferSyntaxUID.IsEncapsulated() {
 		return nil
 	}
 	if _, ok := f.DataSet.Get(dicom.TagPixelData); !ok {
 		return nil
-	}
-	if target == "" {
-		return fmt.Errorf("object is compressed (%s) and the store transport is uncompressed; pass --transcode-to to decompress on send",
-			f.Meta.TransferSyntaxUID.Name())
 	}
 	pd, err := dicom.NewPixelData(f.DataSet, f.Meta.TransferSyntaxUID)
 	if err != nil {
@@ -368,7 +442,7 @@ func (c *StoreCmd) associate(ctx context.Context, calling, called dimse.AETitle)
 	if err != nil {
 		return nil, err
 	}
-	return ae.Associate(ctx, hostPort(c.Host, c.Port), called, dimse.StorageContexts())
+	return ae.Associate(ctx, hostPort(c.Host, c.Port), called, c.proposedContexts)
 }
 
 // emit renders one per-file result: a JSON Line in json format, or a human progress line on the
@@ -379,7 +453,12 @@ func (c *StoreCmd) emit(rc *RunContext, r storeResult) error {
 		return rc.Out.EmitJSONLine(r)
 	}
 	if r.Status == "success" {
-		_, err := fmt.Fprintf(rc.Out.Machine, "%s: stored (%s)\n", r.File, r.DIMSEStatus)
+		// The name tells the operator whether a compressed file went unchanged or decompressed.
+		sent := ""
+		if r.TransferSyntax != "" {
+			sent = " as " + dicom.TransferSyntax(r.TransferSyntax).Name()
+		}
+		_, err := fmt.Fprintf(rc.Out.Machine, "%s: stored%s (%s)\n", r.File, sent, r.DIMSEStatus)
 		return err
 	}
 	detail := r.Error

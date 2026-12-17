@@ -373,17 +373,23 @@ func dispatchMessage(
 		}
 		return serveFindMessage(ctx, acc, fh, limits, sink, cmd, ds, pcID, base)
 	case CommandCMoveRQ:
+		if fh, ok := h.(MoveFileHandler); ok {
+			return serveMoveMessage(ctx, acc, fh, move, limits, sink, cmd, ds, pcID, base)
+		}
 		mh, ok := h.(MoveHandler)
 		if !ok {
 			return refuseUnsupportedMove(ctx, acc, cmd, pcID)
 		}
-		return serveMoveMessage(ctx, acc, mh, move, limits, sink, cmd, ds, pcID, base)
+		return serveMoveMessage(ctx, acc, dataSetMoveAdapter{mh}, move, limits, sink, cmd, ds, pcID, base)
 	case CommandCGetRQ:
+		if fh, ok := h.(GetFileHandler); ok {
+			return serveGetMessage(ctx, acc, fh, limits, cmd, ds, pcID, base)
+		}
 		gh, ok := h.(GetHandler)
 		if !ok {
 			return refuseUnsupportedGet(ctx, acc, cmd, pcID)
 		}
-		return serveGetMessage(ctx, acc, gh, limits, cmd, ds, pcID, base)
+		return serveGetMessage(ctx, acc, dataSetGetAdapter{gh}, limits, cmd, ds, pcID, base)
 	case CommandCCancelRQ:
 		// A C-CANCEL-RQ that reaches the top-level dispatch refers to no in-flight operation: the
 		// query it would cancel either already terminated, or its terminal RSP raced ahead of the

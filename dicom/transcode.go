@@ -1,7 +1,11 @@
 package dicom
 
 import (
+	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"strconv"
 )
@@ -16,20 +20,9 @@ import (
 // syntaxes and RLE Lossless; JPEG-family targets return ErrEncodeUnsupported until the
 // CGo codecs are built in (Increment 6b).
 func Transcode(src *PixelData, target TransferSyntax) (*PixelData, error) {
-	geom := src.Geometry
-	geom.TransferSyntax = target
-	if src.IsEncapsulated() {
-		// A codec decode produces the frames below, and every built-in decoder emits
-		// sample-interleaved output (planar configuration 0) whose colour model can
-		// differ from the declared one (inverse colour transforms, full-resolution
-		// chroma). Reconcile the geometry before decoding, failing closed when the
-		// decoded colour model cannot be determined.
-		pi, err := decodedPhotometricInterpretation(src.Geometry.TransferSyntax, src.Geometry.PhotometricInterpretation)
-		if err != nil {
-			return nil, err
-		}
-		geom.PhotometricInterpretation = pi
-		geom.PlanarConfiguration = 0
+	geom, err := decodedGeometry(src, target)
+	if err != nil {
+		return nil, err
 	}
 
 	frames, err := decodeAllFrames(src)
@@ -47,6 +40,158 @@ func Transcode(src *PixelData, target TransferSyntax) (*PixelData, error) {
 		return nil, newEncodeUnsupported(target)
 	}
 	return transcodeToEncapsulated(geom, frames, codec)
+}
+
+// decodedGeometry returns the geometry of src's decoded frames under target.
+func decodedGeometry(src *PixelData, target TransferSyntax) (PixelGeometry, error) {
+	geom := src.Geometry
+	geom.TransferSyntax = target
+	if !src.IsEncapsulated() {
+		return geom, nil
+	}
+	// A codec decode produces the frames, and every built-in decoder emits
+	// sample-interleaved output (planar configuration 0) whose colour model can
+	// differ from the declared one (inverse colour transforms, full-resolution
+	// chroma). Reconcile the geometry before decoding, failing closed when the
+	// decoded colour model cannot be determined.
+	pi, err := decodedPhotometricInterpretation(src.Geometry.TransferSyntax, src.Geometry.PhotometricInterpretation)
+	if err != nil {
+		return PixelGeometry{}, err
+	}
+	geom.PhotometricInterpretation = pi
+	geom.PlanarConfiguration = 0
+	return geom, nil
+}
+
+// ErrDecodedFrameMismatch is returned by DecompressPixelData when the count of decoded frames, or
+// the length of a decoded frame, differs from the Image Pixel attributes.
+var ErrDecodedFrameMismatch = errors.New("dicom: decoded frames do not match the Image Pixel attributes")
+
+// DecompressPixelData decodes the frames of src once and returns them as native pixel data under
+// target, which must be Implicit VR Little Endian, Explicit VR Little Endian or Deflated Explicit VR
+// Little Endian: the decoders give little-endian samples. It differs from Transcode in these ways,
+// for a caller that decompresses without a request from its user:
+//
+//   - It fails with ErrDecodedFrameMismatch unless src decodes to exactly the frames that its
+//     Image Pixel attributes describe. This includes an RLE frame whose header names another
+//     count of segments, and several frames of sub-byte samples that end inside a byte, because
+//     native frames have no padding between them (PS3.5 8.1.1).
+//   - It checks ctx before each frame. A decoder that works on a frame finishes that frame.
+//   - With maxBytes greater than zero, it returns a *LimitExceededError before it decodes when the
+//     Image Pixel attributes describe more than maxBytes of native pixel data.
+func DecompressPixelData(ctx context.Context, src *PixelData, target TransferSyntax, maxBytes int64) (*PixelData, error) {
+	if target.IsEncapsulated() || target.IsBigEndian() {
+		return nil, newEncodeUnsupported(target)
+	}
+	geom, err := decodedGeometry(src, target)
+	if err != nil {
+		return nil, err
+	}
+	frameLength := nativeFrameLength(src.Geometry)
+	frames := int64(max(src.Geometry.NumberOfFrames, 1))
+	if frameLength <= 0 || frameLength > math.MaxInt || frames > math.MaxInt64/frameLength {
+		return nil, ErrDecodedFrameMismatch
+	}
+	if frames > 1 && nativeFrameBits(src.Geometry)%8 != 0 {
+		return nil, ErrDecodedFrameMismatch
+	}
+	total := frameLength * frames
+	var buf []byte
+	if maxBytes > 0 {
+		if total > maxBytes {
+			// #nosec G115 -- both values are positive here
+			return nil, &LimitExceededError{
+				Tag: TagPixelData, Limit: uint64(maxBytes), Actual: uint64(total), Kind: "decoded-pixel-data",
+			}
+		}
+		buf = make([]byte, 0, total)
+	}
+	var decoded int64
+	for frame, err := range decompressedFrames(ctx, src) {
+		if err != nil {
+			return nil, err
+		}
+		if decoded == frames || int64(len(frame)) != frameLength {
+			return nil, ErrDecodedFrameMismatch
+		}
+		buf = append(buf, frame...)
+		decoded++
+	}
+	if decoded != frames {
+		return nil, ErrDecodedFrameMismatch
+	}
+	geom.NumberOfFrames = int(decoded)
+	pd := newNativePixelData(geom, buf)
+	pd.frameLen = int(frameLength)
+	return pd, nil
+}
+
+// decompressedFrames decodes the frames of src one at a time. It checks ctx before each decode. For
+// RLE Lossless it first compares the segment count in the header of the frame with the count that
+// the Image Pixel attributes need: the RLE decoder follows the header and reserves one plane of
+// Rows x Columns bytes for each segment, so a header with more segments decodes to more than the
+// frame that the attributes describe.
+func decompressedFrames(ctx context.Context, src *PixelData) iter.Seq2[[]byte, error] {
+	return func(yield func([]byte, error) bool) {
+		if err := ctx.Err(); err != nil {
+			yield(nil, err)
+			return
+		}
+		if !src.IsEncapsulated() {
+			for frame, err := range src.Frames() {
+				if !yield(frame.Pixels, err) || err != nil {
+					return
+				}
+			}
+			return
+		}
+		codec, ok := lookupCodec(src.Geometry.TransferSyntax)
+		if !ok {
+			yield(nil, newCodecUnavailable(src.Geometry.TransferSyntax))
+			return
+		}
+		rleSegments := -1
+		if src.Geometry.TransferSyntax == RLELossless {
+			segments, _, err := rleSegmentCount(src.Geometry)
+			if err != nil {
+				yield(nil, ErrDecodedFrameMismatch)
+				return
+			}
+			rleSegments = segments
+		}
+		encoded, err := src.frameEncodedBytes()
+		if err != nil {
+			yield(nil, err)
+			return
+		}
+		for _, frame := range encoded {
+			if err := ctx.Err(); err != nil {
+				yield(nil, err)
+				return
+			}
+			if rleSegments >= 0 &&
+				(len(frame) < rleHeaderLen || int64(binary.LittleEndian.Uint32(frame[0:4])) != int64(rleSegments)) {
+				yield(nil, ErrDecodedFrameMismatch)
+				return
+			}
+			pixels, err := codec.Decode(frame, src.Geometry)
+			if !yield(pixels, err) || err != nil {
+				return
+			}
+		}
+	}
+}
+
+// nativeFrameBits returns the number of bits in one native frame of geom. The product of four
+// 16-bit fields fits in 64 bits, where an int of 32 bits can wrap.
+func nativeFrameBits(geom PixelGeometry) uint64 {
+	return uint64(geom.Rows) * uint64(geom.Columns) * uint64(geom.SamplesPerPixel) * uint64(geom.BitsAllocated)
+}
+
+// nativeFrameLength returns the length in bytes of one native frame of geom.
+func nativeFrameLength(geom PixelGeometry) int64 {
+	bits := nativeFrameBits(geom)
+	return int64(bits/8 + (bits%8+7)/8) //nolint:gosec // at most 2^61, which fits
 }
 
 // decodedPhotometricInterpretation maps the declared (0028,0004) colour model of an
