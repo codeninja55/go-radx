@@ -177,6 +177,36 @@ func TestDiagnosticReportToORUOmitsMissingPatientAndVisit(t *testing.T) {
 	}
 }
 
+func TestDiagnosticReportToORUTextOnlyConcept(t *testing.T) {
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			var msg *hl7v2.Message
+			var report *Report
+			var err error
+			if release == "r4" {
+				code := r4.CodeableConcept{Text: strPtr("Observation name")}
+				o := &r4.Observation{Code: &code}
+				o.SetValueCodeableConcept(r4.CodeableConcept{Text: strPtr("Observation result")})
+				msg, report, err = DiagnosticReportToORUR4(&r4.DiagnosticReport{Code: &code}, []*r4.Observation{o}, nil, nil)
+			} else {
+				code := r5.CodeableConcept{Text: strPtr("Observation name")}
+				o := &r5.Observation{Code: &code}
+				o.SetValueCodeableConcept(r5.CodeableConcept{Text: strPtr("Observation result")})
+				msg, report, err = DiagnosticReportToORUR5(&r5.DiagnosticReport{Code: &code}, []*r5.Observation{o}, nil, nil)
+			}
+			mustConvertORU(t, err)
+			if len(report.Dropped) != 0 {
+				t.Errorf("unexpected losses: %+v", report.Dropped)
+			}
+			for key, want := range map[string]string{"OBX-2": "CWE", "OBX-3-1-2": "Observation name", "OBX-5-1-2": "Observation result"} {
+				if got := getField(msg, key); got != want {
+					t.Errorf("%s = %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
 func parseReverseORU(t *testing.T, wire string) *hl7v2.Message {
 	t.Helper()
 	msg, err := hl7v2.Parse([]byte(wire))

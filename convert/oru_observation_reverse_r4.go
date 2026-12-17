@@ -117,8 +117,11 @@ func quantityToCWER4(q r4.Quantity) hl7v2.CWE {
 // the Coding has none, becomes CWE-2. ok is false only for a CWE with neither a
 // code nor text.
 func conceptToCWER4(cc *r4.CodeableConcept) (hl7v2.CWE, bool) {
-	if cc == nil || len(cc.Coding) == 0 {
+	if cc == nil {
 		return hl7v2.CWE{}, false
+	}
+	if len(cc.Coding) == 0 {
+		return textOnlyCWE(cc.Text)
 	}
 	coding := cc.Coding[0]
 	cwe := hl7v2.CWE{}

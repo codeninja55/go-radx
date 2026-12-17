@@ -133,8 +133,11 @@ func obxUnitSystem(system string) string {
 // identity (a text-only CWE.2 is a valid identifier the forward path accepts), so only a
 // CWE with neither a code nor text yields ok=false.
 func conceptToCWE(cc *r5.CodeableConcept) (hl7v2.CWE, bool) {
-	if cc == nil || len(cc.Coding) == 0 {
+	if cc == nil {
 		return hl7v2.CWE{}, false
+	}
+	if len(cc.Coding) == 0 {
+		return textOnlyCWE(cc.Text)
 	}
 	coding := cc.Coding[0]
 	cwe := hl7v2.CWE{}
@@ -154,6 +157,13 @@ func conceptToCWE(cc *r5.CodeableConcept) (hl7v2.CWE, bool) {
 		return hl7v2.CWE{}, false
 	}
 	return cwe, true
+}
+
+func textOnlyCWE(text *string) (hl7v2.CWE, bool) {
+	if text == nil || *text == "" {
+		return hl7v2.CWE{}, false
+	}
+	return hl7v2.CWE{Text: *text}, true
 }
 
 // renderInlineCWE renders a CWE as the canonical "code^text^system" OBX-5 value form
