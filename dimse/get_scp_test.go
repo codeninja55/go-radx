@@ -356,7 +356,9 @@ func TestGetTerminalStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := getTerminalStatus(tt.counts)
+			got := getTerminalStatus(&retrieveProgress{
+				completed: int(tt.counts.Completed), failures: int(tt.counts.Failed), warnings: int(tt.counts.Warning),
+			})
 			if got.Category() != tt.want {
 				t.Errorf("category = %s, want %s", got.Category(), tt.want)
 			}

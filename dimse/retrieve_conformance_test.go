@@ -3,6 +3,7 @@ package dimse
 import (
 	"context"
 	"iter"
+	"math"
 	"net"
 	"slices"
 	"testing"
@@ -200,11 +201,36 @@ func TestGetPendingResponsesReportRemaining(t *testing.T) {
 }
 
 func TestRetrieveTerminalStatusWhenAllFailed(t *testing.T) {
-	counts := SubOperationCounts{Failed: 2}
-	if got := moveTerminalStatus(counts); got.Code != 0xC000 || !got.IsFailure() {
+	progress := &retrieveProgress{failures: 2}
+	if got := moveTerminalStatus(progress); got.Code != 0xC000 || !got.IsFailure() {
 		t.Errorf("C-MOVE terminal status = %s, want 0xC000 Failure", got)
 	}
-	if got := getTerminalStatus(counts); got.Code != 0xC000 || !got.IsFailure() {
+	if got := getTerminalStatus(progress); got.Code != 0xC000 || !got.IsFailure() {
 		t.Errorf("C-GET terminal status = %s, want 0xC000 Failure", got)
+	}
+}
+
+// The wire counts are 16-bit. A count that wrapped to zero made the final status of 65,536 failed
+// sub-operations read as Success.
+func TestRetrieveStatusPastTheSixteenBitCounts(t *testing.T) {
+	progress := &retrieveProgress{}
+	for range math.MaxUint16 + 1 {
+		progress.fail(nil)
+	}
+	if got := moveTerminalStatus(progress); got.Code != 0xC000 {
+		t.Errorf("C-MOVE terminal status after 65,536 failures = %s, want 0xC000 Failure", got)
+	}
+	if got := getTerminalStatus(progress); got.Code != 0xC000 {
+		t.Errorf("C-GET terminal status after 65,536 failures = %s, want 0xC000 Failure", got)
+	}
+	if counts := progress.counts(); counts.Failed != math.MaxUint16 {
+		t.Errorf("failed count on the wire = %d, want the largest 16-bit value", counts.Failed)
+	}
+	progress.complete()
+	if got := moveTerminalStatus(progress); got != StatusMoveSubOpsCompleteWithFailures {
+		t.Errorf("C-MOVE terminal status with one completion = %s, want the Warning", got)
+	}
+	if got := getTerminalStatus(progress); got != StatusGetSubOpsCompleteWithFailures {
+		t.Errorf("C-GET terminal status with one completion = %s, want the Warning", got)
 	}
 }

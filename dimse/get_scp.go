@@ -88,11 +88,10 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 
 	var progress retrieveProgress
 	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
-	sendFinal := func(status Status, counts SubOperationCounts) error {
-		return sendRetrieveResponse(ctx, acc, CommandCGetRSP, cmd, pcID, status, counts, progress.failedIdentifier(status))
+	sendFinal := func(status Status) error {
+		return sendRetrieveResponse(ctx, acc, CommandCGetRSP, cmd, pcID, status, progress.counts(), progress.failedIdentifier(status))
 	}
 
-	var counts SubOperationCounts
 	for status, file := range h.GetFile(handlerCtx, query, level, info) {
 		// Cooperative shutdown: if the dispatch context ended (Server.Shutdown) while the handler was
 		// producing matches, stop promptly and return the context error rather than sending more RSPs
@@ -107,15 +106,15 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 		// store failure must surface as 0xB000, never be laundered into the handler's Success — PRD §9.2).
 		if !status.IsPending() {
 			if status.IsFailure() {
-				return sendFinal(status, counts)
+				return sendFinal(status)
 			}
-			return sendFinal(getTerminalStatus(counts), counts)
+			return sendFinal(getTerminalStatus(&progress))
 		}
 		if file == nil || file.DataSet == nil {
 			// A Pending match must carry an instance to store; a nil instance is a handler bug. Count it
 			// as a failed sub-operation rather than panicking (fail-closed).
-			counts.Failed++
-			if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending(counts)); perr != nil {
+			progress.fail(nil)
+			if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending()); perr != nil {
 				return perr
 			}
 			continue
@@ -131,19 +130,18 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 		// The requestor sent a C-CANCEL-GET-RQ in place of the C-STORE-RSP: stop the loop and report the
 		// terminal Cancel status with the counts accumulated so far, leaving the association clean.
 		if canceled {
-			return sendFinal(StatusGetCancel, counts)
+			return sendFinal(StatusGetCancel)
 		}
 		switch {
 		case subStatus.IsWarning():
-			counts.Warning++
+			progress.warn()
 		case subStatus.IsSuccess():
-			counts.Completed++
+			progress.complete()
 		default:
-			counts.Failed++
 			progress.fail(file.DataSet)
 		}
 
-		if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending(counts)); perr != nil {
+		if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending()); perr != nil {
 			return perr
 		}
 	}
@@ -158,7 +156,7 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 	// All matches exhausted: send the terminal C-GET-RSP carrying the final counts. The status is
 	// faithful — Success only when nothing failed or warned, the all-failed 0xC000 when every
 	// sub-operation failed, otherwise the 0xB000 partial-failure Warning (PRD §9.2 fail-closed).
-	return sendFinal(getTerminalStatus(counts), counts)
+	return sendFinal(getTerminalStatus(&progress))
 }
 
 // getSubOperationStore C-STOREs C-GET sub-operation instances back to the requestor on the acceptor
@@ -302,12 +300,11 @@ func (s *getSubOperationStore) storageSCPRoleGranted(sopClass dicom.SOPClassUID)
 // All yielding Failure" Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations
 // Complete — One or More Failures or Warnings" Warning when at least one sub-operation failed or
 // warned but not all failed (PS3.4 C.4.3.1.4 — a warning is not laundered into Success, PRD §9.2).
-func getTerminalStatus(counts SubOperationCounts) Status {
-	if counts.Failed == 0 && counts.Warning == 0 {
+func getTerminalStatus(progress *retrieveProgress) Status {
+	if progress.failures == 0 && progress.warnings == 0 {
 		return StatusGetSuccess
 	}
-	attempted := counts.Completed + counts.Failed + counts.Warning
-	if counts.Failed == attempted {
+	if progress.completed == 0 && progress.warnings == 0 {
 		return NewStatus(statusSubOperationsAllFailed, ServiceClassGet)
 	}
 	return StatusGetSubOpsCompleteWithFailures

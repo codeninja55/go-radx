@@ -35,19 +35,28 @@ const statusSubOperationsAllFailed = 0xC000
 // maxFailedUIDListLength is the longest UI value that an explicit VR transfer syntax can carry (PS3.5 7.1.2).
 const maxFailedUIDListLength = 0xFFFE
 
-// retrieveProgress holds what the responses of one C-GET or C-MOVE report beyond the counts.
+// retrieveProgress holds the outcomes of the sub-operations of one C-GET or C-MOVE, and what its
+// responses report from them.
 type retrieveProgress struct {
 	total      int
 	totalKnown bool
-	// processed counts the Pending responses. The wire counts are 16-bit and wrap.
-	processed int
+	// The wire counts are 16-bit. These counts are wider, so the final status stays right when a
+	// retrieve has more than 65,535 sub-operations.
+	completed int
+	failures  int
+	warnings  int
 	failed    []string
 	failedLen int
 }
 
-// fail records the SOP Instance UID of a failed sub-operation for the Failed SOP Instance UID List.
-// It drops an instance without a UID and the UIDs that no longer fit in one UI value.
+func (p *retrieveProgress) complete() { p.completed++ }
+
+func (p *retrieveProgress) warn() { p.warnings++ }
+
+// fail counts one failed sub-operation and records its SOP Instance UID for the Failed SOP Instance
+// UID List. The list omits an instance without a UID and the UIDs that no longer fit in one UI value.
 func (p *retrieveProgress) fail(ds *dicom.DataSet) {
+	p.failures++
 	if ds == nil {
 		return
 	}
@@ -66,16 +75,28 @@ func (p *retrieveProgress) fail(ds *dicom.DataSet) {
 	p.failedLen = length
 }
 
-// pending returns counts with the remaining sub-operations of a Pending response, when known.
-// Call it once for each matched instance.
-func (p *retrieveProgress) pending(counts SubOperationCounts) SubOperationCounts {
-	p.processed++
+// counts returns the counts for a response. A count above 65,535 is sent as 65,535.
+func (p *retrieveProgress) counts() SubOperationCounts {
+	return SubOperationCounts{
+		Completed: wireCount(p.completed),
+		Failed:    wireCount(p.failures),
+		Warning:   wireCount(p.warnings),
+	}
+}
+
+// pending returns the counts of a Pending response, with the remaining sub-operations when known.
+func (p *retrieveProgress) pending() SubOperationCounts {
+	counts := p.counts()
 	if !p.totalKnown {
 		return counts
 	}
-	counts.Remaining = uint16(min(max(p.total-p.processed, 0), math.MaxUint16)) //nolint:gosec // bounded by min and max
+	counts.Remaining = wireCount(p.total - p.completed - p.failures - p.warnings)
 	counts.RemainingKnown = true
 	return counts
+}
+
+func wireCount(n int) uint16 {
+	return uint16(min(max(n, 0), math.MaxUint16)) //nolint:gosec // bounded by min and max
 }
 
 // failedIdentifier returns the identifier of a final response: the Failed SOP Instance UID List for

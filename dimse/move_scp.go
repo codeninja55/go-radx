@@ -249,8 +249,8 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	defer cancel()
 
 	var progress retrieveProgress
-	sendFinal := func(status Status, counts SubOperationCounts) error {
-		return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, counts, progress.failedIdentifier(status))
+	sendFinal := func(status Status) error {
+		return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, progress.counts(), progress.failedIdentifier(status))
 	}
 
 	instances := h.MoveFile(handlerCtx, query, level, dest, info)
@@ -271,7 +271,6 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	// The count runs after the watcher starts, so a C-CANCEL-RQ interrupts a handler that waits.
 	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
 
-	var counts SubOperationCounts
 	for {
 		// Block on the next match from the handler OR an inbound C-CANCEL-RQ. A handler that blocks
 		// awaiting more matches must not wedge the SCP: the cancel watch runs in parallel, so a
@@ -292,7 +291,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			// and send the terminal Cancel RSP carrying the counts accumulated so far (PS3.4 C.4.2.3).
 			cancel()
 			matches.stop()
-			return sendFinal(StatusMoveCancel, counts)
+			return sendFinal(StatusMoveCancel)
 		case match := <-matches.ch:
 			if match.panicked != nil {
 				panic(match.panicked)
@@ -305,7 +304,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 				// next (an A-RELEASE-RQ or its next request) is not consumed by the watcher and lost
 				// from the main dispatch loop.
 				watcher.stop()
-				return sendFinal(moveTerminalStatus(counts), counts)
+				return sendFinal(moveTerminalStatus(&progress))
 			}
 			// A non-Pending yield signals the handler's matches are done. A handler-level FAILURE
 			// (e.g. out-of-resources resolving the matches) propagates as the terminal status — the
@@ -317,16 +316,16 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			if !match.status.IsPending() {
 				watcher.stop()
 				if match.status.IsFailure() {
-					return sendFinal(match.status, counts)
+					return sendFinal(match.status)
 				}
-				return sendFinal(moveTerminalStatus(counts), counts)
+				return sendFinal(moveTerminalStatus(&progress))
 			}
 			instance := match.identifier
 			if instance == nil || instance.DataSet == nil {
 				// A Pending match must carry an instance to store; a nil instance is a handler bug.
 				// Count it as a failed sub-operation rather than panicking (fail-closed).
-				counts.Failed++
-				if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending(counts)); perr != nil {
+				progress.fail(nil)
+				if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending()); perr != nil {
 					return perr
 				}
 				continue
@@ -368,23 +367,21 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			case storeErr != nil:
 				// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
 				// break the destination association, but the retrieve can continue reporting progress.
-				counts.Failed++
 				progress.fail(instance.DataSet)
 			case subStatus.IsWarning():
-				counts.Warning++
+				progress.warn()
 			case subStatus.IsSuccess():
-				counts.Completed++
+				progress.complete()
 			default:
-				counts.Failed++
 				progress.fail(instance.DataSet)
 			}
 
 			if canceled {
 				matches.stop()
-				return sendFinal(StatusMoveCancel, counts)
+				return sendFinal(StatusMoveCancel)
 			}
 
-			if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending(counts)); perr != nil {
+			if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending()); perr != nil {
 				return perr
 			}
 		}
@@ -397,12 +394,11 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 // Failure" Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations Complete — One
 // or More Failures" Warning when at least one sub-operation failed OR warned but not all failed
 // (PS3.4 C.4.2.1.5 — a warning is not laundered into Success, PRD §9.2).
-func moveTerminalStatus(counts SubOperationCounts) Status {
-	if counts.Failed == 0 && counts.Warning == 0 {
+func moveTerminalStatus(progress *retrieveProgress) Status {
+	if progress.failures == 0 && progress.warnings == 0 {
 		return StatusMoveSuccess
 	}
-	attempted := counts.Completed + counts.Failed + counts.Warning
-	if counts.Failed == attempted {
+	if progress.completed == 0 && progress.warnings == 0 {
 		return NewStatus(statusSubOperationsAllFailed, ServiceClassMove)
 	}
 	return StatusMoveSubOpsCompleteWithFailures
