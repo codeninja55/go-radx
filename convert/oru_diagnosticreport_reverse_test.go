@@ -177,6 +177,21 @@ func TestDiagnosticReportToORUOmitsMissingPatientAndVisit(t *testing.T) {
 	}
 }
 
+func TestDiagnosticReportToORUPatientClassWithoutVisitNumber(t *testing.T) {
+	dr, obs, _, err := ORUToDiagnosticReportR5(parseReverseORU(t, reverseORUHeader+reverseORURequest+reverseORUResults))
+	mustConvertORU(t, err)
+	patient := &r5.Patient{
+		Identifier: []r5.Identifier{{Value: new("PAT1")}},
+		Name:       []r5.HumanName{{Family: new("Synthetic")}},
+	}
+	msg, _, err := DiagnosticReportToORUR5(dr, obs, patient, nil, WithORUPatientClass("O"))
+	mustConvertORU(t, err)
+	visit, ok := msg.PV1()
+	if !ok || visit.PatientClass != "O" || visit.VisitNumber.ID != "" {
+		t.Errorf("PV1 = %+v, present = %t; want class O and no visit number", visit, ok)
+	}
+}
+
 func TestDiagnosticReportToORUTextOnlyConcept(t *testing.T) {
 	for _, release := range []string{"r4", "r5"} {
 		t.Run(release, func(t *testing.T) {

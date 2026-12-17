@@ -71,16 +71,14 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 	}
 	if len(pid.AllPatientIDs) != 0 && cfg.oruPatientClass != "" {
 		visitID := oruCX(visit.object("identifier"))
-		if visitID.ID != "" {
-			if visit.text("type") == encounterReferenceType {
-				visit.remove("type")
-			}
-			visitID.ID = hl7v2.Escape(visitID.ID, enc)
-			visitID.AssigningAuthority.NamespaceID = hl7v2.Escape(visitID.AssigningAuthority.NamespaceID, enc)
-			msg.AppendSegment(hl7v2.PV1{
-				SetID: "1", PatientClass: hl7v2.Escape(cfg.oruPatientClass, enc), VisitNumber: visitID,
-			}.Segment(enc))
+		if visitID.ID != "" && visit.text("type") == encounterReferenceType {
+			visit.remove("type")
 		}
+		visitID.ID = hl7v2.Escape(visitID.ID, enc)
+		visitID.AssigningAuthority.NamespaceID = hl7v2.Escape(visitID.AssigningAuthority.NamespaceID, enc)
+		msg.AppendSegment(hl7v2.PV1{
+			SetID: "1", PatientClass: hl7v2.Escape(cfg.oruPatientClass, enc), VisitNumber: visitID,
+		}.Segment(enc))
 	}
 	visit.reportRemaining()
 
