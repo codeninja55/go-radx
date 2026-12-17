@@ -86,7 +86,6 @@ func (d *moveDestination) association(
 	// A replacement release rides the move ctx so that a C-CANCEL-RQ or a shutdown interrupts a
 	// destination that withholds the A-RELEASE-RP.
 	d.release(ctx)
-	d.pairs = pairs
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -99,6 +98,9 @@ func (d *moveDestination) association(
 		}
 		return nil, err
 	}
+	// A pair joins the known pairs only when its association opens. After a refused proposal, the
+	// next instance proposes the previous pairs, which the destination accepted.
+	d.pairs = pairs
 	d.assoc = assoc
 	return assoc, nil
 }

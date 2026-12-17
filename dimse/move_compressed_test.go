@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"iter"
 	"net"
 	"os"
@@ -498,5 +499,71 @@ func checkMoveCancel(
 		if conn.releases != 1 {
 			t.Errorf("destination association %d answered %d A-RELEASE-RQs, want 1", i+1, conn.releases)
 		}
+	}
+}
+
+// startProposalFilter listens in front of a destination and closes each association whose
+// A-ASSOCIATE-RQ proposes refused. It models a destination that rejects a whole proposal.
+func startProposalFilter(t *testing.T, destAddr string, refused dicom.TransferSyntax) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		_ = ln.Close()
+		wg.Wait()
+	})
+	serve := func(client net.Conn) {
+		defer func() { _ = client.Close() }()
+		header := make([]byte, 6)
+		if _, err := io.ReadFull(client, header); err != nil {
+			return
+		}
+		body := make([]byte, binary.BigEndian.Uint32(header[2:6]))
+		if _, err := io.ReadFull(client, body); err != nil || bytes.Contains(body, []byte(refused)) {
+			return
+		}
+		dest, err := net.Dial("tcp", destAddr)
+		if err != nil {
+			return
+		}
+		defer func() { _ = dest.Close() }()
+		if _, err := dest.Write(append(header, body...)); err != nil {
+			return
+		}
+		wg.Go(func() {
+			_, _ = io.Copy(client, dest)
+			_ = client.Close()
+		})
+		_, _ = io.Copy(dest, client)
+	}
+	wg.Go(func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Go(func() { serve(client) })
+		}
+	})
+	return ln.Addr().String()
+}
+
+func TestMoveContinuesAfterRefusedReplacementAssociation(t *testing.T) {
+	compressed := readStoreFixture(t, "liver_j2k.dcm")
+	sop, _ := compressed.DataSet.GetString(tagSOPClassUID)
+	native := &dicom.File{DataSet: nativeStoreDataSet(dicom.SOPClassUID(sop))}
+
+	destAddr, trace := startTracedMoveDestination(t, moveFixtureContexts(t, compressed), nil)
+	filterAddr := startProposalFilter(t, destAddr, dicom.JPEG2000Lossless)
+	moveAddr := startMoveServer(t, moveFileTestHandler{native, compressed, native, native},
+		map[AETitle]string{moveFixtureDestination: filterAddr})
+
+	received := checkMoveFiles(t, moveAddr, trace, StatusMoveSubOpsCompleteWithFailures,
+		SubOperationCounts{Completed: 3, Failed: 1}, 2)
+	if len(received) != 3 {
+		t.Errorf("destination received %d instances, want the three with native pixel data", len(received))
 	}
 }

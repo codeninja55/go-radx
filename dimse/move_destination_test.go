@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestMoveDestinationAssociation(t *testing.T) {
 			name: "second pair fails to reopen", hasCurrent: true, pairs: bothPairs[:1],
 			pair: secondPair, exact: true, wantOpen: bothPairs, reject: true,
 		},
-		{name: "next native instance retries", pairs: bothPairs, wantOpen: bothPairs},
+		{name: "native instance after a failed reopen", pairs: bothPairs[:1], wantOpen: bothPairs[:1]},
 		{name: "second pair reuses", hasCurrent: true, pairs: bothPairs, pair: secondPair, exact: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,6 +146,15 @@ func TestMoveDestinationAssociation(t *testing.T) {
 			if got != want || destination.assoc != want || opens != wantOpens {
 				t.Fatalf("association = %p, current = %p, opens = %d, want %p, %p, %d",
 					got, destination.assoc, opens, want, want, wantOpens)
+			}
+			// A pair joins the known pairs only when its association opens, so that a refused
+			// proposal does not fail the later instances the destination accepted before.
+			wantPairs := tt.pairs
+			if tt.wantOpen != nil && !tt.reject {
+				wantPairs = tt.wantOpen
+			}
+			if !slices.Equal(destination.pairs, wantPairs) {
+				t.Errorf("known pairs = %v, want %v", destination.pairs, wantPairs)
 			}
 			if current.releases != wantReleases || next.releases != 0 {
 				t.Fatalf("releases = %d/%d, want %d/0", current.releases, next.releases, wantReleases)
