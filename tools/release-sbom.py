@@ -26,7 +26,8 @@ def add_codecs(document, output_format, pins):
 
     for owner, name, license_expression in CODECS:
         version = pins[f"codec.{name}.version"]
-        purl = f"pkg:github/{owner}/{name}@{version}"
+        tag = pins.get(f"codec.{name}.tag-prefix", "") + version
+        purl = f"pkg:github/{owner}/{name}@{tag}"
         if output_format == "cyclonedx-json":
             document.setdefault("components", []).append({
                 "bom-ref": purl,

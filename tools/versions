@@ -73,6 +73,7 @@ hapi.digest=sha256:1be4d7ffe7a35a9fb46151851e5a20b25c5016f16c8ef8b59b0c807ad06a4
 # and sha256 keys here together with the install site in ci.yml.
 # OpenJPEG: GitHub source archive (archive/refs/tags/v<version>.tar.gz).
 codec.openjpeg.version=2.5.4
+codec.openjpeg.tag-prefix=v
 codec.openjpeg.sha256=a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a
 # libjpeg-turbo: GitHub release asset (releases/download/<version>/libjpeg-turbo-<version>.tar.gz).
 codec.libjpeg-turbo.version=3.1.4

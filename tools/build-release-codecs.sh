@@ -43,7 +43,7 @@ build() {
 }
 
 version=$(pin openjpeg version)
-build openjpeg "$version" "https://github.com/uclouvain/openjpeg/archive/refs/tags/v$version.tar.gz" LICENSE \
+build openjpeg "$version" "https://github.com/uclouvain/openjpeg/archive/refs/tags/$(pin openjpeg tag-prefix)$version.tar.gz" LICENSE \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CODEC=OFF -DBUILD_TESTING=OFF
 # OpenJPEG 2.5.4 may prefix CMake's already formed -lpthread flag with another -l.
 sed -i.bak 's/-l-lpthread/-lpthread/g' "$prefix/lib/pkgconfig/libopenjp2.pc"
