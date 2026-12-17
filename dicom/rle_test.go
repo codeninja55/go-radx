@@ -128,14 +128,26 @@ func TestRLEDecodeLiverFixture(t *testing.T) {
 	}
 }
 
-// A segment of n bytes decodes to at most 64n+64 bytes, so a short segment must not reserve the
-// whole frame that a malformed header describes.
+// A malformed header can describe a frame far larger than its segment decodes to, so the decoder
+// must reserve no more than the segment gives.
 func TestUnpackBitsBoundsItsBuffer(t *testing.T) {
-	out, err := unpackBits([]byte{0x00, 0x7F}, 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(out) != 1 || cap(out) > 64*2+64 {
-		t.Errorf("decoded %d bytes with capacity %d, want 1 byte and a capacity of at most 192", len(out), cap(out))
+	for _, tt := range []struct {
+		name    string
+		segment []byte
+		want    int
+	}{
+		{"one literal byte", []byte{0x00, 0x7F}, 1},
+		{"one replicate run", []byte{0x81, 0x7F}, 128},
+		{"no-op bytes only", bytes.Repeat([]byte{0x80}, 1<<16), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := unpackBits(tt.segment, 1<<30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out) != tt.want || cap(out) > len(out) {
+				t.Errorf("decoded %d bytes with capacity %d, want %d bytes and no spare capacity", len(out), cap(out), tt.want)
+			}
+		})
 	}
 }
