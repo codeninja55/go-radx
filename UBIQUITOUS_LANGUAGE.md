@@ -111,6 +111,12 @@ through `convert/`.
 - **Association** (`Association`) — negotiated, stateful connection between two AEs (A-ASSOCIATE → A-RELEASE/A-ABORT).
 - **Presentation Context** (`PresentationContext`) — odd-ID-keyed pairing of one Abstract Syntax (a SOP Class) with
   negotiated Transfer Syntax(es).
+- **Dedicated presentation context** — a Presentation Context that proposes exactly one Transfer Syntax, so that
+  acceptance guarantees that syntax. A context that proposes several syntaxes guarantees none of them: the acceptor
+  picks one.
+- **Declared transfer syntax** — the Transfer Syntax that the caller states for a DataSet it sends. A DataSet has no
+  transfer syntax of its own; the File Meta Information holds it, apart from the DataSet. A DataSet sent with no
+  declared transfer syntax is treated as uncompressed.
 - **Abstract Syntax** (`AbstractSyntax`, a `SOPClassUID`) — the SOP Class proposed in a presentation context.
 - **ACSE / DUL** — association control service element / DICOM Upper Layer (PS3.8). The DUL **state machine**
   (`StateMachine`/DUL FSM) is PS3.8 Table 9-10: 13 states (incl. release-collision Sta9–Sta12), 19 events, 28 actions.

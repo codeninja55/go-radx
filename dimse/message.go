@@ -109,10 +109,17 @@ const defaultMaxMessageBytes = 1 << 31 // 2 GiB
 type receiveLimits struct {
 	maxMessageBytes int64
 	readOpts        []dicom.ReadOption
+	// maxDecompressedBytes bounds a send, not a receive: the native pixel data of one instance that
+	// a send decompresses. It is here because every association and server operation copies this
+	// struct from the AE.
+	maxDecompressedBytes int64
 }
 
+// defaultMaxDecompressedBytes equals the default limit of one received element (see WithMaxElementLen).
+const defaultMaxDecompressedBytes int64 = 256 << 20
+
 func defaultReceiveLimits() receiveLimits {
-	return receiveLimits{maxMessageBytes: defaultMaxMessageBytes}
+	return receiveLimits{maxMessageBytes: defaultMaxMessageBytes, maxDecompressedBytes: defaultMaxDecompressedBytes}
 }
 
 // messageReassembler is the inbound DIMSE message state machine (DIMSE-002). It collects command

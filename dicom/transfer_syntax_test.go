@@ -79,3 +79,25 @@ func TestTransferSyntaxIsLossy(t *testing.T) {
 		}
 	}
 }
+
+func TestTransferSyntaxIsRecognised(t *testing.T) {
+	known := []TransferSyntax{
+		ImplicitVRLittleEndian, ExplicitVRLittleEndian, DeflatedExplicitVRLittleEndian, ExplicitVRBigEndian,
+		RLELossless, JPEGBaseline8Bit, JPEGExtended12Bit, JPEGLossless, JPEGLosslessSV1,
+		JPEGLSLossless, JPEGLSNearLossless, JPEG2000Lossless, JPEG2000, HTJ2KLossless, HTJ2KLosslessRPCL, HTJ2K,
+	}
+	for _, syntax := range known {
+		t.Run(string(syntax), func(t *testing.T) {
+			if !syntax.IsRecognised() {
+				t.Error("expected a recognised transfer syntax")
+			}
+		})
+	}
+	for _, syntax := range []TransferSyntax{"1.2.3.4.5.6.7", ""} {
+		t.Run("unrecognised="+string(syntax), func(t *testing.T) {
+			if syntax.IsRecognised() {
+				t.Error("expected an unrecognised transfer syntax")
+			}
+		})
+	}
+}

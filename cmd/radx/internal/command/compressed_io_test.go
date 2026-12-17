@@ -83,17 +83,18 @@ func TestStoreTranscodeToUncompressedSendsCompressedObject(t *testing.T) {
 }
 
 // TestStoreCompressedWithoutTranscodeFailsPerFile pins the honest failure for a
-// compressed object sent without --transcode-to: the store transport carries the
-// negotiated uncompressed syntaxes only, so the object fails per file with a clear
-// error instead of being silently decompressed (RADX-011).
+// lossy compressed object sent without --transcode-to to a peer that accepts only
+// uncompressed transfer syntaxes, so the object fails per file with a clear
+// error instead of being silently decompressed (RADX-011). A lossless object is
+// decompressed for such a peer (PS3.5 10.1), and its result names the transfer syntax.
 func TestStoreCompressedWithoutTranscodeFailsPerFile(t *testing.T) {
 	host, port := startStorageServer(t, "")
-	f := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.41")
+	f, _ := readStoreCLIFixture(t, "JPGExtended.dcm", dicom.JPEGExtended12Bit)
 
 	stdout, _, code := runRadx(t, "store", "--format", "json",
 		"--host", host, "--port", strconv.Itoa(port), "--called-ae", "RADX-SCP", f)
 	if code == exitcode.Success {
-		t.Fatalf("store of a compressed object without --transcode-to must fail\nstdout=%q", stdout)
+		t.Fatalf("store of a lossy compressed object to an uncompressed-only peer must fail\nstdout=%q", stdout)
 	}
 	if !strings.Contains(stdout, "transcode") {
 		t.Errorf("per-file error should point at --transcode-to; stdout=%q", stdout)

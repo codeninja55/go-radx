@@ -1,13 +1,19 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +21,7 @@ import (
 	"github.com/codeninja55/go-radx/cmd/radx/internal/exitcode"
 	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/dimse"
+	"github.com/codeninja55/go-radx/dimse/pdu"
 )
 
 // captureStoreHandler is an in-process Storage SCP that records the SOP Instance UIDs it receives
@@ -307,16 +314,38 @@ func TestStoreNoFilesIsUsageError(t *testing.T) {
 }
 
 // TestStoreTranscodeToEncapsulatedTargetFailsClosed confirms an encapsulated
-// --transcode-to target fails closed (exit 2): the store transport encodes each
+// --transcode-to target fails closed (exit 2): with an explicit target, store encodes each
 // dataset in the negotiated uncompressed transfer syntax, so a compressed target
 // cannot be honoured on the wire and is never silently downgraded (RADX-011).
 func TestStoreTranscodeToEncapsulatedTargetFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	f := writeStorableDICOM(t, dir, "1.2.3.4.5.30")
-	_, _, code := runRadx(t, "store", "--host", "127.0.0.1", "--port", "11112",
+	_, stderr, code := runRadx(t, "store", "--host", "127.0.0.1", "--port", "11112",
 		"--transcode-to", "1.2.840.10008.1.2.5", f)
 	if code != exitcode.UsageError {
 		t.Fatalf("store --transcode-to exit = %d, want %d (usage error, not a silent passthrough)", code, exitcode.UsageError)
+	}
+	const want = "store sends datasets in the negotiated uncompressed transfer syntax, so only uncompressed targets are supported"
+	if !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
+func TestStoreHelp(t *testing.T) {
+	_, stderr, code := runRadx(t, "store", "--help")
+	if code != exitcode.Success {
+		t.Fatalf("store --help exit = %d, stderr=%q", code, stderr)
+	}
+	help := strings.Join(strings.Fields(stderr), " ")
+	for _, want := range []string{
+		"store decompresses lossless pixel data and sends it in an accepted uncompressed presentation context.",
+		"It never decompresses lossy pixel data without --transcode-to.",
+		"The --transcode-to option decompresses every file before sending.",
+		"decompress lossless data only for a peer that refuses its transfer syntax",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("store --help lacks %q", want)
+		}
 	}
 }
 
@@ -404,4 +433,473 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return out
+}
+
+func TestStoreCompressedCLI(t *testing.T) {
+	t.Run("JPEG2000", func(t *testing.T) {
+		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		peer := startStoreCLIPeer(t, []dimse.PresentationContext{storeFixtureContext(file)})
+		stdout, stderr, code := peer.run(t, path)
+		assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success")
+		stores := peer.received()
+		if len(stores) != 1 || stores[0].syntax != dicom.JPEG2000Lossless {
+			t.Fatal("peer did not receive one C-STORE in JPEG 2000 Lossless")
+		}
+		got := encodeStoreCLIPixels(t, stores[0].dataSet, dicom.JPEG2000Lossless)
+		want := encodeStoreCLIPixels(t, file.DataSet, dicom.JPEG2000Lossless)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(raw, want) || !bytes.Equal(got, want) {
+			t.Error("received encapsulated pixel element differs from the fixture")
+		}
+	})
+
+	for _, tc := range []struct {
+		name       string
+		compressed bool
+	}{
+		{name: "Mixed", compressed: true},
+		{name: "Uncompressed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			first := writeStorableDICOM(t, dir, "1.2.3.4.5.50")
+			second := writeStorableDICOM(t, dir, "1.2.3.4.5.51")
+			wantContexts := dimse.StorageContexts()
+			wantSyntax := dicom.ImplicitVRLittleEndian
+			supported := []dimse.PresentationContext{
+				dimse.NewPresentationContext(1, "1.2.840.10008.5.1.4.1.1.2", dicom.ImplicitVRLittleEndian),
+			}
+			if tc.compressed {
+				_, file := readStoreCLIFixture(t, "MR_small_jpeg_ls_lossless.dcm", dicom.JPEGLSLossless)
+				// The scan must read the data set element (0008,0016) that Store selects on.
+				file.Meta.MediaStorageSOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+				if err := dicom.WriteFile(second, file); err != nil {
+					t.Fatal(err)
+				}
+				wantContexts = append(wantContexts, storeFixtureContext(file))
+				supported = append(supported, storeFixtureContext(file))
+				wantSyntax = dicom.JPEGLSLossless
+			}
+			peer := startStoreCLIPeer(t, supported)
+			stdout, stderr, code := peer.run(t, first, second)
+			t.Run("Proposal", func(t *testing.T) {
+				peer.assertProposals(t, wantContexts)
+			})
+			t.Run("Delivery", func(t *testing.T) {
+				assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success", "success")
+				stores := peer.received()
+				if len(stores) != 2 || stores[0].syntax != dicom.ImplicitVRLittleEndian ||
+					stores[1].syntax != wantSyntax {
+					t.Error("peer did not receive both C-STOREs in the expected negotiated transfer syntaxes")
+				}
+			})
+		})
+	}
+
+	t.Run("AutomaticDecompress", func(t *testing.T) {
+		path := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.56")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, path)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success")
+		stores := peer.received()
+		if len(stores) != 1 || stores[0].syntax.IsEncapsulated() {
+			t.Fatal("peer did not receive one C-STORE in an uncompressed presentation context")
+		}
+		if pixel, ok := stores[0].dataSet.Get(dicom.TagPixelData); !ok || dicom.IsEncapsulatedValue(pixel.Value) {
+			t.Error("peer did not receive native pixel data")
+		}
+		if results[0].TransferSyntax != string(stores[0].syntax) {
+			t.Errorf("result transfer syntax = %q, want the syntax the peer received, %q",
+				results[0].TransferSyntax, stores[0].syntax)
+		}
+	})
+
+	t.Run("AutomaticDecompressHumanOutput", func(t *testing.T) {
+		path := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.57")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, _, code := runRadx(t, "store", "--format", "human", "--host", "127.0.0.1",
+			"--port", strconv.Itoa(peer.port), "--called-ae", "RADX-SCP", "--workers", "1", "--timeout", "5s", path)
+		stores := peer.received()
+		if code != exitcode.Success || len(stores) != 1 {
+			t.Fatalf("exit code = %d with %d C-STOREs, want success with one", code, len(stores))
+		}
+		if !strings.Contains(stdout, stores[0].syntax.Name()) {
+			t.Errorf("human output = %q, want the name of the transfer syntax the peer received, %q",
+				stdout, stores[0].syntax.Name())
+		}
+	})
+
+	t.Run("CodecUnavailable", func(t *testing.T) {
+		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		pixels, err := dicom.NewPixelData(file.DataSet, dicom.JPEG2000Lossless)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dicom.Transcode(pixels, dicom.ExplicitVRLittleEndian); !errors.Is(err, dicom.ErrCodecUnavailable) {
+			t.Skip("JPEG 2000 codec is available")
+		}
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, path)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure")
+		if !strings.Contains(results[0].Error, "codec unavailable") ||
+			strings.Contains(results[0].Error, "--transcode-to") {
+			t.Errorf("refusal message = %q, want the missing codec and no --transcode-to hint", results[0].Error)
+		}
+		if len(peer.received()) != 0 {
+			t.Error("peer received a C-STORE")
+		}
+	})
+
+	t.Run("Refused", func(t *testing.T) {
+		path, _ := readStoreCLIFixture(t, "JPGExtended.dcm", dicom.JPEGExtended12Bit)
+		const nextUID = "1.2.3.4.5.52"
+		next := writeStorableDICOM(t, t.TempDir(), nextUID)
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, "--continue-on-error", path, next)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure", "success")
+		wantError := ", transfer syntax " + string(dicom.JPEGExtended12Bit) +
+			" (" + dicom.JPEGExtended12Bit.Name() + "); pass --transcode-to to decompress before sending"
+		if !strings.HasSuffix(results[0].Error, wantError) {
+			t.Errorf("refusal message = %q, want suffix %q", results[0].Error, wantError)
+		}
+		stores := peer.received()
+		if len(stores) != 1 {
+			t.Fatalf("received %d C-STOREs, want only the uncompressed file", len(stores))
+		}
+		if uid, _ := stores[0].dataSet.GetString(dicom.TagSOPInstanceUID); uid != nextUID {
+			t.Error("the follow-up file did not reach the peer")
+		}
+		if got := peer.connections.Load(); got != 1 {
+			t.Errorf("opened %d connections, want one for the refused file and the follow-up", got)
+		}
+	})
+
+	t.Run("RefusedStopsBatch", func(t *testing.T) {
+		path, _ := readStoreCLIFixture(t, "JPGExtended.dcm", dicom.JPEGExtended12Bit)
+		next := writeStorableDICOM(t, t.TempDir(), "1.2.3.4.5.52")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, path, next)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure", "skipped")
+		if results[1].File != next || len(peer.received()) != 0 {
+			t.Error("the follow-up file was not skipped or the peer received a C-STORE")
+		}
+	})
+
+	t.Run("Decompress", func(t *testing.T) {
+		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		pixels, err := dicom.NewPixelData(file.DataSet, dicom.JPEG2000Lossless)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, err := range pixels.Frames() {
+			if _, ok := errors.AsType[*dicom.CodecUnavailableError](err); ok {
+				t.Skip("JPEG 2000 codec is unavailable")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		supported := storeFixtureContext(file)
+		supported.TransferSyntaxes = append(supported.TransferSyntaxes, dicom.ExplicitVRLittleEndian)
+		peer := startStoreCLIPeer(t, []dimse.PresentationContext{supported})
+		assertStoreCLIDecompression(t, peer, path)
+	})
+
+	t.Run("DecompressRLE", func(t *testing.T) {
+		path := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.55")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		assertStoreCLIDecompression(t, peer, path)
+	})
+
+	t.Run("ContextLimit", func(t *testing.T) {
+		dir := t.TempDir()
+		paths := []string{writeStorableDICOM(t, dir, "1.2.3.4.5.53")}
+		_, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		for i := range 93 {
+			suffix := strconv.Itoa(i)
+			file.DataSet.SetString(dicom.TagSOPClassUID, "1.2.3.4.56."+suffix)
+			path := filepath.Join(dir, "compressed-"+suffix+".dcm")
+			if err := dicom.WriteFile(path, file); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, path)
+		}
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, paths...)
+		const want = "radx: radx: the batch needs more than 128 presentation contexts: " +
+			"send fewer distinct compressed SOP Class and transfer syntax pairs in one batch, or pass --transcode-to"
+		if code != exitcode.UsageError || strings.TrimSpace(stderr) != want {
+			t.Errorf("exit = %d, want %d; stderr = %q, want %q", code, exitcode.UsageError, stderr, want)
+		}
+		if stdout != "" || peer.connections.Load() != 0 || len(peer.received()) != 0 {
+			t.Error("batch opened an association, sent a file, or emitted a transfer result")
+		}
+	})
+
+	t.Run("Unreadable", func(t *testing.T) {
+		dir := t.TempDir()
+		native := writeStorableDICOM(t, dir, "1.2.3.4.5.54")
+		raw, err := os.ReadFile(native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := filepath.Join(dir, "truncated.dcm")
+		if err := os.WriteFile(bad, raw[:len(raw)-8], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		contexts := append(dimse.StorageContexts(), storeFixtureContext(file))
+		peer := startStoreCLIPeer(t, []dimse.PresentationContext{storeFixtureContext(file)})
+		stdout, stderr, code := peer.run(t, "--continue-on-error", bad, path)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.ParseError, "failure", "success")
+		if results[0].File != bad || results[0].Error == "" {
+			t.Error("the unreadable file did not receive its own error")
+		}
+		peer.assertProposals(t, contexts)
+		if stores := peer.received(); len(stores) != 1 || stores[0].syntax != dicom.JPEG2000Lossless {
+			t.Error("the compressed file did not reach the peer in its declared transfer syntax")
+		}
+	})
+}
+
+func readStoreCLIFixture(t *testing.T, name string, syntax dicom.TransferSyntax) (string, *dicom.File) {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "..", "testdata", "dicom", name)
+	file, err := dicom.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Meta.TransferSyntaxUID != syntax {
+		t.Fatal("fixture has the wrong transfer syntax")
+	}
+	return path, file
+}
+
+func storeFixtureContext(file *dicom.File) dimse.PresentationContext {
+	// The Storage preset uses odd identifiers through 71, so 73 is the first free identifier.
+	const firstDedicatedContextID = 73
+	sopClass, _ := file.DataSet.GetString(dicom.TagSOPClassUID)
+	return dimse.NewPresentationContext(firstDedicatedContextID, dicom.SOPClassUID(sopClass), file.Meta.TransferSyntaxUID)
+}
+
+func assertStoreCLIDecompression(t *testing.T, peer *storeCLIPeer, path string) {
+	t.Helper()
+	stdout, stderr, code := peer.run(t, "--transcode-to", string(dicom.ExplicitVRLittleEndian), path)
+	assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success")
+	peer.assertProposals(t, dimse.StorageContexts())
+	stores := peer.received()
+	if len(stores) != 1 || !stores[0].syntax.IsRecognised() || stores[0].syntax.IsEncapsulated() {
+		t.Fatal("peer did not receive one C-STORE in an uncompressed presentation context")
+	}
+	pixel, ok := stores[0].dataSet.Get(dicom.TagPixelData)
+	if !ok || dicom.IsEncapsulatedValue(pixel.Value) {
+		t.Error("peer did not receive native pixel data")
+	}
+}
+
+func encodeStoreCLIPixels(t *testing.T, dataSet *dicom.DataSet, syntax dicom.TransferSyntax) []byte {
+	t.Helper()
+	pixel, ok := dataSet.Get(dicom.TagPixelData)
+	if !ok || !dicom.IsEncapsulatedValue(pixel.Value) {
+		t.Fatal("data set has no encapsulated pixel data")
+	}
+	pixelOnly := dicom.NewDataSet()
+	pixelOnly.Set(pixel)
+	var encoded bytes.Buffer
+	if err := dicom.EncodeDataSet(&encoded, pixelOnly, syntax); err != nil {
+		t.Fatalf("encode pixel element: error type = %T", err)
+	}
+	return encoded.Bytes()
+}
+
+func assertStoreCLIResult(t *testing.T, stdout, stderr string, code, wantCode int, statuses ...string) []storeResult {
+	t.Helper()
+	if code != wantCode {
+		t.Errorf("store exit = %d, want %d; stderr=%q", code, wantCode, stderr)
+	}
+	lines := nonEmptyLines(stdout)
+	if len(lines) != len(statuses)+1 {
+		t.Fatalf("got %d output lines, want %d plus a summary", len(lines), len(statuses))
+	}
+	results := make([]storeResult, len(statuses))
+	succeeded := 0
+	for i, want := range statuses {
+		if err := json.Unmarshal([]byte(lines[i]), &results[i]); err != nil {
+			t.Fatal(err)
+		}
+		if results[i].Status != want {
+			t.Errorf("result %d status = %q, want %q", i, results[i].Status, want)
+		}
+		if want == "success" {
+			succeeded++
+		}
+	}
+	var summary storeSummary
+	if err := json.Unmarshal([]byte(lines[len(statuses)]), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Total != len(statuses) || summary.Succeeded != succeeded || summary.Failed != len(statuses)-succeeded {
+		t.Errorf("unexpected summary: %+v", summary)
+	}
+	return results
+}
+
+type storeCLITransfer struct {
+	dataSet *dicom.DataSet
+	syntax  dicom.TransferSyntax
+}
+
+type storeCLIPeer struct {
+	port        int
+	connections atomic.Int64
+
+	mu        sync.Mutex
+	proposals [][]pdu.PresentationContextRQ
+	stores    []storeCLITransfer
+}
+
+func (p *storeCLIPeer) Store(_ context.Context, dataSet *dicom.DataSet, info dimse.OpInfo) dimse.Status {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.stores = append(p.stores, storeCLITransfer{dataSet, info.TransferSyntax})
+	return dimse.StatusStoreSuccess
+}
+
+func (p *storeCLIPeer) received() []storeCLITransfer {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.stores)
+}
+
+func (p *storeCLIPeer) run(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	flags := []string{"store", "--format", "json", "--host", "127.0.0.1", "--port", strconv.Itoa(p.port),
+		"--called-ae", "RADX-SCP", "--workers", "1", "--timeout", "5s"}
+	return runRadx(t, append(flags, args...)...)
+}
+
+func (p *storeCLIPeer) assertProposals(t *testing.T, contexts []dimse.PresentationContext) {
+	t.Helper()
+	want := make([]pdu.PresentationContextRQ, 0, len(contexts))
+	for _, pc := range contexts {
+		wire := pdu.PresentationContextRQ{ID: pc.ID, AbstractSyntax: string(pc.AbstractSyntax)}
+		for _, syntax := range pc.TransferSyntaxes {
+			wire.TransferSyntaxes = append(wire.TransferSyntaxes, string(syntax))
+		}
+		want = append(want, wire)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.proposals) != 1 {
+		t.Fatalf("got %d association proposals, want one", len(p.proposals))
+	}
+	got := p.proposals[0]
+	if len(got) != len(want) {
+		t.Fatalf("proposed %d presentation contexts, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Errorf("presentation context %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func startStoreCLIPeer(t *testing.T, supported []dimse.PresentationContext) *storeCLIPeer {
+	t.Helper()
+	ae, err := dimse.NewAE("RADX-SCP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := &storeCLIPeer{}
+	server := dimse.NewServer(ae, supported, peer)
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe(t.Context(), "127.0.0.1:0") }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			t.Error(err)
+		}
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+
+	ready := time.NewTicker(time.Millisecond)
+	defer ready.Stop()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for server.Addr() == nil {
+		select {
+		case <-ready.C:
+		case <-timeout.C:
+			t.Fatal("storage SCP did not bind")
+		}
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer.port = listener.Addr().(*net.TCPAddr).Port
+	proxied := make(chan struct{})
+	go func() {
+		defer close(proxied)
+		for {
+			client, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			peer.connections.Add(1)
+			peer.forwardAssociation(t, client, server.Addr().String())
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		<-proxied
+	})
+	return peer
+}
+
+// The server exposes accepted contexts to its handler. The relay also records rejected proposals.
+func (p *storeCLIPeer) forwardAssociation(t *testing.T, client net.Conn, address string) {
+	t.Helper()
+	defer func() { _ = client.Close() }()
+	if err := client.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Error(err)
+		return
+	}
+	var request bytes.Buffer
+	rq, err := pdu.DecodeAssociateRQ(io.TeeReader(client, &request))
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	p.mu.Lock()
+	p.proposals = append(p.proposals, rq.PresentationContexts)
+	p.mu.Unlock()
+
+	upstream, err := net.DialTimeout("tcp", address, 5*time.Second)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	defer func() { _ = upstream.Close() }()
+	if _, err := request.WriteTo(upstream); err != nil {
+		t.Error(err)
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(client, upstream)
+		_ = client.Close()
+	}()
+	_, _ = io.Copy(upstream, client)
+	_ = upstream.Close()
+	<-done
 }

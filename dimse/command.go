@@ -271,9 +271,9 @@ type CommandSet struct {
 	// terminal) carries them, and they distinguish a present zero count from an absent element just
 	// as HasPriority/HasStatus do.
 	//
-	// NumberOfRemainingSubOperations (0000,1020) is conditional (PS3.4 C.4.2.1.5 / C.4.3.1.4): it is
-	// present only when the responder knows the count of outstanding sub-operations, and SHALL be
-	// absent on the terminal response. OmitRemainingSubOp suppresses just that element on encode while
+	// NumberOfRemainingSubOperations (0000,1020) is required in a Pending response and SHALL be
+	// absent on the terminal response (PS3.4 C.4.2.1.6 / C.4.3.1.5). A responder that does not know
+	// the count of outstanding sub-operations cannot state it. OmitRemainingSubOp suppresses just that element on encode while
 	// the other three counts are still emitted, so a responder that streams matches without a
 	// pre-count reports honest Completed/Failed/Warning tallies rather than a misleading Remaining of
 	// zero. On decode, HasRemainingSubOp records whether the element was actually present, so a reader
@@ -384,8 +384,8 @@ func (cs CommandSet) elements() []commandElement {
 		es = append(es, encodeCommandAT(tagAttributeIdentifierList, cs.AttributeIdentifierList))
 	}
 	if cs.HasSubOpCounts {
-		// NumberOfRemainingSubOperations is conditional: omit it when the responder does not know the
-		// outstanding count (a streaming retrieve) and on the terminal response (PS3.4 C.4.2.1.5).
+		// Omit NumberOfRemainingSubOperations when the responder does not know the outstanding count
+		// (a handler without RetrieveCounter) and on the terminal response (PS3.4 C.4.2.1.6).
 		if !cs.OmitRemainingSubOp {
 			es = append(es, encodeCommandUS(tagNumRemainingSubOps, cs.RemainingSubOperations))
 		}

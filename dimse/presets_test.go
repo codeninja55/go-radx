@@ -1,6 +1,9 @@
 package dimse
 
 import (
+	"errors"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/codeninja55/go-radx/dicom"
@@ -87,6 +90,129 @@ func TestStorageContextsCount(t *testing.T) {
 			t.Errorf("StorageContexts()[%d] proposes %d transfer syntaxes, want the default %d",
 				i, len(got[i].TransferSyntaxes), len(DefaultTransferSyntaxes))
 		}
+	}
+}
+
+func TestAddDedicatedContextsPairs(t *testing.T) {
+	const (
+		ct      dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+		mr      dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.4"
+		outside dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.77.1.4"
+	)
+	base := make([]PresentationContext, 2, 8)
+	base[0] = NewPresentationContext(5, ct, dicom.ExplicitVRLittleEndian)
+	base[1] = NewPresentationContext(1, mr, dicom.ImplicitVRLittleEndian)
+	ctJ2K := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEG2000Lossless}
+	mrJ2K := StorageSyntax{SOPClass: mr, TransferSyntax: dicom.JPEG2000Lossless}
+	ctJLS := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEGLSLossless}
+	outsideJ2K := StorageSyntax{SOPClass: outside, TransferSyntax: dicom.JPEG2000Lossless}
+	outsideJLS := StorageSyntax{SOPClass: outside, TransferSyntax: dicom.JPEGLSLossless}
+	native := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.ExplicitVRLittleEndian}
+
+	got, err := AddDedicatedContexts(base, ctJ2K, ctJ2K, native, mrJ2K, ctJLS, outsideJ2K, outsideJLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PresentationContext{
+		NewPresentationContext(5, ct, dicom.ExplicitVRLittleEndian),
+		NewPresentationContext(1, mr, dicom.ImplicitVRLittleEndian),
+		NewPresentationContext(3, ct, dicom.JPEG2000Lossless),
+		NewPresentationContext(7, mr, dicom.JPEG2000Lossless),
+		NewPresentationContext(9, ct, dicom.JPEGLSLossless),
+		// A SOP Class that base does not cover also gets the default uncompressed context, which
+		// offers Implicit VR Little Endian (PS3.5 10.1).
+		NewPresentationContext(11, outside),
+		NewPresentationContext(13, outside, dicom.JPEG2000Lossless),
+		NewPresentationContext(15, outside, dicom.JPEGLSLossless),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("contexts = %+v, want %+v", got, want)
+	}
+	got[0].ID = 255
+	got[1].TransferSyntaxes[0] = dicom.ExplicitVRBigEndian
+	if !reflect.DeepEqual(base, want[:2]) {
+		t.Errorf("base = %+v, want %+v", base, want[:2])
+	}
+	if base[:cap(base)][len(base)].ID != 0 {
+		t.Error("the backing array of base was modified")
+	}
+}
+
+func TestAddDedicatedContextsUnrecognisedSyntax(t *testing.T) {
+	const ct dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+	base := []PresentationContext{NewPresentationContext(1, ct, dicom.ExplicitVRLittleEndian)}
+	valid := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEG2000Lossless}
+	for _, tt := range []struct {
+		name   string
+		syntax dicom.TransferSyntax
+	}{
+		{name: "unknown UID", syntax: "1.2.3.4.5"},
+		{name: "empty syntax"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := AddDedicatedContexts(base, valid, StorageSyntax{SOPClass: ct, TransferSyntax: tt.syntax})
+			if _, ok := errors.AsType[*ValidationError](err); !ok || got != nil {
+				t.Fatalf("expected no contexts and *ValidationError, got %d contexts and %v", len(got), err)
+			}
+			if want := "dimse: unrecognised declared transfer syntax"; err.Error() != want {
+				t.Errorf("error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestAddDedicatedContextsLimit(t *testing.T) {
+	const ct dicom.SOPClassUID = "1.2.840.10008.5.1.4.1.1.2"
+	base := make([]PresentationContext, 128)
+	for i := range base {
+		base[i] = NewPresentationContext(uint8(2*i+1), ct, dicom.ExplicitVRLittleEndian)
+	}
+	ctJ2K := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEG2000Lossless}
+	ctJLS := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.JPEGLSLossless}
+	native := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.ImplicitVRLittleEndian}
+	deflated := StorageSyntax{SOPClass: ct, TransferSyntax: dicom.DeflatedExplicitVRLittleEndian}
+	outsideJ2K := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.77.1.4", TransferSyntax: dicom.JPEG2000Lossless}
+	for _, tt := range []struct {
+		name    string
+		base    []PresentationContext
+		pairs   []StorageSyntax
+		wantErr bool
+	}{
+		{
+			name:  "one distinct addition reaches the limit",
+			base:  base[:127],
+			pairs: []StorageSyntax{ctJ2K, ctJ2K, deflated},
+		},
+		{name: "full base with only uncompressed pairs", base: base, pairs: []StorageSyntax{native}},
+		{
+			name:    "distinct additions exceed the limit",
+			base:    base[:127],
+			pairs:   []StorageSyntax{ctJ2K, ctJLS},
+			wantErr: true,
+		},
+		{
+			name:    "a SOP Class outside base needs two contexts",
+			base:    base[:127],
+			pairs:   []StorageSyntax{outsideJ2K},
+			wantErr: true,
+		},
+		{name: "oversized base", base: append(slices.Clone(base), base[0]), wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := AddDedicatedContexts(tt.base, tt.pairs...)
+			if tt.wantErr {
+				if _, ok := errors.AsType[*ValidationError](err); !ok || got != nil {
+					t.Fatalf("expected no contexts and *ValidationError, got %d contexts and %v", len(got), err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 128 || got[127].ID != 255 {
+				t.Fatalf("expected 128 contexts ending at ID 255, got %v", got)
+			}
+		})
 	}
 }
 

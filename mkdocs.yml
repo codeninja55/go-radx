@@ -37,12 +37,13 @@ markdown_extensions:
       anchor_linenums: true
   - pymdownx.superfences
 
-# The plans/ and prd/ trees are internal planning and product artefacts, not part of the
-# published site. exclude_docs drops them from the build entirely, so --strict does not warn
+# The plans/, prd/ and adr/ trees are internal planning, product and decision artefacts, not part
+# of the published site. exclude_docs drops them from the build entirely, so --strict does not warn
 # about pages that are present in docs/ but intentionally absent from the navigation.
 exclude_docs: |
   plans/
   prd/
+  adr/
 
 # Make --strict catch navigation drift: any page added under docs/ but missing from the nav
 # (omitted_files) and any nav entry pointing at a missing or excluded file (not_found) fail the

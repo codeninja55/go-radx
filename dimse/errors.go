@@ -1,6 +1,10 @@
 package dimse
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/codeninja55/go-radx/dicom"
+)
 
 // AssociationErrorKind classifies a failed or refused association.
 type AssociationErrorKind uint8
@@ -17,14 +21,17 @@ const (
 	// AssociationNotEstablished is an operation attempted on an association that was never
 	// established or has already been released/aborted (Codex DIMSE-017).
 	AssociationNotEstablished
+	// AssociationNoAcceptedContext means no accepted presentation context can carry the operation.
+	AssociationNoAcceptedContext
 )
 
 var associationErrorKindNames = map[AssociationErrorKind]string{
-	AssociationRejected:        "rejected",
-	AssociationAborted:         "aborted",
-	AssociationProviderAborted: "provider-aborted",
-	AssociationTimeout:         "timeout",
-	AssociationNotEstablished:  "not established",
+	AssociationRejected:          "rejected",
+	AssociationAborted:           "aborted",
+	AssociationProviderAborted:   "provider-aborted",
+	AssociationTimeout:           "timeout",
+	AssociationNotEstablished:    "not established",
+	AssociationNoAcceptedContext: "no accepted presentation context",
 }
 
 // String renders the association-error kind by name (PRD §8.2).
@@ -37,8 +44,8 @@ func (k AssociationErrorKind) String() string {
 
 // AssociationError reports a failed or refused association: an A-ASSOCIATE-RJ (with source
 // and reason), an A-ABORT during establishment, a negotiation timeout, or an operation on an
-// unestablished/released association (Codex DIMSE-017). It names the kind, source, and reason
-// without PHI; it never carries a patient value.
+// unestablished/released association (Codex DIMSE-017). It also reports when an established
+// association has no accepted presentation context for an operation. It carries no patient value.
 type AssociationError struct {
 	Kind AssociationErrorKind
 	// Result is the A-ASSOCIATE-RJ result (PS3.8 Table 9-21): 1 rejected-permanent, 2
@@ -49,9 +56,33 @@ type AssociationError struct {
 	Reason uint8 // PS3.8 reason (0 when not applicable)
 	// Detail names the violated constraint for kinds without a wire source/reason.
 	Detail string
+	// SOPClassUID identifies the required abstract syntax for AssociationNoAcceptedContext.
+	SOPClassUID dicom.SOPClassUID
+	// TransferSyntax is the declared transfer syntax for AssociationNoAcceptedContext when the
+	// operation required a context with exactly that syntax. It is empty when any uncompressed
+	// syntax was acceptable.
+	TransferSyntax dicom.TransferSyntax
+	// Err is the reason the pixel data could not be decompressed for an accepted uncompressed
+	// context, for example a *dicom.CodecUnavailableError. It is nil otherwise.
+	Err error
 }
 
+// Unwrap returns the underlying cause, or nil.
+func (e *AssociationError) Unwrap() error { return e.Err }
+
 func (e *AssociationError) Error() string {
+	if e.Kind == AssociationNoAcceptedContext {
+		text := "dimse: association " + e.Kind.String()
+		separator := ": "
+		if e.SOPClassUID != "" {
+			text += separator + "SOP Class " + string(e.SOPClassUID)
+			separator = ", "
+		}
+		if e.TransferSyntax != "" {
+			text += separator + "transfer syntax " + string(e.TransferSyntax)
+		}
+		return text
+	}
 	if e.Detail != "" {
 		return fmt.Sprintf("dimse: association %s: %s", e.Kind, e.Detail)
 	}
