@@ -235,22 +235,14 @@ func (s *getSubOperationStore) send(
 	return NewStatus(rsp.Status, ServiceClassStorage), false, nil
 }
 
-// contextForStorage returns the acceptor's accepted presentation context ID and its negotiated
-// transfer syntax. A context qualifies only when its abstract syntax matches the SOP Class
+// storageCandidates returns the accepted presentation contexts that can carry a sub-operation
+// C-STORE for sopClass, each with its negotiated transfer syntax, in proposal order.
+// A context qualifies only when its abstract syntax matches the SOP Class
 // and role selection granted the requestor the Storage SCP role for that SOP Class
-// (a NegotiatedRoles entry with SCPRole set). A declared encapsulated syntax with pixel data
-// requires the first exact match. Otherwise, the first uncompressed context is eligible: the
-// declaration is absent or uncompressed, or the data set has no pixel data. It returns false when no context
-// qualifies under these rules. Under default roles the requestor is
+// (a NegotiatedRoles entry with SCPRole set). Under default roles the requestor is
 // the Storage SCU and the acceptor the Storage SCP, so this acceptor sending a C-STORE-RQ would be the
 // wrong role; the granted SCP role is what makes the requestor the Storage SCP and this acceptor the
 // complementary SCU, which is the role same-association C-GET sub-operations require.
-func (s *getSubOperationStore) contextForStorage(
-	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool,
-) (uint8, dicom.TransferSyntax, bool) {
-	return selectStorageContext(sopClass, declared, hasPixelData, s.storageCandidates(sopClass))
-}
-
 func (s *getSubOperationStore) storageCandidates(sopClass dicom.SOPClassUID) []storageContext {
 	if !s.storageSCPRoleGranted(sopClass) {
 		return nil

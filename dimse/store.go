@@ -297,14 +297,14 @@ func decompressForStorage(ds *dicom.DataSet, source, target dicom.TransferSyntax
 	if err != nil {
 		return nil, err
 	}
-	if !ok || uint64(len(value.Bytes())) != nativePixelDataLength(geometry) {
+	if !ok || int64(len(value.Bytes())) != nativePixelDataLength(geometry) {
 		return nil, &ValidationError{Detail: "decompressed pixel data does not match the Image Pixel attributes"}
 	}
 	return out, nil
 }
 
-func nativePixelDataLength(geometry dicom.PixelGeometry) uint64 {
-	return uint64(geometry.FrameLength()) * uint64(max(geometry.NumberOfFrames, 1))
+func nativePixelDataLength(geometry dicom.PixelGeometry) int64 {
+	return int64(geometry.FrameLength()) * int64(max(geometry.NumberOfFrames, 1))
 }
 
 type storageContext struct {
