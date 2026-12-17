@@ -42,9 +42,10 @@ legacy codebase (`legacy-main`) and are not continued here.
   Previously those files failed. The peer must accept the declared transfer syntax. If the Storage preset and
   dedicated presentation contexts together exceed 128 contexts, the batch exits with code `2` before opening an
   association. (#188)
-- `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer syntax and the
-  form of Pixel Data disagree. Encapsulated pixel data with no declared transfer syntax previously returned a
-  `*dicom.ValueError` from the encoder when the selected context used a non-encapsulated transfer syntax. (#188)
+- **Breaking:** `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer
+  syntax and the form of Pixel Data disagree. Encapsulated pixel data with no declared transfer syntax previously
+  went out when the selected context was encapsulated, and returned a `*dicom.ValueError` from the encoder when it
+  was not. Pass the transfer syntax of the data set with `dimse.WithStoreTransferSyntax`. (#188)
 - **Breaking:** `Association.Store` and the C-GET sub-operations of the server skip encapsulated presentation
   contexts when the declared transfer syntax is absent or non-encapsulated, including for data sets without Pixel
   Data. Previously each selected the first accepted context for the SOP Class. A send that used an encapsulated
