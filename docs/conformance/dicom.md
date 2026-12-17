@@ -338,8 +338,10 @@ without CGo.
 
 For the encapsulated transfer syntaxes in Tiers 2 and 3, propose a dedicated presentation context for the SOP Class
 and transfer syntax. When you declare that transfer syntax and the peer accepts it, DIMSE sends the encapsulated
-pixel data unchanged in that context. DIMSE requires an exact accepted match for encapsulated pixel data and never
-transcodes pixel data on send.
+pixel data unchanged in that context. When the peer accepts no exact match, DIMSE decompresses lossless pixel data and
+sends it in an accepted uncompressed context (PS3.5 section 10.1). DIMSE never decompresses lossy pixel data on send.
+The decompression needs a decoder for the transfer syntax: RLE Lossless is always available, and the Tier 3 decoders
+need the optional CGo build tags. Without a decoder, the send fails with a typed error.
 
 ### Tier 3 — compressed JPEG family: negotiated always, pixel codec optional via CGo
 

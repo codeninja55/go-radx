@@ -14,8 +14,9 @@ it, and COR-162 (compressed legs in the DIMSE interop tests) waits for it.
   the presentation context by SOP Class and transfer syntax.
 - The library can build a dedicated presentation context for each (SOP Class, compressed transfer syntax) pair, so
   that an accepted context guarantees that syntax.
-- A send fails with a typed error when the peer accepted no matching presentation context. The library does not
-  transcode. See `docs/adr/0001-no-silent-transcode-on-dimse-send.md`.
+- A send of lossy pixel data fails with a typed error when the peer accepted no matching presentation context. A send
+  of lossless pixel data then goes decompressed in an uncompressed context (PS3.5 10.1). See
+  `docs/adr/0001-no-silent-transcode-on-dimse-send.md` and `docs/adr/0002-decompress-lossless-on-dimse-send.md`.
 - **BREAKING** The error for "no accepted presentation context" gets its own kind. A send with no accepted context for
   the SOP Class returns that kind in place of the kind "not established".
 - A C-GET or C-MOVE handler can supply each instance together with its transfer syntax. The sub-operation C-STORE then

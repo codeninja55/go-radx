@@ -113,6 +113,15 @@
 - [x] 6.4 Create the three follow-up issues in Linear and name COR-160 in each: `radx scp` accepting compressed
   syntaxes, `radx get` proposing them, and a `StoreFile` wrapper. Verify: the pull request body lists the three keys.
 
+## 7. Conformance with PS3.5 10.1
+
+- [x] 7.1 Decompress lossless pixel data in `Store`, the Get SCP and the Move SCP when the peer accepted no exact
+  context, and report the transfer syntax in use. Verify: the scenarios of the requirement "Lossless pixel data is
+  decompressed when the peer accepted no exact context" pass.
+- [x] 7.2 Report the transfer syntax in each `radx store` result. Verify: the scenario "Peer accepts uncompressed
+  transfer syntaxes only, lossless file" passes.
+- [x] 7.3 Record the decision in ADR 0002 and update the reference documents and `CHANGELOG.md`.
+
 ## Workflow follow-up
 
 - Archive the change after the pull request merges.

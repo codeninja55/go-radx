@@ -34,17 +34,31 @@ change.
 - **WHEN** the operator stores only uncompressed files
 - **THEN** the association proposes the same presentation contexts as before this change
 
-### Requirement: radx store reports a refused transfer syntax per file and does not transcode
+### Requirement: radx store decompresses a lossless file for a peer that refuses its transfer syntax
 
-When the peer accepted no presentation context that matches a compressed file, `radx store` SHALL report that file as
-a failure, SHALL name the transfer syntax and `--transcode-to` in the message, and SHALL NOT decompress the file. The
+When the peer accepted no presentation context that matches a lossless compressed file, `radx store` SHALL send the
+file decompressed in an accepted uncompressed presentation context. Each per-file result SHALL name the transfer
+syntax in use for the send.
+
+#### Scenario: Peer accepts uncompressed transfer syntaxes only, lossless file
+
+- **WHEN** the operator stores an RLE Lossless file with no `--transcode-to`, and the peer accepts only uncompressed
+  transfer syntaxes
+- **THEN** the peer receives the file with native pixel data
+- **AND** the per-file result reports success and names the uncompressed transfer syntax
+
+### Requirement: radx store reports a refused transfer syntax per file and does not decompress lossy data
+
+When the peer accepted no presentation context that matches a lossy compressed file, `radx store` SHALL report that
+file as a failure, SHALL name the transfer syntax and `--transcode-to` in the message, and SHALL NOT decompress the
+file. A lossless file that the build cannot decompress SHALL fail with a message that names the cause. The
 other files of the batch SHALL follow the existing `--continue-on-error` rule.
 
 #### Scenario: Peer accepts uncompressed transfer syntaxes only
 
-- **WHEN** the operator stores a JPEG 2000 Lossless file with no `--transcode-to`, and the peer accepts only
+- **WHEN** the operator stores a JPEG Extended file with no `--transcode-to`, and the peer accepts only
   uncompressed transfer syntaxes
-- **THEN** the command reports the file as a failure whose message names JPEG 2000 Lossless and `--transcode-to`
+- **THEN** the command reports the file as a failure whose message names JPEG Extended and `--transcode-to`
 - **AND** the peer receives no C-STORE for that file
 - **AND** the command exits with the exit code of a network failure
 

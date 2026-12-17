@@ -115,18 +115,41 @@ in the top level data set (PS3.5 A.4).
 - **THEN** the library sends the data set in that context, encoded as Explicit VR Little Endian
 - **AND** the send returns no error
 
+### Requirement: Lossless pixel data is decompressed when the peer accepted no exact context
+
+When the declared transfer syntax is encapsulated and lossless, the data set holds pixel data, and the peer accepted
+no presentation context with that syntax, the send SHALL decompress a copy of the data set and SHALL send it in the
+first accepted uncompressed presentation context of the SOP Class (PS3.5 10.1). The send SHALL NOT change the
+caller's data set. The caller SHALL be able to learn the transfer syntax in use.
+
+#### Scenario: Peer accepted only an uncompressed context for RLE Lossless pixel data
+
+- **WHEN** the declared transfer syntax is RLE Lossless, the data set holds pixel data, and the peer accepted only an
+  Explicit VR Little Endian context for the SOP Class
+- **THEN** the peer receives the data set in that context with native pixel data
+- **AND** the pixel values equal the decoded pixel values of the source
+- **AND** the caller's data set still holds the encapsulated pixel data
+- **AND** the option for the sent transfer syntax reports Explicit VR Little Endian
+
+#### Scenario: The pixel data cannot be decompressed
+
+- **WHEN** the build has no decoder for the declared lossless transfer syntax, or the decoded frames do not match
+  the Image Pixel attributes
+- **THEN** the send returns an association error of the kind "no accepted presentation context" that holds the cause
+- **AND** no PDU leaves
+
 ### Requirement: No accepted presentation context is a typed error and nothing is sent
 
 When no accepted presentation context satisfies the selection rule, the send SHALL return an association error of the
 kind "no accepted presentation context". The error SHALL name the SOP Class and the transfer syntax that the send
-needed. The library SHALL send no PDU for that C-STORE, and it SHALL NOT transcode the data set.
+needed. The library SHALL send no PDU for that C-STORE, and it SHALL NOT decompress lossy pixel data.
 
-#### Scenario: Peer accepted only uncompressed contexts for compressed pixel data
+#### Scenario: Peer accepted only uncompressed contexts for lossy pixel data
 
-- **WHEN** the declared transfer syntax is JPEG 2000 Lossless, the data set holds pixel data, and the peer accepted only
+- **WHEN** the declared transfer syntax is JPEG Extended, the data set holds pixel data, and the peer accepted only
   uncompressed presentation contexts for the SOP Class
 - **THEN** the send returns an association error of the kind "no accepted presentation context"
-- **AND** the error names the SOP Class and JPEG 2000 Lossless
+- **AND** the error names the SOP Class and JPEG Extended
 - **AND** the peer receives no PDU for that C-STORE
 - **AND** the association stays usable for the next operation
 
@@ -206,13 +229,13 @@ handler that supplies a data set only SHALL keep working, and its instances have
 ### Requirement: A sub-operation with no matching presentation context fails and the retrieve continues
 
 When a C-GET or C-MOVE sub-operation has no accepted presentation context that satisfies the selection rule, the
-library SHALL count that sub-operation as failed, SHALL NOT transcode the instance, and SHALL continue with the next
-matched instance.
+library SHALL count that sub-operation as failed and SHALL continue with the next matched instance. The selection
+rule includes the decompression of lossless pixel data. The library SHALL NOT decompress lossy pixel data.
 
 #### Scenario: C-GET requestor proposed uncompressed contexts only
 
-- **WHEN** a requestor proposed only uncompressed Storage contexts, and the handler supplies one JPEG 2000 Lossless
-  instance and then one uncompressed instance
+- **WHEN** a requestor proposed only uncompressed Storage contexts, and the handler supplies one instance that the
+  library cannot decompress and then one uncompressed instance
 - **THEN** the requestor receives no C-STORE for the first instance
 - **AND** the requestor receives the second instance
 - **AND** the final C-GET response reports one failed and one completed sub-operation, with a Warning status

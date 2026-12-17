@@ -244,7 +244,8 @@ radx store <path>... [flags]
       --timeout=5m           Operation timeout                  [env: RADX_TIMEOUT]
       --max-pdu=16382        Maximum PDU length in bytes (cap 131072) [env: RADX_MAX_PDU]
       --workers=4            Concurrent worker associations (1-128)
-      --transcode-to=""      Decompress to this uncompressed transfer syntax before sending (default: send as stored)
+      --transcode-to=""      Decompress every file to this uncompressed transfer syntax before sending (default: send
+                             as stored; decompress lossless data only for a peer that refuses its transfer syntax)
       --continue-on-error    Keep processing after a failed object (final exit still non-zero)
 ```
 
@@ -255,8 +256,9 @@ in `human`, a progress bar on stderr and a final tally.
 Three behaviours diverge deliberately from the prototype. First, transcoding is **off by default and is an explicit
 opt-in**: objects are sent as stored, and `--transcode-to` names the target transfer syntax rather
 than the prototype's silent default-on transcode to JPEG 2000 (RADX-011) — medical-image fidelity is not altered
-without an explicit instruction. The store transport encodes each dataset in the negotiated uncompressed transfer
-syntax when a `--transcode-to` target is given, so the honourable targets are the four uncompressed syntaxes
+without an explicit instruction. The one exception keeps every pixel value: store decompresses lossless pixel data for
+a peer that refuses its transfer syntax, as PS3.5 section 10.1 requires. The store transport encodes each dataset in
+the negotiated uncompressed transfer syntax when a `--transcode-to` target is given, so the honourable targets are the four uncompressed syntaxes
 (decompress-before-send); an encapsulated or malformed `--transcode-to` target is a usage error, not a silent
 passthrough. Decoding the compressed source needs a codec for its transfer syntax: RLE is always built in, the JPEG
 families need the optional CGo codec tags
@@ -268,8 +270,16 @@ fragments; there is no rate-limit window that turns a valid large object into a 
 
 By default, store reads the header of every file before it opens an association. It proposes a dedicated presentation
 context for each encapsulated transfer syntax and SOP Class pair. The peer must accept the declared transfer syntax to
-receive encapsulated pixel data. If the peer refuses it, store reports a per-file failure that names the transfer syntax
-and `--transcode-to`. Uncompressed files use an accepted uncompressed presentation context.
+receive encapsulated pixel data. Uncompressed files use an accepted uncompressed presentation context.
+
+If the peer refuses the transfer syntax of a file, the result depends on that transfer syntax:
+
+- Lossless: store decompresses the pixel data and sends the file in an accepted uncompressed presentation context.
+- Lossy: store reports a per-file failure that names the transfer syntax and `--transcode-to`.
+
+Each per-file result has a `transfer_syntax` field with the transfer syntax in use for the send. Compare it with the
+transfer syntax of the file to find the files that store decompressed. If store cannot decompress a lossless file,
+for example because the build has no decoder for it, the per-file failure names the cause.
 
 A batch that needs more than 128 presentation contexts stops with exit code `2` before any send. Send fewer distinct
 compressed SOP Class and transfer syntax pairs in one batch, or pass `--transcode-to`.
@@ -773,8 +783,9 @@ Details this document committed that the PRD left open, for review:
   Single-result commands (`echo`, `convert`) emit one JSON object.
 - **Default output format.** `human` is the default; scripts opt into `json`/`csv`. The alternative — defaulting to a
   machine format — was rejected because the primary interactive user is a practitioner.
-- **`store --transcode-to` semantics.** Transcoding is off by default (matching `storescu`); `--transcode-to` takes an
-  explicit `TransferSyntax`. The prototype's boolean default-on `--transcode` is not carried forward.
+- **`store --transcode-to` semantics.** Transcoding is off by default, except the decompression of lossless pixel data
+  for a peer that refuses its transfer syntax (PS3.5 section 10.1); `--transcode-to` takes an explicit
+  `TransferSyntax`. The prototype's boolean default-on `--transcode` is not carried forward.
 - **Catalogue PHI gate.** Indexing cleartext PHI requires `--confirm-phi`; `--redact` hashes every direct identifier
   (patient name/ID, accession) so a redacted catalogue carries no cleartext PHI and needs no acknowledgement; the
   database is `0600`. The PRD requires the store be opt-in with a redacted mode but names no flags.

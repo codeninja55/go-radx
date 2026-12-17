@@ -45,7 +45,7 @@ log holds PHI". The minimum Go version is 1.26.4.
 - A transfer syntax field on `dicom.DataSet`.
 - A change to `DefaultTransferSyntaxes`, to `StorageContexts()`, or to the signatures of `GetHandler` and
   `MoveHandler`.
-- A fallback that transcodes inside the library.
+- A fallback that decompresses lossy pixel data, or that compresses pixel data, inside the library.
 - A preference order between compressed syntaxes. The library sends what the caller declared.
 
 ## Decisions
@@ -225,10 +225,29 @@ usage error before any association opens. Each worker passes `WithStoreTransferS
 `prepareForStore` no longer fails a compressed file when `--transcode-to` is empty.
 
 A "no accepted presentation context" error leaves the association intact, so the worker records the per-file failure
-and keeps the association. The message adds the hint to use `--transcode-to`.
+and keeps the association. The message adds the hint to use `--transcode-to`. That failure now covers lossy files
+and files that the library cannot decompress. Decision 9 covers lossless files.
 
 Alternative considered: no scan, and a new association whenever a worker meets a new pair. Rejected. It costs
 associations on the PACS, and the number of associations then depends on file order.
+
+### 9. Lossless pixel data is decompressed when the peer refuses its transfer syntax
+
+PS3.5 10.1 requires a sender to convert a data set to the Default Transfer Syntax, unless the pixel data is lossy or
+is too long. ADR 0002 records the decision to conform. One unexported function, `prepareStorage`, wraps the selection
+function of decision 2. The requestor `Store` and the Get SCP call it, and the Move SCP reaches it through `Store`.
+
+When the selection finds no context, the declared syntax is encapsulated and lossless, and the data set holds pixel
+data, the function selects the first uncompressed context of the SOP Class. It decodes the frames before any PDU
+leaves and sends a copy of the data set. The copy shares every element value with the source except Pixel Data and
+the Image Pixel attributes that `dicom.File.SetPixelData` reconciles.
+
+The function returns the "no accepted presentation context" error, with the cause in `Err`, when the build has no
+decoder, when the decompressed length exceeds a 32-bit length, or when the decoded frames do not fill the Image Pixel
+attributes. The last check exists because a 1-bit image stored as one RLE byte for each pixel decodes to eight times
+the described length.
+
+`WithStoreSentTransferSyntax` reports the syntax in use, and `radx store` writes it in each per-file result.
 
 ## Risks / Trade-offs
 
@@ -245,7 +264,8 @@ associations on the PACS, and the number of associations then depends on file or
 - [The ticket's claim about today's failure is wrong] → Task 1.1 is a characterisation test that runs before any
   production change. Decision 1 states what changes if a PDU leaves.
 - [A requestor proposes one context with a compressed and an uncompressed syntax, and our acceptor picks the
-  uncompressed one] → The C-GET sub-operation then fails for a compressed instance. This is correct under the ADR, and
+  uncompressed one] → The C-GET sub-operation then decompresses a lossless instance and fails for a lossy one. This is
+  correct under the two ADRs, and
   decision 7 documents the server configuration that avoids it.
 - [A compressed file with a SOP Class outside the preset now stores, while the same file uncompressed does not] →
   Accepted. The preset is unchanged by this change, and the reference documents state the difference.

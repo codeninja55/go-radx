@@ -738,7 +738,31 @@ If you omit the option or pass an empty syntax, the data set has no declared tra
 | Uncompressed or absent syntax | First uncompressed context |
 | Encapsulated syntax without Pixel Data (7FE0,0010) | First uncompressed context |
 
-`Store` preserves compressed pixel data and never transcodes it.
+When the peer accepted an exact match, `Store` sends compressed pixel data unchanged.
+
+When the peer accepted no exact match, the result depends on the declared transfer syntax (PS3.5 section 10.1):
+
+| Declared transfer syntax | Result |
+| --- | --- |
+| Lossless | `Store` sends a decompressed copy in the first uncompressed context. Your data set is unchanged. |
+| Lossy | `Store` returns the error for no accepted presentation context. It never decompresses lossy pixel data. |
+
+Use `WithStoreSentTransferSyntax` to learn the transfer syntax of the presentation context in use:
+
+```go
+var sent dicom.TransferSyntax
+status, err := assoc.Store(ctx, file.DataSet,
+	dimse.WithStoreTransferSyntax(file.Meta.TransferSyntaxUID),
+	dimse.WithStoreSentTransferSyntax(&sent),
+)
+```
+
+Decompression needs a decoder for the declared transfer syntax. RLE Lossless is always available. The JPEG, JPEG-LS
+and JPEG 2000 decoders need the optional CGo build tags. `Store` returns the error for no accepted presentation
+context, with the cause in `Err`, in three cases: the build has no decoder, the decompressed pixel data is too long
+for a 32-bit length, or the decoded frames do not match the Image Pixel attributes.
+The C-GET and C-MOVE sub-operations of the server follow the same rule.
+
 An unrecognised declared transfer syntax returns a `*ValidationError`.
 You also get this error if the declared transfer syntax and pixel data disagree.
 Encapsulated pixel data without a declared transfer syntax returns the same error type.
@@ -748,8 +772,8 @@ before sending any data.
 This kind also covers a missing context for the SOP Class.
 `SOPClassUID` identifies the required SOP Class when its UID is valid.
 `TransferSyntax` holds the encapsulated declared transfer syntax when Pixel Data is present.
-It is empty when any uncompressed syntax was acceptable. You can retry with a matching context or transcode explicitly
-before sending.
+It is empty when any uncompressed syntax was acceptable. `Err` holds the cause when decompression failed.
+You can retry with a matching context or transcode explicitly before sending.
 
 ### C-FIND, C-GET, C-MOVE — the streaming query contract
 

@@ -1,8 +1,11 @@
 ---
-status: accepted
+status: superseded in part by ADR 0002
 ---
 
 # A DIMSE send never transcodes silently
+
+[ADR 0002](0002-decompress-lossless-on-dimse-send.md) supersedes this decision for lossless pixel data. This
+decision still holds for lossy pixel data.
 
 A DataSet has no transfer syntax of its own, and one accepted presentation context carries exactly one transfer
 syntax. When the library sends compressed pixel data over C-STORE, including a C-GET or C-MOVE sub-operation, the
