@@ -336,6 +336,22 @@ func TestPrepareStorageNeverDecompressesALossySyntax(t *testing.T) {
 	}
 }
 
+// The decompression replaces the Pixel Data of the data set only. Encapsulated Pixel Data in a
+// sequence item, such as an icon image, cannot go in an uncompressed transfer syntax.
+func TestDecompressForStorageRefusesNestedEncapsulatedPixelData(t *testing.T) {
+	ds := rleRGBDataSet(t, 3, 3)
+	icon := dicom.NewDataSet()
+	pixelData, _ := rleRGBDataSet(t, 3, 3).Get(dicom.TagPixelData)
+	icon.Set(pixelData)
+	ds.Set(dicom.Element{
+		Tag: dicom.TagIconImageSequence, VR: dicom.VRSQ, Value: dicom.NewSequenceValue(dicom.NewSequence(icon)),
+	})
+	_, err := decompressForStorage(t.Context(), ds, dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	if _, ok := errors.AsType[*ValidationError](err); !ok {
+		t.Errorf("error = %v, want *ValidationError", err)
+	}
+}
+
 func TestSubByteFramesPackContinuously(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

@@ -292,6 +292,9 @@ func decompressForStorage(
 	if _, ok := nativePixelDataLength(pixels.Geometry); !ok {
 		return nil, &ValidationError{Detail: "decompressed pixel data is too long for an uncompressed transfer syntax"}
 	}
+	if hasNestedEncapsulatedPixelData(ds) {
+		return nil, &ValidationError{Detail: "encapsulated pixel data in a sequence item cannot be decompressed"}
+	}
 	if !framesEndOnByteBoundary(pixels.Geometry) {
 		return nil, &ValidationError{Detail: "frames of sub-byte samples that end inside a byte cannot be decompressed"}
 	}
@@ -350,6 +353,30 @@ func checkDecodedFrames(ctx context.Context, pixels *dicom.PixelData) error {
 		return mismatch
 	}
 	return nil
+}
+
+// hasNestedEncapsulatedPixelData reports whether a sequence item of ds, at any depth, holds
+// encapsulated Pixel Data, for example in an Icon Image Sequence. The decompression replaces the
+// Pixel Data of ds only, and an uncompressed transfer syntax cannot carry the nested fragments.
+func hasNestedEncapsulatedPixelData(ds *dicom.DataSet) bool {
+	for element := range ds.All() {
+		sequence, ok := ds.GetSequence(element.Tag)
+		if !ok {
+			continue
+		}
+		for item := range sequence.Items() {
+			if item.DataSet == nil {
+				continue
+			}
+			if pixelData, ok := item.DataSet.Get(dicom.TagPixelData); ok && dicom.IsEncapsulatedValue(pixelData.Value) {
+				return true
+			}
+			if hasNestedEncapsulatedPixelData(item.DataSet) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // framesEndOnByteBoundary reports whether joined frames are valid native Pixel Data. Native frames
