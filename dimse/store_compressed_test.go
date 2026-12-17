@@ -445,4 +445,17 @@ func TestStoreDeclaredCompressedWithoutPixelData(t *testing.T) {
 			}
 		})
 	}
+	t.Run("only exact syntax accepted", func(t *testing.T) {
+		supported := []PresentationContext{NewPresentationContext(1, sopClass, declared)}
+		assoc, count := associateToStoreServer(t, supported, proposed, &storeOnlyHandler{status: StatusStoreSuccess})
+		_, err := assoc.Store(t.Context(), ds, WithStoreTransferSyntax(declared))
+		assocErr, ok := errors.AsType[*AssociationError](err)
+		if !ok || assocErr.Kind != AssociationNoAcceptedContext || assocErr.TransferSyntax != "" {
+			t.Errorf("Store error = %v, want AssociationNoAcceptedContext with no transfer syntax", err)
+		}
+		releaseStoreAssociation(t, assoc)
+		if got := count.Load(); got != 0 {
+			t.Errorf("server received %d P-DATA-TF PDUs, want 0", got)
+		}
+	})
 }
