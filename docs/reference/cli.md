@@ -281,7 +281,8 @@ If the peer refuses the transfer syntax of a file, the result depends on that tr
 Each per-file result has a `transfer_syntax` field with the transfer syntax in use for the send. The human output
 names it in each line, for example `stored as Explicit VR Little Endian`. Compare it with the
 transfer syntax of the file to find the files that store decompressed. If store cannot decompress a lossless file,
-for example because the build has no decoder for it, the per-file failure names the cause.
+for example because the build has no decoder for it or its native pixel data is over 256 MiB, the per-file failure
+names the cause. Use `--transcode-to` for a file over that limit.
 
 A batch that needs more than 128 presentation contexts stops with exit code `2` before any send. Send fewer distinct
 compressed SOP Class and transfer syntax pairs in one batch, or pass `--transcode-to`.

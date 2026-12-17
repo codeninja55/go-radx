@@ -31,6 +31,11 @@ legacy codebase (`legacy-main`) and are not continued here.
   Failure, Warning or Cancel status when at least one sub-operation failed (PS3.4 C.4.2.1.4.2 and C.4.3.1.3.2). (#188)
 - `dimse.RetrieveCounter` is an optional interface of a C-GET or C-MOVE handler. When a handler supplies the number
   of matches, each Pending response carries Number of Remaining Sub-operations (PS3.4 C.4.2.1.6 and C.4.3.1.5). (#188)
+- `dicom.DecompressPixelData` decodes encapsulated pixel data once into native pixel data. It fails with
+  `dicom.ErrDecodedFrameMismatch` unless the frames match the Image Pixel attributes, checks a context before each
+  frame, and returns a `*dicom.LimitExceededError` before it decodes pixel data over a byte limit. (#188)
+- `dimse.WithMaxDecompressedPixelData` sets the largest native pixel data of one instance that a send decompresses
+  (default 256 MiB). (#188)
 - `dicom.TransferSyntax.IsRecognised` reports whether the data set reader and writer support a transfer syntax,
   independently of pixel codec availability. (#188)
 - `radx store` scans file headers up to Pixel Data before opening associations when you omit `--transcode-to`.
@@ -50,9 +55,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   an accepted uncompressed context (PS3.5 10.1). Previously the send failed. The caller's data set is unchanged.
   `dimse.WithStoreSentTransferSyntax` and the `transfer_syntax` field of each `radx store` result report the transfer
   syntax in use. Lossy pixel data still fails. The fallback uses a little-endian context only. A missing decoder,
-  decoded frames that do not match the Image Pixel attributes, or encapsulated Pixel Data in a sequence item fails
-  with the cause in `AssociationError.Err`. The human output of `radx store` names the transfer syntax in each line. ADR
-  0002 records the decision. (#188)
+  pixel data over the limit of `dimse.WithMaxDecompressedPixelData`, decoded frames that do not match the Image Pixel
+  attributes, or encapsulated Pixel Data in a sequence item fails with the cause in `AssociationError.Err`. The human
+  output of `radx store` names the transfer syntax in each line. ADR 0002 records the decision. (#188)
 - **Breaking:** `Association.Store` returns `dimse.AssociationNoAcceptedContext` where it returned
   `dimse.AssociationNotEstablished` when no accepted presentation context matched. Update callers that test the
   error kind for this case. (#188)

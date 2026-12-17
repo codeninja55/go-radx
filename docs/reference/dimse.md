@@ -764,10 +764,14 @@ and JPEG 2000 decoders need the optional CGo build tags. `Store` returns the err
 context, with the cause in `Err`, in these cases:
 
 - The build has no decoder for the transfer syntax.
-- The decompressed pixel data is too long for a 32-bit length.
+- The Image Pixel attributes describe more native pixel data than the limit of the AE, or more than a 32-bit length
+  holds. The limit is 256 MiB for one instance. Set it with `WithMaxDecompressedPixelData`.
 - The count of decoded frames, or the length of one decoded frame, does not match the Image Pixel attributes.
 - The data set holds several frames of 1-bit samples, and a frame ends inside a byte.
 - A sequence item of the data set holds encapsulated Pixel Data, for example in an Icon Image Sequence.
+
+`Store` decodes each frame once and holds the decompressed instance in memory. It checks the limit before it decodes,
+and it checks the context before each frame, so a cancel stops the decompression between frames.
 
 `Store` does not use an Explicit VR Big Endian context for decompressed pixel data, because the decoders give
 little-endian samples. When the peer accepted only that context, `Store` returns the error with an empty `Err`,

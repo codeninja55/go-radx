@@ -138,6 +138,19 @@ caller's data set. The caller SHALL be able to learn the transfer syntax in use.
 - **THEN** the send returns an association error of the kind "no accepted presentation context" that holds the cause
 - **AND** no PDU leaves
 
+#### Scenario: The decompressed pixel data is over the limit
+
+- **WHEN** the Image Pixel attributes describe more native pixel data than the limit of the sending AE
+- **THEN** the send returns an association error of the kind "no accepted presentation context" that holds the
+  limit error
+- **AND** no frame is decoded and no PDU leaves
+
+#### Scenario: The context ends during the decompression
+
+- **WHEN** the context of the send ends after a frame is decoded
+- **THEN** no further frame is decoded and the send returns the context error
+- **AND** no PDU leaves
+
 #### Scenario: Peer accepted only an Explicit VR Big Endian context
 
 - **WHEN** the declared transfer syntax is lossless and the peer accepted only an Explicit VR Big Endian context for

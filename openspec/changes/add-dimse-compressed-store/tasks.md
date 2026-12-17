@@ -123,6 +123,10 @@
 - [x] 7.3 Record the decision in ADR 0002 and update the reference documents and `CHANGELOG.md`.
 - [x] 7.4 Refuse to decompress a data set with encapsulated Pixel Data in a sequence item, and name the transfer
   syntax in the human output of `radx store`. Verify: the scenario "The pixel data cannot be decompressed" passes.
+- [x] 7.5 Decompress in one pass that a context stops between frames, with a limit on the native pixel data of one
+  instance. Verify: the scenarios "The decompressed pixel data is over the limit" and "The context ends during the
+  decompression" pass.
+- [x] 7.6 Run the DIMSE tests in the CI job that builds the JPEG, JPEG-LS and JPEG 2000 decoders.
 
 ## 8. Retrieve responses
 
@@ -136,6 +140,8 @@
   `TestRetrieveStatusPastTheSixteenBitCounts` passes.
 - [x] 8.5 Count before the Move SCP starts the matches, and read a C-CANCEL-RQ during the count of a C-GET. Verify:
   the tests `TestServeMoveCountsBeforeItStartsTheMatches` and `TestServeGetCancelDuringCountAnswersCancel` pass.
+- [x] 8.6 Prefer a queued C-CANCEL-RQ over a ready match in the Move SCP. Verify: the test
+  `TestNextMoveEventPrefersAQueuedCancel` passes.
 
 ## Workflow follow-up
 

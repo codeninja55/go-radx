@@ -342,6 +342,8 @@ pixel data unchanged in that context. When the peer accepts no exact match, DIMS
 sends it in an accepted uncompressed context (PS3.5 section 10.1). DIMSE never decompresses lossy pixel data on send.
 The decompression needs a decoder for the transfer syntax: RLE Lossless is always available, and the Tier 3 decoders
 need the optional CGo build tags. Without a decoder, the send fails with a typed error.
+The AE limits the native pixel data of one decompressed instance (256 MiB by default); a send over the limit fails
+with a typed error.
 
 ### Tier 3 — compressed JPEG family: negotiated always, pixel codec optional via CGo
 

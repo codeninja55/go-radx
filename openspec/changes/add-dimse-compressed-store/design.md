@@ -266,6 +266,12 @@ attributes. It checks the count of frames and the length of each frame, because 
 the expected total. It selects a little-endian context only, because the decoders give little-endian samples. The last
 check exists because a 1-bit image stored as one RLE byte for each pixel decodes to eight times the described length.
 
+The decompression is one pass in `dicom.DecompressPixelData`. It decodes each frame once, compares it with the
+Image Pixel attributes, and checks the context before each frame. Before it decodes, it compares the described native
+length with a limit of the AE (`WithMaxDecompressedPixelData`, 256 MiB for one instance by default), because a
+small compressed instance can describe a large frame. `dicom.Transcode` stays tolerant of a frame length that
+differs from the attributes, for a conversion that a user requests.
+
 `WithStoreSentTransferSyntax` reports the syntax in use, and `radx store` writes it in each per-file result.
 
 ## Risks / Trade-offs
