@@ -421,3 +421,80 @@ func TestMoveDestinationBoundsDialsForCompressedInstances(t *testing.T) {
 		t.Errorf("destination dialled %d times, want 2", opens)
 	}
 }
+
+// refusingDestination opens an association only for a proposal that accept allows. It answers a
+// refused proposal with a permanent A-ASSOCIATE-RJ, and it counts the dials.
+type refusingDestination struct {
+	t      *testing.T
+	accept func(contexts []PresentationContext) bool
+	result uint8
+	dials  int
+}
+
+func (r *refusingDestination) open(_ context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
+	r.dials++
+	if !r.accept(contexts) {
+		return nil, &AssociationError{Kind: AssociationRejected, Result: r.result, Source: 1, Reason: 1}
+	}
+	return &openProbe{}, nil
+}
+
+type openProbe struct{ moveStorageAssociation }
+
+func (*openProbe) Release(context.Context) error { return nil }
+
+func proposes(contexts []PresentationContext, pair StorageSyntax) bool {
+	return slices.ContainsFunc(contexts, func(pc PresentationContext) bool {
+		return pc.AbstractSyntax == pair.SOPClass && len(pc.TransferSyntaxes) == 1 &&
+			pc.TransferSyntaxes[0] == pair.TransferSyntax
+	})
+}
+
+// A destination that refuses the preset alone, and accepts a proposal with a compressed pair, gets
+// that proposal for a later instance.
+func TestMoveDestinationProposesANewPairAfterARefusedPreset(t *testing.T) {
+	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.2", TransferSyntax: dicom.JPEG2000Lossless}
+	dest := &refusingDestination{t: t, result: 1, accept: func(c []PresentationContext) bool { return proposes(c, pair) }}
+	d := moveDestination{open: dest.open}
+	if _, err := d.association(t.Context(), StorageSyntax{}, false); err == nil {
+		t.Fatal("the preset alone opened, want the refusal")
+	}
+	// A second native instance must not dial the refused proposal again.
+	if _, err := d.association(t.Context(), StorageSyntax{}, false); err == nil || dest.dials != 1 {
+		t.Fatalf("second native instance: error = %v after %d dials, want the refusal after one dial", err, dest.dials)
+	}
+	if _, err := d.association(t.Context(), pair, true); err != nil || dest.dials != 2 {
+		t.Fatalf("compressed instance: error = %v after %d dials, want an association after two dials", err, dest.dials)
+	}
+}
+
+// A pair that the destination refused for good is not proposed for each later instance.
+func TestMoveDestinationDoesNotProposeARefusedPairAgain(t *testing.T) {
+	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.2", TransferSyntax: dicom.JPEG2000Lossless}
+	dest := &refusingDestination{t: t, result: 1, accept: func(c []PresentationContext) bool { return !proposes(c, pair) }}
+	d := moveDestination{open: dest.open}
+	for range 5 {
+		// The association with the known pairs carries the instance; Store decides what it sends.
+		if _, err := d.association(t.Context(), pair, true); err != nil {
+			t.Fatalf("association for an instance of the refused pair: %v", err)
+		}
+	}
+	if dest.dials != 2 {
+		t.Errorf("dials = %d, want one with the pair and one with the known pairs", dest.dials)
+	}
+}
+
+// A transient rejection says nothing about the proposal, so the bound on dials stays.
+func TestMoveDestinationBoundsDialsAfterATransientRejection(t *testing.T) {
+	pair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.2", TransferSyntax: dicom.JPEG2000Lossless}
+	dest := &refusingDestination{t: t, result: 2, accept: func([]PresentationContext) bool { return false }}
+	d := moveDestination{open: dest.open}
+	for range 5 {
+		if _, err := d.association(t.Context(), pair, true); err == nil {
+			t.Fatal("association opened, want the rejection")
+		}
+	}
+	if dest.dials != 2 {
+		t.Errorf("dials = %d, want two", dest.dials)
+	}
+}
