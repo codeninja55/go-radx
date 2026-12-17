@@ -282,18 +282,11 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	defer matches.stop()
 
 	for {
-		// Block on the next match from the handler OR an inbound C-CANCEL-RQ. A handler that blocks
-		// awaiting more matches must not wedge the SCP: the cancel watch runs in parallel, so a
-		// C-CANCEL stops the retrieve promptly (PS3.7 §9.3.2.3).
-		select {
-		case <-ctx.Done():
-			// The parent context ended (Server.Shutdown) while the drain was waiting between events.
-			// Neither helper is guaranteed to send in that case, so without this arm the select would
-			// block forever (DIMSE-014 cooperative shutdown applied to the C-MOVE drain). Returning
-			// promptly lets the deferred teardown stop both helpers and release the destination
-			// association.
-			return ctx.Err()
-		case res := <-watcher.result:
+		match, res, err := nextMoveEvent(ctx, watcher, matches)
+		if err != nil {
+			return err
+		}
+		if res != nil {
 			if res.err != nil {
 				return res.err
 			}
@@ -302,98 +295,124 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			cancel()
 			matches.stop()
 			return sendFinal(StatusMoveCancel)
-		case match := <-matches.ch:
-			if match.panicked != nil {
-				panic(match.panicked)
+		}
+		if match.panicked != nil {
+			panic(match.panicked)
+		}
+		if !match.ok {
+			// All matches exhausted: send the terminal C-MOVE-RSP carrying the final counts. The
+			// status is faithful — Success only when nothing failed, the all-failed 0xC000 when
+			// every sub-operation failed, otherwise the 0xB000 partial-failure Warning (PRD §9.2
+			// fail-closed). Stop the cancel watcher's blocking read FIRST so the PDU the SCU sends
+			// next (an A-RELEASE-RQ or its next request) is not consumed by the watcher and lost
+			// from the main dispatch loop.
+			watcher.stop()
+			return sendFinal(moveTerminalStatus(&progress))
+		}
+		// A non-Pending yield signals the handler's matches are done. A handler-level FAILURE
+		// (e.g. out-of-resources resolving the matches) propagates as the terminal status — the
+		// handler could not produce the instances. A handler-level Success/Warning is NOT
+		// forwarded verbatim: the handler does not know the sub-operation store outcomes, so the
+		// runtime computes the real terminal from the accumulated counts (a partial store failure
+		// must surface as 0xB000, never be laundered into the handler's Success — PRD §9.2). Stop
+		// the watcher before sending so the SCU's next PDU reaches the main dispatch loop.
+		if !match.status.IsPending() {
+			watcher.stop()
+			if match.status.IsFailure() {
+				return sendFinal(match.status)
 			}
-			if !match.ok {
-				// All matches exhausted: send the terminal C-MOVE-RSP carrying the final counts. The
-				// status is faithful — Success only when nothing failed, the all-failed 0xC000 when
-				// every sub-operation failed, otherwise the 0xB000 partial-failure Warning (PRD §9.2
-				// fail-closed). Stop the cancel watcher's blocking read FIRST so the PDU the SCU sends
-				// next (an A-RELEASE-RQ or its next request) is not consumed by the watcher and lost
-				// from the main dispatch loop.
-				watcher.stop()
-				return sendFinal(moveTerminalStatus(&progress))
-			}
-			// A non-Pending yield signals the handler's matches are done. A handler-level FAILURE
-			// (e.g. out-of-resources resolving the matches) propagates as the terminal status — the
-			// handler could not produce the instances. A handler-level Success/Warning is NOT
-			// forwarded verbatim: the handler does not know the sub-operation store outcomes, so the
-			// runtime computes the real terminal from the accumulated counts (a partial store failure
-			// must surface as 0xB000, never be laundered into the handler's Success — PRD §9.2). Stop
-			// the watcher before sending so the SCU's next PDU reaches the main dispatch loop.
-			if !match.status.IsPending() {
-				watcher.stop()
-				if match.status.IsFailure() {
-					return sendFinal(match.status)
-				}
-				return sendFinal(moveTerminalStatus(&progress))
-			}
-			instance := match.identifier
-			if instance == nil || instance.DataSet == nil {
-				// A Pending match must carry an instance to store; a nil instance is a handler bug.
-				// Count it as a failed sub-operation rather than panicking (fail-closed).
-				progress.fail(nil)
-				if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending()); perr != nil {
-					return perr
-				}
-				continue
-			}
-
-			// C-STORE the matched instance to the destination as a sub-operation, with a distinct
-			// non-zero Message ID from the destination association's allocator (DIMSE-016),
-			// propagating the move originator: the AE Title that INVOKED the C-MOVE (the calling AE
-			// of the inbound C-MOVE association) and the original C-MOVE Message ID (PS3.7 §9.1.1;
-			// the originator is the request SCU, not this Move SCP, so destinations attribute the
-			// retrieve to the right AE). The store rides handlerCtx so the cancel watcher aborts an
-			// in-flight store the moment a C-CANCEL-RQ arrives.
-			subStatus, storeErr := destination.store(handlerCtx, instance, info.CallingAETitle, cmd.MessageID)
-
-			// Re-check the cancel watch BEFORE counting or sending the Pending: a C-CANCEL-RQ that
-			// arrived while the store was in flight queued its result and only THEN cancelled
-			// handlerCtx (the watcher's queue-then-cancel order), so a store the cancellation
-			// unblocked always finds the result already queued here — never miscounted as a
-			// destination failure — and the next message the SCU sees after its cancel is the
-			// terminal Cancel with the accumulated counts, never another Pending (PS3.4 C.4.2.2.3
-			// "as soon as possible").
-			canceled := false
-			select {
-			case res := <-watcher.result:
-				if res.err != nil {
-					return res.err
-				}
-				canceled = true
-			default:
-			}
-
-			switch {
-			case storeErr != nil && canceled && errors.Is(storeErr, context.Canceled):
-				// The store was interrupted by the C-CANCEL (it unwound from the context
-				// cancellation), not refused by the destination: it is neither completed nor a
-				// destination failure, so it is left out of the counts the terminal Cancel
-				// reports. A genuine wire fault that merely raced the cancel does not satisfy
-				// errors.Is(context.Canceled) and still counts as failed below.
-			case storeErr != nil:
-				// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
-				// break the destination association, but the retrieve can continue reporting progress.
-				progress.fail(instance.DataSet)
-			case subStatus.IsWarning():
-				progress.warn()
-			case subStatus.IsSuccess():
-				progress.complete()
-			default:
-				progress.fail(instance.DataSet)
-			}
-
-			if canceled {
-				matches.stop()
-				return sendFinal(StatusMoveCancel)
-			}
-
+			return sendFinal(moveTerminalStatus(&progress))
+		}
+		instance := match.identifier
+		if instance == nil || instance.DataSet == nil {
+			// A Pending match must carry an instance to store; a nil instance is a handler bug.
+			// Count it as a failed sub-operation rather than panicking (fail-closed).
+			progress.fail(nil)
 			if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending()); perr != nil {
 				return perr
 			}
+			continue
+		}
+
+		// C-STORE the matched instance to the destination as a sub-operation, with a distinct
+		// non-zero Message ID from the destination association's allocator (DIMSE-016),
+		// propagating the move originator: the AE Title that INVOKED the C-MOVE (the calling AE
+		// of the inbound C-MOVE association) and the original C-MOVE Message ID (PS3.7 §9.1.1;
+		// the originator is the request SCU, not this Move SCP, so destinations attribute the
+		// retrieve to the right AE). The store rides handlerCtx so the cancel watcher aborts an
+		// in-flight store the moment a C-CANCEL-RQ arrives.
+		subStatus, storeErr := destination.store(handlerCtx, instance, info.CallingAETitle, cmd.MessageID)
+
+		// Re-check the cancel watch BEFORE counting or sending the Pending: a C-CANCEL-RQ that
+		// arrived while the store was in flight queued its result and only THEN cancelled
+		// handlerCtx (the watcher's queue-then-cancel order), so a store the cancellation
+		// unblocked always finds the result already queued here — never miscounted as a
+		// destination failure — and the next message the SCU sees after its cancel is the
+		// terminal Cancel with the accumulated counts, never another Pending (PS3.4 C.4.2.2.3
+		// "as soon as possible").
+		canceled := false
+		select {
+		case res := <-watcher.result:
+			if res.err != nil {
+				return res.err
+			}
+			canceled = true
+		default:
+		}
+
+		switch {
+		case storeErr != nil && canceled && errors.Is(storeErr, context.Canceled):
+			// The store was interrupted by the C-CANCEL (it unwound from the context
+			// cancellation), not refused by the destination: it is neither completed nor a
+			// destination failure, so it is left out of the counts the terminal Cancel
+			// reports. A genuine wire fault that merely raced the cancel does not satisfy
+			// errors.Is(context.Canceled) and still counts as failed below.
+		case storeErr != nil:
+			// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
+			// break the destination association, but the retrieve can continue reporting progress.
+			progress.fail(instance.DataSet)
+		case subStatus.IsWarning():
+			progress.warn()
+		case subStatus.IsSuccess():
+			progress.complete()
+		default:
+			progress.fail(instance.DataSet)
+		}
+
+		if canceled {
+			matches.stop()
+			return sendFinal(StatusMoveCancel)
+		}
+
+		if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending()); perr != nil {
+			return perr
+		}
+	}
+}
+
+// nextMoveEvent waits for the next match of the handler or an inbound C-CANCEL-RQ, and prefers the
+// C-CANCEL-RQ when both are ready. A handler that
+// blocks awaiting more matches must not wedge the SCP: the cancel watch runs in parallel, so a
+// C-CANCEL stops the retrieve promptly (PS3.7 §9.3.2.3). It returns the context error when the parent
+// context ended (Server.Shutdown) while the drain was waiting between events: neither helper is
+// guaranteed to send in that case, so without that arm the wait would block forever (DIMSE-014
+// cooperative shutdown applied to the C-MOVE drain).
+func nextMoveEvent(
+	ctx context.Context, watcher *findCancelWatcher, matches *findMatchPump[*dicom.File],
+) (findMatch[*dicom.File], *findCancelResult, error) {
+	select {
+	case <-ctx.Done():
+		return findMatch[*dicom.File]{}, nil, ctx.Err()
+	case res := <-watcher.result:
+		return findMatch[*dicom.File]{}, &res, nil
+	case match := <-matches.ch:
+		// A select takes any ready case. A C-CANCEL-RQ that is queued by now comes first, so that
+		// no sub-operation starts and no other final status follows the cancel.
+		select {
+		case res := <-watcher.result:
+			return findMatch[*dicom.File]{}, &res, nil
+		default:
+			return match, nil, nil
 		}
 	}
 }

@@ -418,3 +418,29 @@ func TestServeGetCancelDuringCountAnswersCancel(t *testing.T) {
 		t.Errorf("final status = %#04x, want 0xFE00 Cancel", rsp.Status)
 	}
 }
+
+// A C-CANCEL-RQ that is queued when a match is ready must win, for an instance, for the end of the
+// matches and for a final status of the handler.
+func TestNextMoveEventPrefersAQueuedCancel(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		match findMatch[*dicom.File]
+	}{
+		{"instance", findMatch[*dicom.File]{status: StatusMovePending, identifier: &dicom.File{}, ok: true}},
+		{"end of matches", findMatch[*dicom.File]{}},
+		{"final status of the handler", findMatch[*dicom.File]{status: StatusMoveSuccess, ok: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 200 {
+				watcher := &findCancelWatcher{result: make(chan findCancelResult, 1)}
+				watcher.result <- findCancelResult{}
+				matches := &findMatchPump[*dicom.File]{ch: make(chan findMatch[*dicom.File], 1)}
+				matches.ch <- tt.match
+				_, res, err := nextMoveEvent(t.Context(), watcher, matches)
+				if err != nil || res == nil {
+					t.Fatalf("event = a match with error %v, want the queued cancel", err)
+				}
+			}
+		})
+	}
+}
