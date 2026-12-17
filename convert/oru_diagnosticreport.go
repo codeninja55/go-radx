@@ -400,7 +400,11 @@ func decodeOBXText(obx hl7v2.OBX, enc hl7v2.EncodingCharacters, report *Report) 
 		if len(obx.Value) != 0 {
 			decoded, _ := hl7v2.Unescape(obx.Value[0], enc)
 			if !utf8.ValidString(decoded) {
-				report.dropped("OBX-5 ObservationValue", "the decoded text is not valid UTF-8; valueString was not set")
+				if utf8.ValidString(obx.Value[0]) {
+					report.dropped("OBX-5 ObservationValue", "the decoded text is not valid UTF-8; original escaped text was preserved")
+					return obx
+				}
+				report.dropped("OBX-5 ObservationValue", "the original and decoded text are not valid UTF-8; valueString was not set")
 				decoded = ""
 			}
 			if decoded != obx.Value[0] {

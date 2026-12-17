@@ -7,10 +7,13 @@ import (
 
 	"github.com/codeninja55/go-radx/fhir/r5"
 	"github.com/codeninja55/go-radx/hl7v2"
+	"golang.org/x/text/encoding/charmap"
 )
 
 func TestORUInvalidUTF8TextIsReported(t *testing.T) {
-	msg := parseReverseORU(t, reverseORUHeader+reverseORURequest+`OBX|1|ST|1^Narrative^L||text\XFF\`+"||||||F\r")
+	msg, err := hl7v2.Parse([]byte(reverseORUHeader+reverseORURequest+
+		"OBX|1|ST|1^Narrative^L||caf\xe9"+`\XFF\`+"||||||F\r"), hl7v2.WithCharset(charmap.ISO8859_1))
+	mustConvertORU(t, err)
 	for _, release := range []string{"r4", "r5"} {
 		t.Run(release, func(t *testing.T) {
 			var observation any
@@ -26,8 +29,12 @@ func TestORUInvalidUTF8TextIsReported(t *testing.T) {
 			}
 			body, err := json.Marshal(observation)
 			mustConvertORU(t, err)
-			if strings.Contains(string(body), `"valueString"`) {
-				t.Errorf("invalid UTF-8 produced a FHIR value: %s", body)
+			var fields struct {
+				ValueString string `json:"valueString"`
+			}
+			mustConvertORU(t, json.Unmarshal(body, &fields))
+			if got, want := fields.ValueString, `café\XFF\`; got != want {
+				t.Errorf("valueString = %q, want %q", got, want)
 			}
 			if len(report.Dropped) != 1 || report.Dropped[0].Source != "OBX-5 ObservationValue" {
 				t.Errorf("want one loss for OBX-5, got %+v", report.Dropped)
