@@ -304,6 +304,17 @@ func TestDecompressForStorageStopsWhenCanceled(t *testing.T) {
 	}
 }
 
+func TestDecompressForStorageChecksTheContextFirst(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// A data set without Pixel Data fails in the first step of the decompression, so only a check
+	// that runs before that step returns the context error.
+	_, err := decompressForStorage(ctx, dicom.NewDataSet(), dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
 func TestSubByteFramesPackContinuously(t *testing.T) {
 	for _, tt := range []struct {
 		name     string

@@ -282,6 +282,9 @@ const maxNativePixelDataLength = 0xFFFFFFFE
 func decompressForStorage(
 	ctx context.Context, ds *dicom.DataSet, source, target dicom.TransferSyntax,
 ) (*dicom.DataSet, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	pixels, err := dicom.NewPixelData(ds, source)
 	if err != nil {
 		return nil, err
