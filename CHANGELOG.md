@@ -10,7 +10,13 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+### Added
+
+- `convert.DiagnosticReportToORUR4` and `convert.DiagnosticReportToORUR5` build HL7 v2 ORU^R01 messages from FHIR reports and related resources. ([#190](https://github.com/codeninja55/go-radx/pull/190))
+
 ### Changed
+
+- ORU conversion decodes OBX hex text and reports undecodable escapes. BIG-5 and GB 18030-2000 require `hl7v2.WithCharset`. ORM conversion preserves placer and filler roles in `Identifier.type`. ([#190](https://github.com/codeninja55/go-radx/pull/190))
 
 - The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding
   agents: a Claude Code skill, hooks and a status line, the MCP server entries, and a section in `AGENTS.md`. The
