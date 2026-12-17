@@ -16,6 +16,16 @@ func (h dataSetGetAdapter) CountRetrieve(
 	return countRetrieve(ctx, h.GetHandler, query, level, info)
 }
 
+// countsRetrieve reports whether the handler of a C-GET supplies a count.
+func countsRetrieve(h GetFileHandler) bool {
+	if adapter, ok := h.(dataSetGetAdapter); ok {
+		_, ok = adapter.GetHandler.(RetrieveCounter)
+		return ok
+	}
+	_, ok := h.(RetrieveCounter)
+	return ok
+}
+
 func (h dataSetGetAdapter) GetFile(
 	ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo,
 ) iter.Seq2[Status, *dicom.File] {
@@ -87,9 +97,22 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 	store := &getSubOperationStore{acc: acc, limits: limits, originator: info.CallingAETitle, getMessageID: cmd.MessageID}
 
 	var progress retrieveProgress
-	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
 	sendFinal := func(status Status) error {
-		return sendRetrieveResponse(ctx, acc, CommandCGetRSP, cmd, pcID, status, progress.counts(), progress.failedIdentifier(status))
+		return sendRetrieveResponse(
+			ctx, acc, CommandCGetRSP, cmd, pcID, status, progress.counts(), progress.failedIdentifier(status))
+	}
+	if countsRetrieve(h) {
+		// No sub-operation is in flight during the count, so the only valid inbound message is a
+		// C-CANCEL-RQ. A watcher reads it for the time of the count, and ends before the first
+		// sub-operation reads its C-STORE-RSP.
+		watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), acc.Machine(), limits, cmd.MessageID, cancel)
+		progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
+		if res, ok := watcher.stopAndTake(); ok {
+			if res.err != nil {
+				return res.err
+			}
+			return sendFinal(StatusGetCancel)
+		}
 	}
 
 	for status, file := range h.GetFile(handlerCtx, query, level, info) {

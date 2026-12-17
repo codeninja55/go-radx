@@ -142,6 +142,7 @@ type findCancelResult struct {
 // dangling goroutine outlives the operation (PRD §9.4).
 type findCancelWatcher struct {
 	result   chan findCancelResult
+	done     chan struct{}
 	cancel   context.CancelFunc
 	stopOnce sync.Once
 }
@@ -161,9 +162,11 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 	ctx, cancel := context.WithCancel(parent) // #nosec G118 -- cancel is stored on the watcher and invoked via stopOnce in stop()
 	w := &findCancelWatcher{
 		result: make(chan findCancelResult, 1),
+		done:   make(chan struct{}),
 		cancel: cancel,
 	}
 	go func() {
+		defer close(w.done)
 		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
 		if err != nil {
 			// A context cancellation is the normal end-of-query teardown, not a fault: exit silently.
@@ -196,6 +199,20 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 // stop cancels the watcher's blocking read and is idempotent. Calling it on query teardown unblocks
 // the goroutine so it exits promptly.
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
+
+// stopAndTake stops the watcher, waits for its read to end, and returns the result that the read
+// queued, if any. A caller that reads the association next uses it, so that no inbound message is
+// still with the watcher.
+func (w *findCancelWatcher) stopAndTake() (findCancelResult, bool) {
+	w.stop()
+	<-w.done
+	select {
+	case res := <-w.result:
+		return res, true
+	default:
+		return findCancelResult{}, false
+	}
+}
 
 // findMatch is one yield pulled from a handler's iterator: a status, its identifier or file (Pending
 // only), and ok=false once the iterator is exhausted. panicked is non-nil when the iterator panicked;

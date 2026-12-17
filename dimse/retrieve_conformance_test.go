@@ -354,3 +354,67 @@ func TestServeMoveCountsBeforeItStartsTheMatches(t *testing.T) {
 			out.remaining, out.unknown, out.terminal)
 	}
 }
+
+type countBlockingGetHandler struct {
+	*gettingHandler
+	entered chan struct{}
+}
+
+func (h countBlockingGetHandler) CountRetrieve(ctx context.Context, _ *dicom.DataSet, _ QueryLevel, _ OpInfo) (int, bool) {
+	close(h.entered)
+	select {
+	case <-ctx.Done():
+	case <-time.After(500 * time.Millisecond):
+	}
+	return 0, false
+}
+
+// A C-GET has no sub-operation in flight during the count, so nothing read a C-CANCEL-RQ then. A
+// retrieve without matches answered Success after the cancel.
+func TestServeGetCancelDuringCountAnswersCancel(t *testing.T) {
+	handler := countBlockingGetHandler{&gettingHandler{}, make(chan struct{})}
+	assoc, ctx, cancel := dialGetServerSCU(t, startGetServer(t, handler))
+	defer cancel()
+	t.Cleanup(func() { _ = assoc.Abort(context.Background()) })
+
+	pcID, ts, ok := assoc.contextForQuery(studyRootGetSOPClass)
+	if !ok {
+		t.Fatal("no accepted Study Root GET presentation context")
+	}
+	conn := assoc.requestor.Conn()
+	m := assoc.requestor.Machine()
+	identifier := dicom.NewDataSet()
+	identifier.SetString(dicom.TagQueryRetrieveLevel, QueryLevelStudy.String())
+	const msgID = uint16(7)
+	rq := CommandSet{
+		CommandField:        CommandCGetRQ,
+		MessageID:           msgID,
+		AffectedSOPClassUID: dicom.UID(studyRootGetSOPClass),
+		HasPriority:         true,
+		Priority:            PriorityMedium,
+		CommandDataSetType:  CommandDataSetPresent,
+	}
+	if err := sendMessage(ctx, conn, m, pcID, rq, identifier, ts, assoc.sendCap()); err != nil {
+		t.Fatalf("send C-GET-RQ: error type = %T", err)
+	}
+	select {
+	case <-handler.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler never started the count")
+	}
+	cancelRQ := CommandSet{
+		CommandField:              CommandCCancelRQ,
+		MessageIDBeingRespondedTo: msgID,
+		CommandDataSetType:        CommandDataSetNotPresent,
+	}
+	if err := sendCommand(ctx, conn, m, pcID, cancelRQ); err != nil {
+		t.Fatalf("send C-CANCEL-RQ: error type = %T", err)
+	}
+	rsp, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(ts))
+	if err != nil {
+		t.Fatalf("read C-GET-RSP: error type = %T", err)
+	}
+	if rsp.CommandField != CommandCGetRSP || rsp.Status != StatusGetCancel.Code {
+		t.Errorf("final status = %#04x, want 0xFE00 Cancel", rsp.Status)
+	}
+}
