@@ -1,0 +1,132 @@
+package dicom
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+)
+
+// hookCodec decodes as RLE Lossless under a private transfer syntax and reports each decode.
+type hookCodec struct {
+	onDecode func(frame int) []byte
+	calls    int
+}
+
+const hookTransferSyntax TransferSyntax = "1.2.826.0.1.3680043.10.1561.1"
+
+func (c *hookCodec) TransferSyntax() TransferSyntax { return hookTransferSyntax }
+func (c *hookCodec) CanEncode() bool                { return false }
+func (c *hookCodec) Encode([]byte, PixelGeometry) ([]byte, error) {
+	return nil, newEncodeUnsupported(hookTransferSyntax)
+}
+
+func (c *hookCodec) Decode(frame []byte, geom PixelGeometry) ([]byte, error) {
+	c.calls++
+	if replaced := c.onDecode(c.calls); replaced != nil {
+		return replaced, nil
+	}
+	return rleCodec{}.Decode(frame, geom)
+}
+
+// hookedPixelData compresses two native frames with RLE and routes their decode through codec.
+func hookedPixelData(t *testing.T, codec *hookCodec) *PixelData {
+	t.Helper()
+	compressed, err := Transcode(twoFrameNativePixelData(t), RLELossless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed.Geometry.TransferSyntax = hookTransferSyntax
+	RegisterCodec(codec)
+	t.Cleanup(func() { delete(defaultCodecs.byTS, hookTransferSyntax) })
+	return compressed
+}
+
+func TestDecompressPixelDataMatchesTranscode(t *testing.T) {
+	native := twoFrameNativePixelData(t)
+	compressed, err := Transcode(native, RLELossless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := Transcode(compressed, ExplicitVRLittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecompressPixelData(t.Context(), compressed, ExplicitVRLittleEndian, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Geometry != want.Geometry || !bytes.Equal(got.native, want.native) || got.frameLen != want.frameLen {
+		t.Error("decompressed pixel data differs from the result of Transcode")
+	}
+}
+
+func TestDecompressPixelDataDecodesEachFrameOnce(t *testing.T) {
+	codec := &hookCodec{onDecode: func(int) []byte { return nil }}
+	if _, err := DecompressPixelData(t.Context(), hookedPixelData(t, codec), ExplicitVRLittleEndian, 0); err != nil {
+		t.Fatal(err)
+	}
+	if codec.calls != 2 {
+		t.Errorf("decode calls = %d, want one for each of the two frames", codec.calls)
+	}
+}
+
+func TestDecompressPixelDataStopsBetweenFrames(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	codec := &hookCodec{onDecode: func(int) []byte { cancel(); return nil }}
+	_, err := DecompressPixelData(ctx, hookedPixelData(t, codec), ExplicitVRLittleEndian, 0)
+	if !errors.Is(err, context.Canceled) || codec.calls != 1 {
+		t.Errorf("error = %v after %d decode calls, want context.Canceled after one", err, codec.calls)
+	}
+}
+
+func TestDecompressPixelDataChecksEachFrame(t *testing.T) {
+	frameLength := twoFrameNativePixelData(t).Geometry.FrameLength()
+	for _, tt := range []struct {
+		name   string
+		second int
+	}{
+		{"second frame too long", frameLength + 1},
+		{"second frame too short", frameLength - 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := &hookCodec{onDecode: func(frame int) []byte {
+				if frame == 2 {
+					return make([]byte, tt.second)
+				}
+				return nil
+			}}
+			_, err := DecompressPixelData(t.Context(), hookedPixelData(t, codec), ExplicitVRLittleEndian, 0)
+			if !errors.Is(err, ErrDecodedFrameMismatch) {
+				t.Errorf("error = %v, want ErrDecodedFrameMismatch", err)
+			}
+		})
+	}
+}
+
+func TestDecompressPixelDataLimit(t *testing.T) {
+	frameLength := int64(twoFrameNativePixelData(t).Geometry.FrameLength())
+	for _, tt := range []struct {
+		name  string
+		limit int64
+		fits  bool
+	}{
+		{"one frame is over the limit", frameLength - 1, false},
+		{"two frames are over the limit", 2*frameLength - 1, false},
+		{"two frames fit", 2 * frameLength, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			codec := &hookCodec{onDecode: func(int) []byte { return nil }}
+			_, err := DecompressPixelData(t.Context(), hookedPixelData(t, codec), ExplicitVRLittleEndian, tt.limit)
+			if tt.fits {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if _, ok := errors.AsType[*LimitExceededError](err); !ok || codec.calls != 0 {
+				t.Errorf("error = %v after %d decode calls, want *LimitExceededError before any decode", err, codec.calls)
+			}
+		})
+	}
+}
