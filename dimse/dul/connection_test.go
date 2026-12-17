@@ -398,3 +398,78 @@ func TestConnEncodeRoundTripsThroughBuffer(t *testing.T) {
 		t.Errorf("type = %v, want A-ABORT", got.Type())
 	}
 }
+
+// A read that a context ends inside a PDU must keep the bytes it took, so that the next read
+// returns that PDU. Losing them leaves the stream out of step.
+func TestConnReadResumesAPartlyReadPDU(t *testing.T) {
+	var encoded bytes.Buffer
+	want := &pdu.DataTF{Items: []pdu.PresentationDataValue{{PresentationContextID: 1, MessageControlHeader: 0x03, Data: []byte{1, 2, 3, 4}}}}
+	if err := pdu.WritePDU(&encoded, want); err != nil {
+		t.Fatal(err)
+	}
+	wire := encoded.Bytes()
+	for _, tt := range []struct {
+		name  string
+		split int
+	}{
+		{"inside the header", 3},
+		{"at the end of the header", 6},
+		{"inside the body", len(wire) - 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			t.Cleanup(func() { client.Close(); server.Close() })
+			sc := NewConn(server, 0)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			errc := make(chan error, 1)
+			go func() {
+				_, err := sc.ReadPDU(ctx)
+				errc <- err
+			}()
+			// A write on a pipe returns when the reader has taken the bytes.
+			if _, err := client.Write(wire[:tt.split]); err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			if err := <-errc; !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted read: error = %v, want context.Canceled", err)
+			}
+
+			go func() { _, _ = client.Write(wire[tt.split:]) }()
+			readCtx, cancelRead := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancelRead()
+			got, err := sc.ReadPDU(readCtx)
+			if err != nil {
+				t.Fatalf("resumed read: %v", err)
+			}
+			data, ok := got.(*pdu.DataTF)
+			if !ok || len(data.Items) != 1 || !bytes.Equal(data.Items[0].Data, []byte{1, 2, 3, 4}) {
+				t.Errorf("resumed read returned %T, want the P-DATA-TF that the peer sent", got)
+			}
+		})
+	}
+}
+
+// The transport closing inside a PDU is a truncation, also when an earlier read took the first bytes.
+func TestConnReadReportsTruncationAfterAPartlyReadPDU(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { client.Close(); server.Close() })
+	sc := NewConn(server, 0)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, err := sc.ReadPDU(ctx)
+		errc <- err
+	}()
+	if _, err := client.Write([]byte{0x04, 0x00, 0x00}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	<-errc
+	client.Close()
+	if _, err := sc.ReadPDU(context.Background()); err == nil || errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("read after a close inside a PDU: error = %v, want a truncation and not a clean EOF", err)
+	}
+}

@@ -1,12 +1,14 @@
 package dul
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -30,6 +32,9 @@ type Conn struct {
 
 	writeMu sync.Mutex
 	readMu  sync.Mutex
+	// partial holds the bytes of a PDU that a read took before its context ended. The next read
+	// continues from them. readMu guards it.
+	partial []byte
 }
 
 // NewConn wraps a net.Conn. artimTimeout configures the ARTIM timer; zero disables it.
@@ -84,11 +89,75 @@ func (c *Conn) ReadPDU(ctx context.Context) (pdu.PDU, error) {
 	stop := c.watchContext(ctx, c.nc.SetReadDeadline)
 	defer stop()
 
-	p, err := pdu.ReadPDU(c.nc)
+	p, err := c.readPDU()
 	if err != nil {
-		return nil, c.translateDeadline(ctx, err)
+		err = c.translateDeadline(ctx, err)
+		if ctxErr := ctx.Err(); ctxErr == nil || !errors.Is(err, ctxErr) {
+			// Only a read that its context ended can continue. After any other error the
+			// stream is not in step, and the association ends.
+			c.partial = nil
+		}
+		return nil, err
 	}
 	return p, nil
+}
+
+// HasPartialPDU reports whether an earlier read took the first bytes of a PDU and its context ended
+// before the PDU was complete. The peer has then started a PDU, and the next read continues it.
+func (c *Conn) HasPartialPDU() bool {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	return len(c.partial) > 0
+}
+
+// maxRetainedReadBuffer is the largest read buffer that a connection keeps between two PDUs.
+const maxRetainedReadBuffer = 64 << 10
+
+// readPDU reads one PDU into c.partial and decodes it. It keeps the bytes that it took when the
+// read ends early, so a caller whose context ended inside a PDU loses none of them. The buffer
+// grows as the bytes arrive, never from the declared length alone.
+func (c *Conn) readPDU() (pdu.PDU, error) {
+	if err := c.fill(pdu.HeaderLength); err != nil {
+		if len(c.partial) == 0 && errors.Is(err, io.EOF) {
+			return nil, io.EOF // clean EOF at a PDU boundary
+		}
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("pdu: read header: %w", io.ErrUnexpectedEOF)
+		}
+		return nil, err
+	}
+	_, length, err := pdu.ParseHeader([pdu.HeaderLength]byte(c.partial[:pdu.HeaderLength]))
+	if err != nil {
+		return nil, err
+	}
+	if err := c.fill(pdu.HeaderLength + int(length)); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("pdu: read body: %w", io.ErrUnexpectedEOF)
+		}
+		return nil, err
+	}
+	// The decoders copy what they keep, so the buffer is free for the next PDU.
+	p, err := pdu.ReadPDU(bytes.NewReader(c.partial))
+	if cap(c.partial) > maxRetainedReadBuffer {
+		c.partial = nil
+	} else {
+		c.partial = c.partial[:0]
+	}
+	return p, err
+}
+
+// fill reads from the transport until c.partial holds n bytes.
+func (c *Conn) fill(n int) error {
+	for len(c.partial) < n {
+		have := len(c.partial)
+		c.partial = slices.Grow(c.partial, min(n-have, maxRetainedReadBuffer))
+		read, err := c.nc.Read(c.partial[have:min(n, cap(c.partial))])
+		c.partial = c.partial[:have+read]
+		if err != nil && len(c.partial) < n {
+			return err
+		}
+	}
+	return nil
 }
 
 // DriveInbound reads one PDU on conn and advances the caller's state machine m by the event

@@ -65,17 +65,27 @@ func writeHeader(w io.Writer, pt PDUType, length uint32) error {
 	return nil
 }
 
+// HeaderLength is the length of the header of a PDU: the type, one reserved byte and the body length.
+const HeaderLength = 6
+
 // readHeader reads and validates a 6-byte PDU header, returning the type and the
 // declared body length. An unknown type is rejected; a short read surfaces as
 // io.ErrUnexpectedEOF (truncation is failure, PRD §9.2).
 func readHeader(r io.Reader) (PDUType, uint32, error) {
-	var h [6]byte
+	var h [HeaderLength]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		if err == io.EOF {
 			return 0, 0, err // clean EOF at a PDU boundary
 		}
 		return 0, 0, fmt.Errorf("pdu: read header: %w", err)
 	}
+	return ParseHeader(h)
+}
+
+// ParseHeader validates a PDU header and returns the type and the declared body length. It rejects
+// an unknown type and a length over MaxPDULength, so a caller that reads the body itself can refuse
+// a hostile header before it waits for that body.
+func ParseHeader(h [HeaderLength]byte) (PDUType, uint32, error) {
 	pt := PDUType(h[0])
 	if !pt.valid() {
 		return 0, 0, fmt.Errorf("pdu: unrecognised PDU type 0x%02X", h[0])
