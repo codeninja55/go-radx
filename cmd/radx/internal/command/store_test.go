@@ -338,8 +338,10 @@ func TestStoreHelp(t *testing.T) {
 	}
 	help := strings.Join(strings.Fields(stderr), " ")
 	for _, want := range []string{
-		"The --transcode-to option decompresses before sending.",
-		"Decompress to this uncompressed transfer syntax before sending (default: send as stored).",
+		"store decompresses lossless pixel data and sends it in an accepted uncompressed presentation context.",
+		"It never decompresses lossy pixel data without --transcode-to.",
+		"The --transcode-to option decompresses every file before sending.",
+		"decompress lossless data only for a peer that refuses its transfer syntax",
 	} {
 		if !strings.Contains(help, want) {
 			t.Errorf("store --help lacks %q", want)
@@ -497,15 +499,54 @@ func TestStoreCompressedCLI(t *testing.T) {
 		})
 	}
 
+	t.Run("AutomaticDecompress", func(t *testing.T) {
+		path := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.56")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, path)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success")
+		stores := peer.received()
+		if len(stores) != 1 || stores[0].syntax.IsEncapsulated() {
+			t.Fatal("peer did not receive one C-STORE in an uncompressed presentation context")
+		}
+		if pixel, ok := stores[0].dataSet.Get(dicom.TagPixelData); !ok || dicom.IsEncapsulatedValue(pixel.Value) {
+			t.Error("peer did not receive native pixel data")
+		}
+		if results[0].TransferSyntax != string(stores[0].syntax) {
+			t.Errorf("result transfer syntax = %q, want the syntax the peer received, %q",
+				results[0].TransferSyntax, stores[0].syntax)
+		}
+	})
+
+	t.Run("CodecUnavailable", func(t *testing.T) {
+		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		pixels, err := dicom.NewPixelData(file.DataSet, dicom.JPEG2000Lossless)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dicom.Transcode(pixels, dicom.ExplicitVRLittleEndian); !errors.Is(err, dicom.ErrCodecUnavailable) {
+			t.Skip("JPEG 2000 codec is available")
+		}
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, stderr, code := peer.run(t, path)
+		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure")
+		if !strings.Contains(results[0].Error, "codec unavailable") ||
+			strings.Contains(results[0].Error, "--transcode-to") {
+			t.Errorf("refusal message = %q, want the missing codec and no --transcode-to hint", results[0].Error)
+		}
+		if len(peer.received()) != 0 {
+			t.Error("peer received a C-STORE")
+		}
+	})
+
 	t.Run("Refused", func(t *testing.T) {
-		path, _ := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		path, _ := readStoreCLIFixture(t, "JPGExtended.dcm", dicom.JPEGExtended12Bit)
 		const nextUID = "1.2.3.4.5.52"
 		next := writeStorableDICOM(t, t.TempDir(), nextUID)
 		peer := startStoreCLIPeer(t, dimse.StorageContexts())
 		stdout, stderr, code := peer.run(t, "--continue-on-error", path, next)
 		results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure", "success")
-		wantError := ", transfer syntax " + string(dicom.JPEG2000Lossless) +
-			" (" + dicom.JPEG2000Lossless.Name() + "); pass --transcode-to to decompress before sending"
+		wantError := ", transfer syntax " + string(dicom.JPEGExtended12Bit) +
+			" (" + dicom.JPEGExtended12Bit.Name() + "); pass --transcode-to to decompress before sending"
 		if !strings.HasSuffix(results[0].Error, wantError) {
 			t.Errorf("refusal message = %q, want suffix %q", results[0].Error, wantError)
 		}
@@ -522,7 +563,7 @@ func TestStoreCompressedCLI(t *testing.T) {
 	})
 
 	t.Run("RefusedStopsBatch", func(t *testing.T) {
-		path, _ := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
+		path, _ := readStoreCLIFixture(t, "JPGExtended.dcm", dicom.JPEGExtended12Bit)
 		next := writeStorableDICOM(t, t.TempDir(), "1.2.3.4.5.52")
 		peer := startStoreCLIPeer(t, dimse.StorageContexts())
 		stdout, stderr, code := peer.run(t, path, next)

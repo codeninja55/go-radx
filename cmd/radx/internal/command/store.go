@@ -38,7 +38,7 @@ type StoreCmd struct {
 	MaxPDU    uint32        `name:"max-pdu" default:"${default_max_pdu}" env:"RADX_MAX_PDU" help:"Maximum PDU length in bytes (cap 131072)."`
 	Workers   int           `name:"workers" default:"4" help:"Concurrent worker associations (1-128)."`
 
-	TranscodeTo     string `name:"transcode-to" help:"Decompress to this uncompressed transfer syntax before sending (default: send as stored)."`
+	TranscodeTo     string `name:"transcode-to" help:"Decompress every file to this uncompressed transfer syntax before sending (default: send as stored; decompress lossless data only for a peer that refuses its transfer syntax)."`
 	ContinueOnError bool   `name:"continue-on-error" help:"Keep processing after a failed object (final exit still non-zero)."`
 
 	TLSFlags tlsFlags `embed:""`
@@ -53,8 +53,11 @@ type StoreCmd struct {
 func (*StoreCmd) Help() string {
 	return "By default, store proposes a dedicated presentation context for each encapsulated transfer syntax " +
 		"and SOP Class pair. The peer must accept the declared transfer syntax to receive encapsulated pixel data. " +
+		"When the peer refuses it, store decompresses lossless pixel data and sends it in an accepted uncompressed " +
+		"presentation context. It never decompresses lossy pixel data without --transcode-to. " +
+		"Each result names the transfer syntax in use. " +
 		"Uncompressed files use an accepted uncompressed presentation context. " +
-		"The --transcode-to option decompresses before sending."
+		"The --transcode-to option decompresses every file before sending."
 }
 
 // storeResult is the canonical per-object machine shape (one JSON Line per file). It names the
@@ -65,6 +68,9 @@ type storeResult struct {
 	SOPInstanceUID string `json:"sop_instance_uid,omitempty"`
 	Status         string `json:"status"`
 	DIMSEStatus    string `json:"dimse_status,omitempty"`
+	// TransferSyntax is the transfer syntax of the presentation context that carried the file. It
+	// differs from the file's transfer syntax when the pixel data was decompressed.
+	TransferSyntax string `json:"transfer_syntax,omitempty"`
 	Error          string `json:"error,omitempty"`
 }
 
@@ -98,7 +104,9 @@ func (c *StoreCmd) Run(rc *RunContext) error {
 		return &exitcode.UsageErr{Message: fmt.Sprintf("--workers %d out of range (1-128)", c.Workers)}
 	}
 	// Transcode-on-store is an explicit data-integrity operation (RADX-011: fidelity is
-	// never altered by a silent default). The store transport encodes each dataset in the
+	// never altered by a silent default). The one conversion without --transcode-to is the
+	// decompression of lossless pixel data for a peer that refuses its transfer syntax (PS3.5 10.1),
+	// which keeps every pixel value and is named in the per-file result. The store transport encodes each dataset in the
 	// negotiated uncompressed transfer syntax (dimse.DefaultTransferSyntaxes) when a
 	// --transcode-to target is given, so the
 	// honourable targets are the uncompressed syntaxes — decompress-before-send. An
@@ -350,12 +358,19 @@ func (c *StoreCmd) runWorker(
 		}
 
 		onSend(j.idx, generation)
-		status, serr := assoc.Store(ctx, f.DataSet, dimse.WithStoreTransferSyntax(f.Meta.TransferSyntaxUID))
+		var sent dicom.TransferSyntax
+		status, serr := assoc.Store(ctx, f.DataSet,
+			dimse.WithStoreTransferSyntax(f.Meta.TransferSyntaxUID), dimse.WithStoreSentTransferSyntax(&sent))
 		if serr != nil {
 			message := structuralError(serr)
 			assocErr, ok := errors.AsType[*dimse.AssociationError](serr)
 			noContext := ok && assocErr.Kind == dimse.AssociationNoAcceptedContext
-			if noContext && assocErr.TransferSyntax != "" {
+			switch {
+			case noContext && assocErr.Err != nil:
+				// Store tried to decompress lossless pixel data and failed, so --transcode-to fails too.
+				message = fmt.Sprintf("%s (%s); the pixel data cannot be decompressed: %s",
+					message, assocErr.TransferSyntax.Name(), structuralError(assocErr.Err))
+			case noContext && assocErr.TransferSyntax != "":
 				message = fmt.Sprintf("%s (%s); pass --transcode-to to decompress before sending",
 					message, assocErr.TransferSyntax.Name())
 			}
@@ -377,6 +392,7 @@ func (c *StoreCmd) runWorker(
 				SOPInstanceUID: sopInstance,
 				Status:         "failure",
 				DIMSEStatus:    status.String(),
+				TransferSyntax: string(sent),
 			}, &exitcode.StatusError{Status: status})
 			continue
 		}
@@ -385,6 +401,7 @@ func (c *StoreCmd) runWorker(
 			SOPInstanceUID: sopInstance,
 			Status:         "success",
 			DIMSEStatus:    status.String(),
+			TransferSyntax: string(sent),
 		}, nil)
 	}
 }
@@ -397,7 +414,8 @@ func (c *StoreCmd) runWorker(
 // object and an already-uncompressed object pass through unchanged, so nothing is silently
 // altered. Without a
 // target, a compressed pixel-bearing object passes through unchanged and Store sends it under
-// its declared transfer syntax and never silently decompresses it (RADX-011).
+// its declared transfer syntax. Store decompresses it only when it is lossless and the peer
+// accepted no presentation context with that syntax (PS3.5 10.1), and never silently (RADX-011).
 func prepareForStore(f *dicom.File, target dicom.TransferSyntax) error {
 	if target == "" || !f.Meta.TransferSyntaxUID.IsEncapsulated() {
 		return nil
