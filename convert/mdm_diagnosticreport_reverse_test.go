@@ -158,8 +158,12 @@ func TestMDMSubjectIdentity(t *testing.T) {
 	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
 	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
 	system, other := "urn:example:mrn", "P2"
+	dr.Subject = &r5.Reference{Identifier: &r5.Identifier{Value: &other}}
+	if _, report, err := DiagnosticReportToMDMR5(dr, patient, opts...); err != nil || len(report.Dropped) != 1 || report.Dropped[0].Source != "DiagnosticReport.subject.identifier.value" {
+		t.Fatalf("unscoped identifiers: %v %+v", err, report)
+	}
 	patient.Identifier[0].System = &system
-	dr.Subject = &r5.Reference{Identifier: &r5.Identifier{System: &system, Value: &other}}
+	dr.Subject.Identifier.System = &system
 	if msg, _, err := DiagnosticReportToMDMR5(dr, patient, opts...); msg != nil || !errors.Is(err, ErrMalformedSource) || strings.Contains(err.Error(), other) {
 		t.Fatalf("conflicting patient: %v", err)
 	}

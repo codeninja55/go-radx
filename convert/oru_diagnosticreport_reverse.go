@@ -328,18 +328,21 @@ func oruCode(src oruSource) hl7v2.CWE {
 func consumeORUSubject(src oruSource, pid hl7v2.PID) (conflict bool) {
 	subject := src.object("subject")
 	id := subject.object("identifier")
+	system, value := id.text("system"), id.text("value")
 	for _, cx := range pid.AllPatientIDs {
-		if id.text("system") != cx.AssigningAuthority.NamespaceID || id.text("value") == "" {
+		if system != cx.AssigningAuthority.NamespaceID || value == "" {
 			continue
 		}
-		conflict = id.text("value") != cx.ID
-		if !conflict {
-			id.remove("value", "system")
-			if subject.text("type") == patientReferenceType {
-				subject.remove("type")
-			}
-			break
+		if value != cx.ID {
+			conflict = system != ""
+			continue
 		}
+		conflict = false
+		id.remove("value", "system")
+		if subject.text("type") == patientReferenceType {
+			subject.remove("type")
+		}
+		break
 	}
 	id.reportRemaining()
 	subject.reportRemaining()
