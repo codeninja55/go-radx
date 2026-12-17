@@ -91,6 +91,7 @@ func DecompressPixelData(ctx context.Context, src *PixelData, target TransferSyn
 	var buf []byte
 	if maxBytes > 0 {
 		if total > maxBytes {
+			// #nosec G115 -- both values are positive here
 			return nil, &LimitExceededError{
 				Tag: TagPixelData, Limit: uint64(maxBytes), Actual: uint64(total), Kind: "decoded-pixel-data",
 			}
