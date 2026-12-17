@@ -142,6 +142,12 @@
   the tests `TestServeMoveCountsBeforeItStartsTheMatches` and `TestServeGetCancelDuringCountAnswersCancel` pass.
 - [x] 8.6 Prefer a queued C-CANCEL-RQ over a ready match in the Move SCP. Verify: the test
   `TestNextMoveEventPrefersAQueuedCancel` passes.
+- [x] 8.7 Keep the bytes of a PDU when a context ends its read, wait for the cancel reader before a final response,
+  and finish a C-CANCEL-RQ that is partly received. Verify: the tests `TestConnReadResumesAPartlyReadPDU`,
+  `TestServeGetCancelSplitAcrossTheEndOfTheCount` and `TestServeFindCancelSplitAcrossTheEndOfTheMatches` pass.
+- [x] 8.8 Remember a permanent rejection of the destination for its proposal only. Verify: the tests
+  `TestMoveDestinationProposesANewPairAfterARefusedPreset` and `TestMoveDestinationDoesNotProposeARefusedPairAgain`
+  pass.
 
 ## Workflow follow-up
 
