@@ -13,7 +13,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Added
 
 - `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])
-- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) keeps static releases and plans a full build with bundled codecs for Linux and macOS on amd64 and arm64. ([#189])
+- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) plans full-only releases with bundled codecs for Linux and macOS on amd64 and arm64, with Windows deferred. ([#189])
 
 ### Changed
 

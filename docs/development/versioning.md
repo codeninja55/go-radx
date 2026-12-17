@@ -149,7 +149,7 @@ These artifacts are produced only by the tag-triggered release pipeline. A `gore
 no-publish snapshot build run on every pull request, so the release configuration is exercised before
 a tag is ever pushed.
 
-The current release archives use the static build. The [radx codec packaging decision](radx-codec-packaging.md) describes the planned full build and how it will be distributed alongside the static archives.
+The current release archives use the static build. The [radx codec packaging decision](radx-codec-packaging.md) records the plan to replace them with full builds for Linux and macOS. There will be no Windows release archive until full Windows builds ship.
 
 ## See also
 

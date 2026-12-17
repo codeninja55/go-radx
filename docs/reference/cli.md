@@ -27,6 +27,52 @@ written to logs and an unprotected SQLite catalogue, and an all-interfaces SCP b
 exists to close one of those defects. Where this document must commit a detail the PRD left open, it makes a sensible
 choice and records it in the assumptions section.
 
+## Build radx locally
+
+Clone the repository and install a Go toolchain that meets the minimum in `cmd/radx/go.mod`. The commands below start at the root of the checkout.
+
+### Build with the full codec set
+
+Install a C and C++ toolchain and the libjpeg-turbo, CharLS, and OpenJPEG development libraries. These commands use the libraries installed on your machine. They do not reproduce the static linkage planned for the release archives.
+
+On macOS, install the Xcode Command Line Tools and use Homebrew:
+
+```bash
+brew install pkgconf jpeg-turbo charls openjpeg
+```
+
+On Debian or Ubuntu, use the development packages if your distribution provides compatible versions. In particular, the JPEG codec needs libjpeg-turbo 3.x and the HTJ2K decoder needs OpenJPEG 2.5 or later. The CharLS binding uses the 2.x API.
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential pkg-config libturbojpeg0-dev libcharls-dev libopenjp2-7-dev
+```
+
+If your distribution packages are too old or unavailable, build the same versions as the [CI codec job](https://github.com/codeninja55/go-radx/blob/main/.github/workflows/ci.yml#L425): OpenJPEG 2.5.4, libjpeg-turbo 3.1.4, and CharLS 2.4.3. Install CMake and NASM, then follow that job's source download, checksum verification, build, and installation steps. If `pkg-config` does not find the libraries, add the directories that contain their `.pc` files to `PKG_CONFIG_PATH`. For shared libraries, make sure the runtime linker can also find the libraries.
+
+Check the installed versions and build the CLI with all three codec tags:
+
+```bash
+pkg-config --modversion libturbojpeg charls libopenjp2
+cd cmd/radx
+GOWORK=off CGO_ENABLED=1 go build -tags 'dicom_libjpeg dicom_charls dicom_openjpeg' -o radx .
+./radx --version
+```
+
+The codec report should list JPEG, JPEG-LS, JPEG 2000, and HTJ2K, in addition to native and RLE Lossless transfer syntaxes. Check each line for encode support.
+
+### Build without cgo
+
+Use this build when you do not need the optional codecs. It does not require a C toolchain or any of the three codec libraries.
+
+```bash
+cd cmd/radx
+GOWORK=off CGO_ENABLED=0 go build -o radx .
+./radx --version
+```
+
+This build reports only the native and RLE Lossless codecs. It can read and preserve compressed datasets, but cannot decode JPEG, JPEG-LS, JPEG 2000, or HTJ2K pixels.
+
 ## Scope
 
 In scope for v1, carrying forward the preserved command set named in the PRD (`docs/prd/go-radx-prd.md` §8) and
@@ -113,7 +159,7 @@ Global flags (apply to every command):
 
 `radx --version` prints the build stamp and registered DICOM pixel codecs as text on stderr, even with `--format json`. Each codec line gives its transfer syntax name and UID, and whether it can decode and encode pixels. An omitted transfer syntax has no pixel codec in this build, but radx may still read and preserve its compressed DICOM data. See [DICOM codec support](../conformance/dicom.md#tier-3-compressed-jpeg-family-negotiated-always-pixel-codec-optional-via-cgo) for the optional codecs.
 
-The current static release archives include native and RLE Lossless pixel codecs only. See the [radx codec packaging decision](../development/radx-codec-packaging.md) for the planned full build and its initial targets.
+Current release archives include native and RLE Lossless pixel codecs only. The [radx codec packaging decision](../development/radx-codec-packaging.md) replaces those archives with full builds on Linux and macOS once the release pipeline changes.
 
 The contract has three rules, binding on every command:
 
