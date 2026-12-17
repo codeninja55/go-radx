@@ -70,7 +70,7 @@ func TestMoveFilePreservesCompressedPixelData(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			const syntax = dicom.JPEG2000Lossless
 			got := runMoveFiles(t, tt.handler, moveFixtureContexts(t, file, syntax),
-				StatusMoveSuccess, SubOperationCounts{Completed: 1}, 2)
+				StatusMoveSuccess, SubOperationCounts{Completed: 1}, 1)
 			if dual.dataSetCalls.Load() != 0 {
 				t.Error("dispatcher called Move on a handler that implements MoveFile")
 			}
@@ -283,7 +283,7 @@ func TestMoveFileSubOperations(t *testing.T) {
 	}{
 		{
 			name: "later instance needs another pair", handler: moveFileTestHandler{first, second, first},
-			supports: []dicom.TransferSyntax{j2k, jls}, wantSyntax: []dicom.TransferSyntax{j2k, jls, j2k}, opens: 3,
+			supports: []dicom.TransferSyntax{j2k, jls}, wantSyntax: []dicom.TransferSyntax{j2k, jls, j2k}, opens: 2,
 		},
 		{
 			name: "uncompressed legacy retrieve", handler: &movingFindHandler{instances: []*dicom.DataSet{native, native}},
@@ -291,12 +291,16 @@ func TestMoveFileSubOperations(t *testing.T) {
 		},
 		{
 			name: "compressed presentation context refused", handler: moveFileTestHandler{first, nativeFile},
-			wantSyntax: []dicom.TransferSyntax{explicit}, failed: 1, opens: 2,
+			wantSyntax: []dicom.TransferSyntax{explicit}, failed: 1, opens: 1,
 		},
 		{
 			name:       "lossless pixel data decompressed for a refused presentation context",
 			handler:    moveFileTestHandler{rle, nativeFile},
-			wantSyntax: []dicom.TransferSyntax{explicit, explicit}, opens: 2,
+			wantSyntax: []dicom.TransferSyntax{explicit, explicit}, opens: 1,
+		},
+		{
+			name: "native instance before a new pair", handler: moveFileTestHandler{nativeFile, first},
+			supports: []dicom.TransferSyntax{j2k}, wantSyntax: []dicom.TransferSyntax{explicit, j2k}, opens: 2,
 		},
 		{
 			name: "native pixel data with encapsulated declaration",
@@ -361,7 +365,9 @@ func TestMoveDestinationReopenACSETimeoutCountsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewServer(ae, QueryRetrieveContexts(), moveFileTestHandler{file},
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	native := &dicom.File{DataSet: nativeStoreDataSet(dicom.SOPClassUID(sop))}
+	srv := NewServer(ae, QueryRetrieveContexts(), moveFileTestHandler{native, file},
 		WithMoveDestinations(map[AETitle]string{moveFixtureDestination: destAddr}))
 	served := make(chan error, 1)
 	go func() { served <- srv.ListenAndServe(t.Context(), "127.0.0.1:0") }()
@@ -377,30 +383,31 @@ func TestMoveDestinationReopenACSETimeoutCountsFailure(t *testing.T) {
 		}
 	})
 
-	received := checkMoveFiles(t, srv.Addr().String(), trace, NewStatus(0xA702, ServiceClassMove),
-		SubOperationCounts{Failed: 1}, 1)
-	if len(received) != 0 || attempts.Load() != 2 {
-		t.Errorf("received = %d, negotiations = %d, want zero stores and two negotiations",
+	received := checkMoveFiles(t, srv.Addr().String(), trace, StatusMoveSubOpsCompleteWithFailures,
+		SubOperationCounts{Completed: 1, Failed: 1}, 1)
+	if len(received) != 1 || attempts.Load() != 2 {
+		t.Errorf("received = %d, negotiations = %d, want one store and two negotiations",
 			len(received), attempts.Load())
 	}
 }
 
-type blockingMoveFileTestHandler struct {
-	file *dicom.File
-}
+type blockingMoveFileTestHandler []*dicom.File
 
 func (h blockingMoveFileTestHandler) MoveFile(
 	ctx context.Context, _ *dicom.DataSet, _ QueryLevel, _ AETitle, _ OpInfo,
 ) iter.Seq2[Status, *dicom.File] {
 	return func(yield func(Status, *dicom.File) bool) {
-		if yield(StatusMovePending, h.file) {
-			<-ctx.Done()
+		for _, file := range h {
+			if !yield(StatusMovePending, file) {
+				return
+			}
 		}
+		<-ctx.Done()
 	}
 }
 
 func TestMoveCancelReleasesBothDestinationAssociations(t *testing.T) {
-	checkMoveCancel(t, nil, nil, 2, 1)
+	checkMoveCancel(t, nil, nil, 2, 2)
 }
 
 func TestMoveCancelDuringDestinationReopen(t *testing.T) {
@@ -414,7 +421,7 @@ func TestMoveCancelDuringDestinationReopen(t *testing.T) {
 			<-unblock
 		}
 	}
-	checkMoveCancel(t, beforeAccept, negotiating, 1, 0)
+	checkMoveCancel(t, beforeAccept, negotiating, 1, 1)
 }
 
 func checkMoveCancel(
@@ -424,7 +431,11 @@ func checkMoveCancel(
 	file := readStoreFixture(t, "liver_j2k.dcm")
 	contexts := moveFixtureContexts(t, file, dicom.JPEG2000Lossless)
 	destAddr, trace := startTracedMoveDestination(t, contexts, beforeAccept)
-	moveAddr := startMoveServer(t, blockingMoveFileTestHandler{file}, map[AETitle]string{
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	native := &dicom.File{DataSet: nativeStoreDataSet(dicom.SOPClassUID(sop))}
+	// The native instance opens the first destination association, and the compressed instance
+	// needs a second one.
+	moveAddr := startMoveServer(t, blockingMoveFileTestHandler{native, file}, map[AETitle]string{
 		moveFixtureDestination: destAddr,
 	})
 	assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
@@ -451,16 +462,18 @@ func checkMoveCancel(
 	if err := sendMessage(ctx, conn, machine, pcID, rq, query, ts, assoc.sendCap()); err != nil {
 		t.Fatal(err)
 	}
-	if negotiating == nil {
+	for completed := uint16(0); completed < wantCompleted; {
 		pending, _, _, err := receiveMessage(ctx, conn, machine, newMessageReassembler(ts))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if pending.CommandField != CommandCMoveRSP || pending.Status != StatusMovePending.Code ||
-			!pending.HasSubOpCounts || pending.CompletedSubOperations != wantCompleted {
-			t.Fatal("expected one completed sub-operation before sending C-CANCEL")
+			!pending.HasSubOpCounts || pending.CompletedSubOperations != completed+1 {
+			t.Fatal("expected one more completed sub-operation before sending C-CANCEL")
 		}
-	} else {
+		completed = pending.CompletedSubOperations
+	}
+	if negotiating != nil {
 		select {
 		case <-negotiating:
 		case <-ctx.Done():

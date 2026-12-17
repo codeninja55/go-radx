@@ -10,6 +10,12 @@ import (
 
 type dataSetGetAdapter struct{ GetHandler }
 
+func (h dataSetGetAdapter) CountRetrieve(
+	ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo,
+) (int, bool) {
+	return countRetrieve(ctx, h.GetHandler, query, level, info)
+}
+
 func (h dataSetGetAdapter) GetFile(
 	ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo,
 ) iter.Seq2[Status, *dicom.File] {
@@ -31,7 +37,7 @@ func (h dataSetGetAdapter) GetFile(
 // what distinguishes C-GET from C-MOVE: there is no separate destination AE, so the requestor must
 // have been granted the Storage SCP role at negotiation. It reports the running
 // Completed/Failed/Warning counts in one Pending C-GET-RSP per matched instance, then a terminal
-// C-GET-RSP: 0x0000 when all sub-operations succeeded, 0xA702 when every one failed, and 0xB000
+// C-GET-RSP: 0x0000 when all sub-operations succeeded, 0xC000 when every one failed, and 0xB000
 // (Warning) when some failed or warned (never laundered into Success, PRD §9.2).
 //
 // A sub-operation C-STORE that faults on the wire ends the retrieve with a terminal Failure (the
@@ -80,6 +86,12 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 
 	store := &getSubOperationStore{acc: acc, limits: limits, originator: info.CallingAETitle, getMessageID: cmd.MessageID}
 
+	var progress retrieveProgress
+	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
+	sendFinal := func(status Status, counts SubOperationCounts) error {
+		return sendRetrieveResponse(ctx, acc, CommandCGetRSP, cmd, pcID, status, counts, progress.failedIdentifier(status))
+	}
+
 	var counts SubOperationCounts
 	for status, file := range h.GetFile(handlerCtx, query, level, info) {
 		// Cooperative shutdown: if the dispatch context ended (Server.Shutdown) while the handler was
@@ -95,15 +107,15 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 		// store failure must surface as 0xB000, never be laundered into the handler's Success — PRD §9.2).
 		if !status.IsPending() {
 			if status.IsFailure() {
-				return sendGetResponse(ctx, acc, cmd, pcID, status, counts)
+				return sendFinal(status, counts)
 			}
-			return sendGetResponse(ctx, acc, cmd, pcID, getTerminalStatus(counts), counts)
+			return sendFinal(getTerminalStatus(counts), counts)
 		}
 		if file == nil || file.DataSet == nil {
 			// A Pending match must carry an instance to store; a nil instance is a handler bug. Count it
 			// as a failed sub-operation rather than panicking (fail-closed).
 			counts.Failed++
-			if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, counts); perr != nil {
+			if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending(counts)); perr != nil {
 				return perr
 			}
 			continue
@@ -119,7 +131,7 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 		// The requestor sent a C-CANCEL-GET-RQ in place of the C-STORE-RSP: stop the loop and report the
 		// terminal Cancel status with the counts accumulated so far, leaving the association clean.
 		if canceled {
-			return sendGetResponse(ctx, acc, cmd, pcID, StatusGetCancel, counts)
+			return sendFinal(StatusGetCancel, counts)
 		}
 		switch {
 		case subStatus.IsWarning():
@@ -128,9 +140,10 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 			counts.Completed++
 		default:
 			counts.Failed++
+			progress.fail(file.DataSet)
 		}
 
-		if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, counts); perr != nil {
+		if perr := sendGetResponse(ctx, acc, cmd, pcID, StatusGetPending, progress.pending(counts)); perr != nil {
 			return perr
 		}
 	}
@@ -143,9 +156,9 @@ func serveGetMessage(ctx context.Context, acc *acse.Acceptor, h GetFileHandler, 
 	}
 
 	// All matches exhausted: send the terminal C-GET-RSP carrying the final counts. The status is
-	// faithful — Success only when nothing failed or warned, the all-failed 0xA702 when every
+	// faithful — Success only when nothing failed or warned, the all-failed 0xC000 when every
 	// sub-operation failed, otherwise the 0xB000 partial-failure Warning (PRD §9.2 fail-closed).
-	return sendGetResponse(ctx, acc, cmd, pcID, getTerminalStatus(counts), counts)
+	return sendFinal(getTerminalStatus(counts), counts)
 }
 
 // getSubOperationStore C-STOREs C-GET sub-operation instances back to the requestor on the acceptor
@@ -283,9 +296,9 @@ func (s *getSubOperationStore) storageSCPRoleGranted(sopClass dicom.SOPClassUID)
 }
 
 // getTerminalStatus resolves the terminal C-GET-RSP status from the accumulated sub-operation counts
-// (parity with pynetdicom's QueryRetrieveGetServiceClass and moveTerminalStatus): a clean Success only
-// when every sub-operation completed without failure or warning, the 0xA702 "unable to perform
-// sub-operations" Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations
+// (parity with moveTerminalStatus): a clean Success only
+// when every sub-operation completed without failure or warning, the 0xC000 "Sub-operations Complete -
+// All yielding Failure" Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations
 // Complete — One or More Failures or Warnings" Warning when at least one sub-operation failed or
 // warned but not all failed (PS3.4 C.4.3.1.4 — a warning is not laundered into Success, PRD §9.2).
 func getTerminalStatus(counts SubOperationCounts) Status {
@@ -294,32 +307,14 @@ func getTerminalStatus(counts SubOperationCounts) Status {
 	}
 	attempted := counts.Completed + counts.Failed + counts.Warning
 	if counts.Failed == attempted {
-		return NewStatus(0xA702, ServiceClassGet)
+		return NewStatus(statusSubOperationsAllFailed, ServiceClassGet)
 	}
 	return StatusGetSubOpsCompleteWithFailures
 }
 
-// sendGetResponse writes one C-GET-RSP carrying the status and the running Completed/Failed/Warning
-// sub-operation counts (a C-GET-RSP never carries a dataset), echoing the request's Affected SOP Class
-// UID and Message ID into the Message ID Being Responded To. Both Pending and terminal responses carry
-// the tallies so the SCU can track progress. NumberOfRemainingSubOperations (0000,1020) is OMITTED:
-// the handler streams matches without a pre-count, so the SCP does not know the outstanding total, and
-// PS3.4 C.4.3.1.4 makes that element conditional (present only when known, absent on the terminal).
+// sendGetResponse writes one C-GET-RSP without a data set. See sendRetrieveResponse.
 func sendGetResponse(ctx context.Context, acc *acse.Acceptor, cmd CommandSet, pcID uint8, status Status, counts SubOperationCounts) error {
-	rsp := CommandSet{
-		CommandField:              CommandCGetRSP,
-		MessageIDBeingRespondedTo: cmd.MessageID,
-		AffectedSOPClassUID:       cmd.AffectedSOPClassUID,
-		HasStatus:                 true,
-		Status:                    status.Code,
-		CommandDataSetType:        CommandDataSetNotPresent,
-		HasSubOpCounts:            true,
-		OmitRemainingSubOp:        true,
-		CompletedSubOperations:    counts.Completed,
-		FailedSubOperations:       counts.Failed,
-		WarningSubOperations:      counts.Warning,
-	}
-	return sendCommand(ctx, acc.Conn(), acc.Machine(), pcID, rsp)
+	return sendRetrieveResponse(ctx, acc, CommandCGetRSP, cmd, pcID, status, counts, nil)
 }
 
 // refuseUnsupportedGet answers a C-GET-RQ that reached a handler with no Get capability: it writes a

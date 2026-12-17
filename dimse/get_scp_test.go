@@ -337,7 +337,7 @@ func TestValidateGetContext(t *testing.T) {
 }
 
 // TestGetTerminalStatus pins the C-GET terminal-status resolver: a clean Success only when nothing
-// failed or warned, the all-failed 0xA702, and the 0xB000 partial-failure Warning otherwise. It is
+// failed or warned, the all-failed 0xC000, and the 0xB000 partial-failure Warning otherwise. It is
 // the unit guard for the highest-consequence rule — a partial failure must never read as Success.
 func TestGetTerminalStatus(t *testing.T) {
 	tests := []struct {
@@ -349,7 +349,7 @@ func TestGetTerminalStatus(t *testing.T) {
 		{"all completed", SubOperationCounts{Completed: 3}, StatusCategorySuccess, 0x0000},
 		{"one failed", SubOperationCounts{Completed: 2, Failed: 1}, StatusCategoryWarning, 0xB000},
 		{"one warned", SubOperationCounts{Completed: 2, Warning: 1}, StatusCategoryWarning, 0xB000},
-		{"all failed", SubOperationCounts{Failed: 2}, StatusCategoryFailure, 0xA702},
+		{"all failed", SubOperationCounts{Failed: 2}, StatusCategoryFailure, 0xC000},
 		{"failed and warned, not all failed", SubOperationCounts{Failed: 1, Warning: 1}, StatusCategoryWarning, 0xB000},
 		{"nothing attempted", SubOperationCounts{}, StatusCategorySuccess, 0x0000},
 	}

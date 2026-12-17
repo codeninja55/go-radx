@@ -352,3 +352,22 @@ func TestMoveDestinationClosesTransportWhenReleaseTimesOut(t *testing.T) {
 		t.Fatalf("destination transport read after unanswered release = %v, want EOF", err)
 	}
 }
+
+func TestMoveDestinationDialsUnreachableDestinationOnce(t *testing.T) {
+	refused := errors.New("connection refused")
+	opens := 0
+	destination := moveDestination{
+		open: func(context.Context, []PresentationContext) (moveStorageAssociation, error) {
+			opens++
+			return nil, refused
+		},
+	}
+	for range 3 {
+		if _, err := destination.association(t.Context(), StorageSyntax{}, false); !errors.Is(err, refused) {
+			t.Fatalf("association error = %v, want the open error", err)
+		}
+	}
+	if opens != 1 {
+		t.Errorf("destination dialled %d times, want 1", opens)
+	}
+}

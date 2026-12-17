@@ -44,6 +44,10 @@ type moveDestination struct {
 	open        func(context.Context, []PresentationContext) (moveStorageAssociation, error)
 	acseTimeout time.Duration
 	pairs       []StorageSyntax
+	// opened records that one association opened. Until then, a failed open marks the destination
+	// unreachable, and the later instances fail without another dial.
+	opened      bool
+	unreachable error
 }
 
 func (d *moveDestination) store(
@@ -75,6 +79,9 @@ func (d *moveDestination) association(
 	if d.assoc != nil && !newPair {
 		return d.assoc, nil
 	}
+	if d.unreachable != nil {
+		return nil, d.unreachable
+	}
 	pairs := d.pairs
 	if newPair {
 		pairs = append(pairs, pair)
@@ -96,12 +103,16 @@ func (d *moveDestination) association(
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
+		if !d.opened {
+			d.unreachable = err
+		}
 		return nil, err
 	}
 	// A pair joins the known pairs only when its association opens. After a refused proposal, the
 	// next instance proposes the previous pairs, which the destination accepted.
 	d.pairs = pairs
 	d.assoc = assoc
+	d.opened = true
 	return assoc, nil
 }
 
@@ -129,6 +140,12 @@ func (d *moveDestination) release(parent context.Context) {
 
 type dataSetMoveAdapter struct{ MoveHandler }
 
+func (h dataSetMoveAdapter) CountRetrieve(
+	ctx context.Context, query *dicom.DataSet, level QueryLevel, info OpInfo,
+) (int, bool) {
+	return countRetrieve(ctx, h.MoveHandler, query, level, info)
+}
+
 func (h dataSetMoveAdapter) MoveFile(
 	ctx context.Context, query *dicom.DataSet, level QueryLevel, dest AETitle, info OpInfo,
 ) iter.Seq2[Status, *dicom.File] {
@@ -149,13 +166,13 @@ func (h dataSetMoveAdapter) MoveFile(
 // sub-operation — each with a distinct, non-zero Message ID read through the full receiveMessage
 // reassembly loop (DIMSE-016). It reports the running Remaining/Completed/Failed/Warning counts in
 // one Pending C-MOVE-RSP per matched instance, then a terminal C-MOVE-RSP: 0x0000 when all
-// sub-operations succeeded, 0xA702 when every one failed, and 0xB000 (Warning) when some failed
+// sub-operations succeeded, 0xC000 when every one failed, and 0xB000 (Warning) when some failed
 // (never laundered into Success, PRD §9.2). An unresolvable destination is answered with a single
 // terminal 0xA801 RSP before any match is requested.
 //
 // The outbound destination association is opened from this dispatch goroutine and released when
 // superseded or when the move ends (success, failure, or fault). It never dangles (PRD §9.4). Failure to open
-// the initial association is a terminal 0xA702, not a panic. The handler's context is derived from ctx, so Server.Shutdown
+// the association counts each instance as a failed sub-operation, not a panic. The handler's context is derived from ctx, so Server.Shutdown
 // (which cancels ctx) stops an in-flight move and the destination association is torn down.
 //
 // The dispatcher honours a C-CANCEL-RQ arriving on the inbound association mid-retrieve by cancelling
@@ -209,15 +226,11 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	info.MessageID = cmd.MessageID
 	info.SOPClassUID = model
 
-	// Open the SEPARATE outbound association to the destination AE, proposing the Storage contexts so
-	// the sub-operation C-STOREs negotiate a Storage presentation context. A failure to associate is
-	// 0xA702 "unable to perform sub-operations", not a panic (PRD §9.4).
-	destAssoc, err := move.ae.Associate(ctx, destAddr, dest, StorageContexts())
-	if err != nil {
-		return sendMoveResponse(ctx, acc, cmd, pcID, NewStatus(0xA702, ServiceClassMove), SubOperationCounts{})
-	}
+	// The SEPARATE outbound association to the destination AE opens for the first matched instance,
+	// proposing the Storage contexts so the sub-operation C-STOREs negotiate a Storage presentation
+	// context. A sub-operation that the SCP cannot initiate, because the association does not open,
+	// is a failed sub-operation (PS3.4 C.4.2.3.1), not a refusal of the whole retrieve.
 	destination := moveDestination{
-		assoc:       destAssoc,
 		acseTimeout: move.ae.config().acseTimeout,
 		open: func(ctx context.Context, contexts []PresentationContext) (moveStorageAssociation, error) {
 			return move.ae.Associate(ctx, destAddr, dest, contexts)
@@ -229,6 +242,12 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	// iterator.
 	handlerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	var progress retrieveProgress
+	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
+	sendFinal := func(status Status, counts SubOperationCounts) error {
+		return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, counts, progress.failedIdentifier(status))
+	}
 
 	instances := h.MoveFile(handlerCtx, query, level, dest, info)
 	matches := newFindMatchPump(handlerCtx, instances, sink, errorInfoFor(info))
@@ -266,20 +285,20 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			// and send the terminal Cancel RSP carrying the counts accumulated so far (PS3.4 C.4.2.3).
 			cancel()
 			matches.stop()
-			return sendMoveResponse(ctx, acc, cmd, pcID, StatusMoveCancel, counts)
+			return sendFinal(StatusMoveCancel, counts)
 		case match := <-matches.ch:
 			if match.panicked != nil {
 				panic(match.panicked)
 			}
 			if !match.ok {
 				// All matches exhausted: send the terminal C-MOVE-RSP carrying the final counts. The
-				// status is faithful — Success only when nothing failed, the all-failed 0xA702 when
+				// status is faithful — Success only when nothing failed, the all-failed 0xC000 when
 				// every sub-operation failed, otherwise the 0xB000 partial-failure Warning (PRD §9.2
 				// fail-closed). Stop the cancel watcher's blocking read FIRST so the PDU the SCU sends
 				// next (an A-RELEASE-RQ or its next request) is not consumed by the watcher and lost
 				// from the main dispatch loop.
 				watcher.stop()
-				return sendMoveResponse(ctx, acc, cmd, pcID, moveTerminalStatus(counts), counts)
+				return sendFinal(moveTerminalStatus(counts), counts)
 			}
 			// A non-Pending yield signals the handler's matches are done. A handler-level FAILURE
 			// (e.g. out-of-resources resolving the matches) propagates as the terminal status — the
@@ -291,16 +310,16 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			if !match.status.IsPending() {
 				watcher.stop()
 				if match.status.IsFailure() {
-					return sendMoveResponse(ctx, acc, cmd, pcID, match.status, counts)
+					return sendFinal(match.status, counts)
 				}
-				return sendMoveResponse(ctx, acc, cmd, pcID, moveTerminalStatus(counts), counts)
+				return sendFinal(moveTerminalStatus(counts), counts)
 			}
 			instance := match.identifier
 			if instance == nil || instance.DataSet == nil {
 				// A Pending match must carry an instance to store; a nil instance is a handler bug.
 				// Count it as a failed sub-operation rather than panicking (fail-closed).
 				counts.Failed++
-				if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, counts); perr != nil {
+				if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending(counts)); perr != nil {
 					return perr
 				}
 				continue
@@ -343,20 +362,22 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 				// A negotiation, validation, or wire error fails this sub-operation. A wire fault can
 				// break the destination association, but the retrieve can continue reporting progress.
 				counts.Failed++
+				progress.fail(instance.DataSet)
 			case subStatus.IsWarning():
 				counts.Warning++
 			case subStatus.IsSuccess():
 				counts.Completed++
 			default:
 				counts.Failed++
+				progress.fail(instance.DataSet)
 			}
 
 			if canceled {
 				matches.stop()
-				return sendMoveResponse(ctx, acc, cmd, pcID, StatusMoveCancel, counts)
+				return sendFinal(StatusMoveCancel, counts)
 			}
 
-			if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, counts); perr != nil {
+			if perr := sendMoveResponse(ctx, acc, cmd, pcID, StatusMovePending, progress.pending(counts)); perr != nil {
 				return perr
 			}
 		}
@@ -364,9 +385,9 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 }
 
 // moveTerminalStatus resolves the terminal C-MOVE-RSP status from the accumulated sub-operation
-// counts (parity with pynetdicom's QueryRetrieveMoveServiceClass): a clean Success only when every
-// sub-operation completed without failure or warning, the 0xA702 "unable to perform sub-operations"
-// Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations Complete — One
+// counts: a clean Success only when every
+// sub-operation completed without failure or warning, the 0xC000 "Sub-operations Complete - All yielding
+// Failure" Failure when every attempted sub-operation failed, and the 0xB000 "Sub-operations Complete — One
 // or More Failures" Warning when at least one sub-operation failed OR warned but not all failed
 // (PS3.4 C.4.2.1.5 — a warning is not laundered into Success, PRD §9.2).
 func moveTerminalStatus(counts SubOperationCounts) Status {
@@ -375,35 +396,14 @@ func moveTerminalStatus(counts SubOperationCounts) Status {
 	}
 	attempted := counts.Completed + counts.Failed + counts.Warning
 	if counts.Failed == attempted {
-		return NewStatus(0xA702, ServiceClassMove)
+		return NewStatus(statusSubOperationsAllFailed, ServiceClassMove)
 	}
 	return StatusMoveSubOpsCompleteWithFailures
 }
 
-// sendMoveResponse writes one C-MOVE-RSP carrying the status and the running Completed/Failed/Warning
-// sub-operation counts (a C-MOVE-RSP never carries a dataset), echoing the request's Affected SOP
-// Class UID and Message ID into the Message ID Being Responded To. Both Pending and terminal responses
-// carry the tallies so the SCU can track progress.
-//
-// NumberOfRemainingSubOperations (0000,1020) is OMITTED: the handler streams matches without a
-// pre-count, so the SCP does not know the outstanding total, and PS3.4 C.4.2.1.5 makes that element
-// conditional (present only when known, absent on the terminal). Omitting it reports honest
-// progress rather than advertising a misleading Remaining of zero (the Codex review finding).
+// sendMoveResponse writes one C-MOVE-RSP without a data set. See sendRetrieveResponse.
 func sendMoveResponse(ctx context.Context, acc *acse.Acceptor, cmd CommandSet, pcID uint8, status Status, counts SubOperationCounts) error {
-	rsp := CommandSet{
-		CommandField:              CommandCMoveRSP,
-		MessageIDBeingRespondedTo: cmd.MessageID,
-		AffectedSOPClassUID:       cmd.AffectedSOPClassUID,
-		HasStatus:                 true,
-		Status:                    status.Code,
-		CommandDataSetType:        CommandDataSetNotPresent,
-		HasSubOpCounts:            true,
-		OmitRemainingSubOp:        true,
-		CompletedSubOperations:    counts.Completed,
-		FailedSubOperations:       counts.Failed,
-		WarningSubOperations:      counts.Warning,
-	}
-	return sendCommand(ctx, acc.Conn(), acc.Machine(), pcID, rsp)
+	return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, counts, nil)
 }
 
 // refuseUnsupportedMove answers a C-MOVE-RQ that reached a handler with no Move capability: it writes

@@ -1,0 +1,210 @@
+package dimse
+
+import (
+	"context"
+	"iter"
+	"net"
+	"slices"
+	"testing"
+
+	"github.com/codeninja55/go-radx/dicom"
+)
+
+type retrieveOutcome struct {
+	terminal  Status
+	failed    []string
+	counts    SubOperationCounts
+	remaining []uint16
+	unknown   int
+}
+
+func collectRetrieve(t *testing.T, assoc *Association, responses iter.Seq2[Status, *dicom.DataSet]) retrieveOutcome {
+	t.Helper()
+	var out retrieveOutcome
+	for status, identifier := range responses {
+		if status.IsPending() {
+			counts := assoc.SubOperationCounts()
+			if counts.RemainingKnown {
+				out.remaining = append(out.remaining, counts.Remaining)
+			} else {
+				out.unknown++
+			}
+			continue
+		}
+		out.terminal = status
+		if identifier != nil {
+			out.failed, _ = identifier.GetStrings(dicom.TagFailedSOPInstanceUIDList)
+		}
+	}
+	if err := assoc.LastError(); err != nil {
+		t.Fatalf("retrieve error type = %T", err)
+	}
+	out.counts = assoc.SubOperationCounts()
+	return out
+}
+
+func runMove(t *testing.T, handler any, destAddr string) retrieveOutcome {
+	t.Helper()
+	moveAddr := startMoveServer(t, handler, map[AETitle]string{moveFixtureDestination: destAddr})
+	assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
+	defer cancel()
+	query := dicom.NewDataSet()
+	query.SetString(dicom.TagStudyInstanceUID, "1.2.3")
+	out := collectRetrieve(t, assoc, assoc.Move(ctx, query, QueryLevelStudy, moveFixtureDestination))
+	if err := assoc.Release(ctx); err != nil {
+		t.Fatalf("release of C-MOVE association: %v", err)
+	}
+	return out
+}
+
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return address
+}
+
+func TestMoveCountsEachInstanceWhenDestinationDoesNotOpen(t *testing.T) {
+	handler := &movingFindHandler{instances: []*dicom.DataSet{instanceDataset("1.2.3.1"), instanceDataset("1.2.3.2")}}
+	out := runMove(t, handler, closedAddress(t))
+	if !out.terminal.IsFailure() {
+		t.Errorf("terminal status = %s, want a Failure", out.terminal)
+	}
+	if out.counts.Failed != 2 || out.counts.Completed != 0 {
+		t.Errorf("counts = %+v, want two failed sub-operations", out.counts)
+	}
+	if !slices.Equal(out.failed, []string{"1.2.3.1", "1.2.3.2"}) {
+		t.Errorf("Failed SOP Instance UID List = %v, want both instances", out.failed)
+	}
+}
+
+func TestMoveReportsFailedSOPInstanceUIDList(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		failUID    string
+		wantStatus Status
+		wantFailed []string
+	}{
+		{"one failure", "1.2.3.2", StatusMoveSubOpsCompleteWithFailures, []string{"1.2.3.2"}},
+		{"no failure", "9.9.9", StatusMoveSuccess, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, destAddr, _ := startFailingDestinationSCP(t, tt.failUID)
+			handler := &movingFindHandler{instances: []*dicom.DataSet{
+				instanceDataset("1.2.3.1"), instanceDataset("1.2.3.2"), instanceDataset("1.2.3.3"),
+			}}
+			moveAddr := startMoveServer(t, handler, map[AETitle]string{"RADX-DEST": destAddr})
+			assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
+			defer cancel()
+			out := collectRetrieve(t, assoc, assoc.Move(ctx, dicom.NewDataSet(), QueryLevelStudy, "RADX-DEST"))
+			_ = assoc.Release(ctx)
+			if out.terminal != tt.wantStatus || !slices.Equal(out.failed, tt.wantFailed) {
+				t.Errorf("terminal = %s, failed list = %v, want %s, %v", out.terminal, out.failed, tt.wantStatus, tt.wantFailed)
+			}
+		})
+	}
+}
+
+func TestGetReportsFailedSOPInstanceUIDList(t *testing.T) {
+	const sopClass = dicom.SOPClassUID("1.2.840.10008.5.1.4.1.1.7")
+	first, second := instanceDatasetWithClass(sopClass, "1.2.3.1"), instanceDatasetWithClass(sopClass, "1.2.3.2")
+	assoc := associateToGetServer(t, &gettingHandler{instances: []*dicom.DataSet{first, second}},
+		sopClass, dicom.ExplicitVRLittleEndian)
+	sink := &funcStoreHandler{fn: func(_ context.Context, ds *dicom.DataSet, _ OpInfo) Status {
+		if uid, _ := ds.GetString(tagSOPInstanceUID); uid == "1.2.3.2" {
+			return StatusStoreCannotUnderstand
+		}
+		return StatusStoreSuccess
+	}}
+	query := dicom.NewDataSet()
+	query.SetString(dicom.TagStudyInstanceUID, "1.2.3")
+	out := collectRetrieve(t, assoc, assoc.Get(t.Context(), query, QueryLevelStudy, sink))
+	if out.terminal != StatusGetSubOpsCompleteWithFailures || !slices.Equal(out.failed, []string{"1.2.3.2"}) {
+		t.Errorf("terminal = %s, failed list = %v, want a Warning that lists 1.2.3.2", out.terminal, out.failed)
+	}
+	if state := assoc.State(); state != Sta6 {
+		t.Errorf("association state = %s, want %s", state, Sta6)
+	}
+}
+
+type countingMoveHandler struct {
+	*movingFindHandler
+	count int
+	known bool
+}
+
+func (h countingMoveHandler) CountRetrieve(context.Context, *dicom.DataSet, QueryLevel, OpInfo) (int, bool) {
+	return h.count, h.known
+}
+
+func TestMovePendingResponsesReportRemaining(t *testing.T) {
+	instances := []*dicom.DataSet{instanceDataset("1.2.3.1"), instanceDataset("1.2.3.2"), instanceDataset("1.2.3.3")}
+	for _, tt := range []struct {
+		name        string
+		handler     any
+		want        []uint16
+		wantUnknown int
+	}{
+		{"count known", countingMoveHandler{&movingFindHandler{instances: instances}, 3, true}, []uint16{2, 1, 0}, 0},
+		{"count too low", countingMoveHandler{&movingFindHandler{instances: instances}, 1, true}, []uint16{0, 0, 0}, 0},
+		{"count unknown", countingMoveHandler{&movingFindHandler{instances: instances}, 0, false}, nil, 3},
+		{"handler without a count", &movingFindHandler{instances: instances}, nil, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, destAddr, _ := startDestinationSCP(t)
+			moveAddr := startMoveServer(t, tt.handler, map[AETitle]string{"RADX-DEST": destAddr})
+			assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
+			defer cancel()
+			out := collectRetrieve(t, assoc, assoc.Move(ctx, dicom.NewDataSet(), QueryLevelStudy, "RADX-DEST"))
+			_ = assoc.Release(ctx)
+			if !slices.Equal(out.remaining, tt.want) || out.unknown != tt.wantUnknown {
+				t.Errorf("remaining = %v with %d unknown, want %v with %d unknown",
+					out.remaining, out.unknown, tt.want, tt.wantUnknown)
+			}
+			if out.terminal != StatusMoveSuccess || out.counts.RemainingKnown {
+				t.Errorf("terminal = %s, remaining known = %t, want Success without a remaining count",
+					out.terminal, out.counts.RemainingKnown)
+			}
+		})
+	}
+}
+
+type countingGetHandler struct {
+	*gettingHandler
+	count int
+}
+
+func (h countingGetHandler) CountRetrieve(context.Context, *dicom.DataSet, QueryLevel, OpInfo) (int, bool) {
+	return h.count, true
+}
+
+func TestGetPendingResponsesReportRemaining(t *testing.T) {
+	const sopClass = dicom.SOPClassUID("1.2.840.10008.5.1.4.1.1.7")
+	handler := countingGetHandler{&gettingHandler{instances: []*dicom.DataSet{
+		instanceDatasetWithClass(sopClass, "1.2.3.1"), instanceDatasetWithClass(sopClass, "1.2.3.2"),
+	}}, 2}
+	assoc := associateToGetServer(t, handler, sopClass, dicom.ExplicitVRLittleEndian)
+	query := dicom.NewDataSet()
+	query.SetString(dicom.TagStudyInstanceUID, "1.2.3")
+	out := collectRetrieve(t, assoc, assoc.Get(t.Context(), query, QueryLevelStudy, &recordingGetSink{}))
+	if !slices.Equal(out.remaining, []uint16{1, 0}) || out.terminal != StatusGetSuccess || out.counts.RemainingKnown {
+		t.Errorf("remaining = %v, terminal = %s, want [1 0] and Success without a remaining count",
+			out.remaining, out.terminal)
+	}
+}
+
+func TestRetrieveTerminalStatusWhenAllFailed(t *testing.T) {
+	counts := SubOperationCounts{Failed: 2}
+	if got := moveTerminalStatus(counts); got.Code != 0xC000 || !got.IsFailure() {
+		t.Errorf("C-MOVE terminal status = %s, want 0xC000 Failure", got)
+	}
+	if got := getTerminalStatus(counts); got.Code != 0xC000 || !got.IsFailure() {
+		t.Errorf("C-GET terminal status = %s, want 0xC000 Failure", got)
+	}
+}
