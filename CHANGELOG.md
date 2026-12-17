@@ -27,6 +27,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `dimse.GetFileHandler` and `dimse.MoveFileHandler` yield Part 10 files so the server can use the transfer syntax
   from File Meta Information. The Move SCP reopens its destination association with the Storage preset and all
   known pairs when encapsulated pixel data requires a new SOP Class and transfer syntax pair. (#188)
+- The final C-GET and C-MOVE responses of the server carry the Failed SOP Instance UID List (0008,0058) for a
+  Failure, Warning or Cancel status when at least one sub-operation failed (PS3.4 C.4.2.1.4.2 and C.4.3.1.3.2). (#188)
+- `dimse.RetrieveCounter` is an optional interface of a C-GET or C-MOVE handler. When a handler supplies the number
+  of matches, each Pending response carries Number of Remaining Sub-operations (PS3.4 C.4.2.1.6 and C.4.3.1.5). (#188)
 - `dicom.TransferSyntax.IsRecognised` reports whether the data set reader and writer support a transfer syntax,
   independently of pixel codec availability. (#188)
 - `radx store` scans file headers up to Pixel Data before opening associations when you omit `--transcode-to`.
@@ -35,6 +39,12 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- **Breaking:** The C-GET and C-MOVE SCPs answer `0xC000` ("Sub-operations Complete - All yielding Failure") when
+  every sub-operation failed. They answered `0xA702`. Both are Failure statuses. (#188)
+- **Breaking:** The C-MOVE SCP opens the destination association for the first matched instance, not before the
+  first match. A destination that does not open now counts every instance as a failed sub-operation and ends with a
+  Failure status and those counts. Previously the SCP answered `0xA702` with no counts. A retrieve whose first
+  instance needs a dedicated presentation context opens one association fewer. (#188)
 - **Breaking:** `Association.Store`, the C-GET and C-MOVE sub-operations of the server, and `radx store` decompress
   lossless pixel data when the peer accepted no presentation context with the declared transfer syntax, and send it in
   an accepted uncompressed context (PS3.5 10.1). Previously the send failed. The caller's data set is unchanged.

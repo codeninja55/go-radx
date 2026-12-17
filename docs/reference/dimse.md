@@ -1015,18 +1015,50 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
 
 - The server uses `File.Meta.TransferSyntaxUID` as the declared transfer syntax when File Meta Information is present.
 - If your handler implements both `MoveFileHandler` and `MoveHandler`, the server calls `MoveFileHandler`.
-- The server opens the first destination association with `StorageContexts()` before it requests a match.
+- The server opens the destination association for the first match. It proposes `StorageContexts()` and the pair of
+  that match when the match needs one.
 - Encapsulated pixel data needs a dedicated presentation context for a SOP Class and declared transfer syntax pair.
 - The server holds one destination association at a time. When an instance needs a pair the server has never proposed,
   the server releases the current association and opens another with the preset and all known pairs.
-- An uncompressed retrieve uses only the initial association. When every open succeeds, the server opens the initial
-  association plus one for each distinct pair it has not proposed before.
+- An uncompressed retrieve uses one association. When every open succeeds, the server opens one association for the
+  first match, plus one for each later distinct pair it has not proposed before.
+- If the destination never opens, the server dials it once. It counts every match as a failed sub-operation.
 - If a replacement association fails to open, the server counts one failure and forgets the new pair. For the next
   instance, the server opens an association with the pairs that the destination accepted before. A later instance
   with the same pair tries the larger proposal again.
 
 If validation fails or the destination refuses the required context, the server counts one failure and continues the
-retrieve.
+retrieve. A lossless instance goes decompressed when the destination refuses its transfer syntax.
+
+### Progress and failures in C-GET and C-MOVE responses
+
+The server follows PS3.4 sections C.4.2 and C.4.3 for the responses of a retrieve:
+
+| Response | Content |
+| --- | --- |
+| Pending | The Completed, Failed and Warning counts. The Remaining count, when the handler supplies a total. |
+| Final, all sub-operations succeeded | Success (`0x0000`) with the counts. |
+| Final, all sub-operations failed | Failure (`0xC000`) with the counts and the Failed SOP Instance UID List. |
+| Final, other cases | Warning (`0xB000`) with the counts. The Failed SOP Instance UID List, when one failed. |
+| Final, after a C-CANCEL | Cancel (`0xFE00`) with the counts. The Failed SOP Instance UID List, when one failed. |
+
+The Failed SOP Instance UID List (0008,0058) holds the SOP Instance UID of each failed sub-operation. The server omits
+an instance without a valid UID, and it stops adding UIDs when the list reaches 65,534 bytes.
+
+The server cannot know the Remaining count while your handler still yields matches. Implement the optional
+`RetrieveCounter` interface on your C-GET or C-MOVE handler to supply the total:
+
+```go
+func (h *archiveHandler) CountRetrieve(
+	ctx context.Context, query *dicom.DataSet, level dimse.QueryLevel, info dimse.OpInfo,
+) (count int, ok bool) {
+	return h.index.CountInstances(ctx, query, level)
+}
+```
+
+Return the number of instances that the iterator yields for the same request. Return `false` when you do not know
+it. Without a total, the Pending responses omit the Remaining count. PS3.4 requires that count in a Pending response,
+so implement the interface for full conformance.
 
 ## Error model
 

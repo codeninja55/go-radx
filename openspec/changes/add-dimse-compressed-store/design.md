@@ -165,11 +165,11 @@ an archive reads its instances with `dicom.ReadFile`.
 
 ### 6. The Move SCP reopens the destination association for a new pair
 
-The Move SCP keeps the first destination association exactly as it is today: it opens it with `StorageContexts()`
-before the first match, and a failure still answers `0xA702`. This differs from the wording agreed in the brainstorm
-("open on the first instance"). The reason is to keep two observable behaviours: an unreachable destination fails
-before any match is fetched, and a retrieve of uncompressed instances opens one association with the same proposals as
-before. The cost is one extra association for a retrieve that holds only compressed instances.
+The Move SCP opens the destination association for the first matched instance, as the brainstorm agreed. An earlier
+version of this design opened it with `StorageContexts()` before the first match and answered `0xA702` on a failure.
+PS3.4 C.4.2.3.1 counts a sub-operation that the SCP cannot initiate as a failed sub-operation, so a destination that
+does not open now counts every instance as failed. The SCP dials such a destination once. A retrieve of uncompressed
+instances still opens one association with the same proposals as before.
 
 A small unexported type owns the destination association for one retrieve. It holds the current association and the
 set of compressed pairs that it proposed. For each instance:
@@ -193,6 +193,21 @@ associations in turn.
 Alternatives considered: read all matches first and then associate once, rejected because it holds a study in memory.
 A server option that lists the archive's syntaxes, rejected because it does not propose the syntax of the data set and
 36 SOP Classes times three syntaxes already needs 108 contexts.
+
+### 10. Retrieve responses follow PS3.4 C.4.2 and C.4.3
+
+Four behaviours of the Get SCP and the Move SCP predate this change and deviated from the standard. This change makes
+failed sub-operations more common, so it corrects them:
+
+- A final response with a Failure, Warning or Cancel status carries the Failed SOP Instance UID List (0008,0058) when
+  at least one sub-operation failed. The list holds at most 65,534 bytes, the limit of one UI value in an explicit VR
+  transfer syntax.
+- A Pending response carries Number of Remaining Sub-operations when the handler implements the optional interface
+  `RetrieveCounter`. The handlers stream their matches, so the runtime cannot count them. Reading all matches first
+  was rejected in decision 6 because it holds a study in memory.
+- A retrieve whose sub-operations all failed answers `0xC000`. Tables C.4-2 and C.4-3 list "Sub-operations Complete -
+  All yielding Failure" in the Cxxx range, and `0xA702` is "Refused: Out of resources".
+- The destination association opens for the first instance (decision 6).
 
 ### 7. The Get SCP only selects
 

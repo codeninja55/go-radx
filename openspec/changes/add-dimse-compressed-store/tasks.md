@@ -122,6 +122,15 @@
   transfer syntaxes only, lossless file" passes.
 - [x] 7.3 Record the decision in ADR 0002 and update the reference documents and `CHANGELOG.md`.
 
+## 8. Retrieve responses
+
+- [x] 8.1 Send the Failed SOP Instance UID List in the final C-GET and C-MOVE responses. Verify: the scenario "One
+  sub-operation fails" passes for both services.
+- [x] 8.2 Add `RetrieveCounter` and report the remaining count in Pending responses. Verify: the scenarios "Handler
+  supplies the total" and "Handler supplies no total" pass.
+- [x] 8.3 Answer `0xC000` when every sub-operation failed, and open the destination association for the first
+  instance. Verify: the scenario "Destination does not open" passes.
+
 ## Workflow follow-up
 
 - Archive the change after the pull request merges.

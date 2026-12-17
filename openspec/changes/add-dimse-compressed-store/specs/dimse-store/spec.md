@@ -268,6 +268,12 @@ every compressed pair seen so far in the retrieve.
 - **THEN** the destination receives both instances, each in a context with its own transfer syntax
 - **AND** the association that carries the second instance also proposed the pair of the first instance
 
+#### Scenario: Destination does not open
+
+- **WHEN** a C-MOVE matches two instances and the destination refuses every connection
+- **THEN** the final C-MOVE response has a Failure status and reports two failed sub-operations
+- **AND** the Move SCP dialled the destination once
+
 #### Scenario: Uncompressed retrieve opens one association
 
 - **WHEN** a C-MOVE matches only instances with native pixel data
@@ -292,3 +298,27 @@ every compressed pair seen so far in the retrieve.
 - **WHEN** the requestor sends a C-CANCEL after the Move SCP opened a second destination association
 - **THEN** the final C-MOVE response has the Cancel status with the counts so far
 - **AND** the Move SCP released every destination association that it opened
+
+### Requirement: Retrieve responses report progress and failures
+
+A final C-GET or C-MOVE response with a Failure, Warning or Cancel status SHALL carry the Failed SOP Instance UID List
+(0008,0058) of the failed sub-operations when at least one sub-operation failed. A final response SHALL have a Failure
+status when every sub-operation failed. A Pending response SHALL carry Number of Remaining Sub-operations when the
+handler supplies the total number of matches, and a final response SHALL NOT carry it.
+
+#### Scenario: One sub-operation fails
+
+- **WHEN** a retrieve matches three instances and the receiver answers a failure status for the second
+- **THEN** the final response has the Warning status
+- **AND** its data set holds a Failed SOP Instance UID List with the SOP Instance UID of the second instance only
+
+#### Scenario: Handler supplies the total
+
+- **WHEN** a handler reports three matches and yields three instances
+- **THEN** the Pending responses report two, one and zero remaining sub-operations
+- **AND** the final response holds no remaining count
+
+#### Scenario: Handler supplies no total
+
+- **WHEN** a handler does not report the number of matches
+- **THEN** the Pending responses hold no remaining count
