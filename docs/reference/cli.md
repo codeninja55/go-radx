@@ -27,13 +27,23 @@ written to logs and an unprotected SQLite catalogue, and an all-interfaces SCP b
 exists to close one of those defects. Where this document must commit a detail the PRD left open, it makes a sensible
 choice and records it in the assumptions section.
 
+## Download radx
+
+Choose a `radx` archive from the [GitHub releases](https://github.com/codeninja55/go-radx/releases) that matches your operating system and processor:
+
+- Linux: `linux_amd64` (x86-64) or `linux_arm64` (AArch64).
+- macOS: `darwin_amd64` (Intel) or `darwin_arm64` (Apple silicon).
+- Windows: `windows_amd64` (x86-64) or `windows_arm64` (Arm64).
+
+Full archives include native, RLE Lossless, JPEG, JPEG-LS, JPEG 2000, and HTJ2K pixel decoding. Native, RLE Lossless, JPEG-LS Lossless, and JPEG 2000 Lossless also support encoding. The codec libraries are statically linked. You do not need to install them separately. Earlier releases may not include these codecs. Run `radx --version` to check your binary.
+
 ## Build radx locally
 
 Clone the repository and install a Go toolchain that meets the minimum in `cmd/radx/go.mod`. The commands below start at the root of the checkout.
 
 ### Build with the full codec set
 
-Install a C and C++ toolchain and the libjpeg-turbo, CharLS, and OpenJPEG development libraries. These commands use the libraries installed on your machine. They do not reproduce the static linkage planned for the release archives.
+Install a C and C++ toolchain and the libjpeg-turbo, CharLS, and OpenJPEG development libraries. These commands use the libraries installed on your machine. They do not reproduce the static linkage of the release archives.
 
 On macOS, install the Xcode Command Line Tools and use Homebrew:
 
@@ -158,8 +168,6 @@ Global flags (apply to every command):
 ```
 
 `radx --version` prints the build stamp and registered DICOM pixel codecs as text on stderr, even with `--format json`. Each codec line gives its transfer syntax name and UID, and whether it can decode and encode pixels. An omitted transfer syntax has no pixel codec in this build, but radx may still read and preserve its compressed DICOM data. See [DICOM codec support](../conformance/dicom.md#tier-3-compressed-jpeg-family-negotiated-always-pixel-codec-optional-via-cgo) for the optional codecs.
-
-Current release archives include native and RLE Lossless pixel codecs only. The [radx codec packaging decision](../development/radx-codec-packaging.md) replaces those archives with full builds on Linux and macOS once the release pipeline changes.
 
 The contract has three rules, binding on every command:
 

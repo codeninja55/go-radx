@@ -1,16 +1,16 @@
 # ADR: Ship radx with full codec support
 
-**Status:** Accepted. Release pipeline implementation is pending. [COR-161](https://linear.app/coroslabs/issue/COR-161/decide-how-the-released-radx-binary-gets-its-codecs)
+**Status:** Accepted. [COR-161](https://linear.app/coroslabs/issue/COR-161/decide-how-the-released-radx-binary-gets-its-codecs)
 
 ## Context
 
-GoReleaser builds the current `radx` archives with `CGO_ENABLED=0`. The CLI can decode and encode native and RLE Lossless pixel data. It can also read and preserve recognized compressed datasets, but it cannot render or transcode their pixels when the required decoder is absent. JPEG Lossless and JPEG 2000 inputs occur in clinical workflows that need those operations.
+The previous `radx` archives used `CGO_ENABLED=0`. Those builds decode and encode native and RLE Lossless pixel data. They can read and preserve recognized compressed datasets, but cannot render or transcode their pixels without the required decoder. JPEG Lossless and JPEG 2000 inputs occur in clinical workflows that need those operations.
 
 The [DICOM codec matrix](../conformance/dicom.md#tier-3-compressed-jpeg-family-negotiated-always-pixel-codec-optional-via-cgo) lists the optional cgo codecs and distinguishes decoding from encoding. The Go library already keeps these codecs opt-in through separate build tags.
 
 ## Decision
 
-Replace the static `radx` release archives with full cgo builds for `linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`. There will be no Windows release archive until full Windows builds ship.
+Replace the pure-Go `radx` release archives with full cgo builds. The release workflow targets Linux, macOS, and Windows on both amd64 and arm64. It does not publish a pure-Go archive.
 
 The full build enables `dicom_libjpeg`, `dicom_charls`, and `dicom_openjpeg`. It links libjpeg-turbo, CharLS, and OpenJPEG statically, so users do not need to install those libraries. This does not require statically linking operating system libraries. Full means all currently implemented optional codecs, not every DICOM transfer syntax or an encoder for every decoder.
 
@@ -25,15 +25,14 @@ Users can decode JPEG-family images with the release binary without a compiler o
 
 ## Consequences
 
-- The current Ubuntu cross-build job does not provide C and C++ toolchains and static libraries for the full target matrix. Full builds need target-native runners or a verified cross-toolchain, such as Zig, with the target libraries built for static linking. CharLS also needs a C++ toolchain.
-- The first rollout replaces six static archives with four full archives. No `CGO_ENABLED=0` archives or Windows binaries will ship in that rollout. Each full archive needs both software bill of materials formats, a checksum entry, and build provenance. The existing Cosign signature covers the checksum manifest as a whole, not each archive individually.
+- Linux and macOS build on target-native runners. Windows builds use pinned LLVM MinGW on Linux and run the packaged binary checks on native Windows runners. CharLS requires a C++ toolchain.
+- Each full archive includes license notices and has two software bills of materials, a checksum entry, and build provenance. The Cosign signature covers the checksum manifest as a whole, not each archive individually.
 - Pure-Go builds remain supported for Go library users and [local CLI builds](../reference/cli.md#build-radx-locally). They can read and preserve compressed datasets, but they cannot decode JPEG, JPEG-LS, JPEG 2000, or HTJ2K pixels.
 - The release process must track the statically linked codec versions and their license notices. Updating a bundled library requires rebuilding and releasing the full binary.
 
-## Follow-up work
+## Implementation
 
-1. Build the full radx variant for linux/amd64, linux/arm64, darwin/amd64, and darwin/arm64 with pinned static libjpeg-turbo, CharLS, and OpenJPEG dependencies.
-2. Replace the static archives with the full archives, with codec license notices, software bills of materials, signed checksums, and provenance.
-3. Test the packaged binaries on clean target systems: verify the reported codec capabilities, exercise pixel decoding and the supported lossless encoders with DICOM fixtures, and check that no shared codec libraries are required.
-4. Update the release notes and download guidance to state the supported targets, the codecs each build includes, and that Windows has no release until full Windows builds ship.
-5. Evaluate and add full archives for Windows after the initial rollout.
+- COR-210 and COR-212: Build the full binaries with libjpeg-turbo 3.1.4, CharLS 2.4.3, and OpenJPEG 2.5.4. Build Windows binaries for amd64 and arm64 with LLVM MinGW.
+- COR-213: Package and sign the full archives. Publish only to a draft release, after the packaged binaries pass verification.
+- COR-214: Verify the packaged binaries on native runners without installing codec libraries. Check the reported capabilities, decode DICOM fixtures, round-trip the lossless encoders, and inspect shared library dependencies.
+- COR-211: Document targets and codec support in the release notes and [CLI download guidance](../reference/cli.md#download-radx).
