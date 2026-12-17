@@ -179,9 +179,10 @@ set of compressed pairs that it proposed. For each instance:
 2. Call `Store` with `WithStoreTransferSyntax`. A "no accepted presentation context" error counts as a failed
    sub-operation, through the existing error branch.
 
-When the new association fails to open, the instance counts as failed and the type holds no association. The next
-instance tries to open one again. When the pair set would exceed 128 contexts, the instance counts as failed and the
-current association stays.
+When the new association fails to open, the instance counts as failed and the type holds no association. The pair does
+not join the set, so the next instance tries to open an association with the previous set, which the destination
+accepted. A later instance with the same pair tries the larger proposal again. When the pair set would exceed 128
+contexts, the instance counts as failed and the current association stays.
 
 The existing deferred release moves into this type, so that it releases whichever association is current when the
 retrieve ends. The cancel watcher reads the inbound association only, so it does not change. A reopen runs between

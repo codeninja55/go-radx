@@ -256,6 +256,14 @@ every compressed pair seen so far in the retrieve.
 - **THEN** the Move SCP counts that sub-operation as failed and sends no C-STORE for it
 - **AND** the Move SCP continues with the next matched instance
 
+#### Scenario: Destination refuses the replacement association
+
+- **WHEN** the destination refuses the association that proposes a new compressed pair, and later instances of the
+  retrieve have native pixel data
+- **THEN** the Move SCP counts the instance of that pair as failed
+- **AND** the Move SCP sends the later instances over an association that proposes only the pairs that the destination
+  accepted before
+
 #### Scenario: Cancel during a retrieve with more than one destination association
 
 - **WHEN** the requestor sends a C-CANCEL after the Move SCP opened a second destination association
