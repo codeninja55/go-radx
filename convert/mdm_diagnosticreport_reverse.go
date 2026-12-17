@@ -93,6 +93,9 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	}
 	msg := hl7v2.NewMessage(enc)
 	msg.SetMSH(header)
+	if err := msg.Set("MSH.18", "UNICODE UTF-8"); err != nil {
+		return nil, report, err
+	}
 	msg.AppendSegment(hl7v2.EVN{EventTypeCode: "T02", RecordedDateTime: recorded}.Segment(enc))
 	msg.AppendSegment(pid.Segment(enc))
 	visit := result.object("encounter")

@@ -60,7 +60,7 @@ func TestDiagnosticReportToMDM(t *testing.T) {
 func TestMDMAttachmentLoss(t *testing.T) {
 	dr := mdmFixture[r5.DiagnosticReport](t, mdmReportJSON)
 	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
-	text := "line|^~\\&\r\nOBX|synthetic"
+	text := "résumé|^~\\&\r\nOBX|synthetic"
 	data := base64.StdEncoding.EncodeToString([]byte(text))
 	dr.PresentedForm[0].Data = &data
 	bad, url := "sensitive!", "https://example.org/private"
@@ -73,6 +73,9 @@ func TestMDMAttachmentLoss(t *testing.T) {
 		t.Fatalf("%v %+v", err, rep)
 	}
 	parsed := parseReverseORU(t, msg.String())
+	if got, err := parsed.Get("MSH.18"); err != nil || got != "UNICODE UTF-8" {
+		t.Fatalf("MSH-18 = %q, %v", got, err)
+	}
 	if got, err := parsed.Get("OBX.5"); err != nil || got != text || len(parsed.AllSegments("OBX")) != 1 {
 		t.Fatalf("text = %q, %v", got, err)
 	}
