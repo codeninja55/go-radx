@@ -1006,6 +1006,7 @@ Implement `GetFileHandler.GetFile` to yield a Pending status and a `*dicom.File`
 - The requestor can propose a dedicated presentation context to offer only the required syntax.
 
 If validation fails or no accepted context can carry the file, the server counts one failure and continues the retrieve.
+A lossless instance goes decompressed when the requestor accepted no context with its transfer syntax.
 
 ### Sending encapsulated pixel data with C-MOVE
 
@@ -1041,6 +1042,9 @@ The server follows PS3.4 sections C.4.2 and C.4.3 for the responses of a retriev
 | Final, all sub-operations failed | Failure (`0xC000`) with the counts and the Failed SOP Instance UID List. |
 | Final, other cases | Warning (`0xB000`) with the counts. The Failed SOP Instance UID List, when one failed. |
 | Final, after a C-CANCEL | Cancel (`0xFE00`) with the counts. The Failed SOP Instance UID List, when one failed. |
+
+DCMTK and pynetdicom answer `0xA702` when all sub-operations failed. Both codes are Failure statuses, so test the
+status class in a requestor, not one code.
 
 The Failed SOP Instance UID List (0008,0058) holds the SOP Instance UID of each failed sub-operation. The server omits
 an instance without a valid UID, and it stops adding UIDs when the list reaches 65,534 bytes.
