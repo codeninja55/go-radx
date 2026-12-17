@@ -51,8 +51,8 @@ func ORMToServiceRequestR4(msg *hl7v2.Message, opts ...Option) (*r4.ServiceReque
 	group := groups[0]
 	sr := &r4.ServiceRequest{}
 
-	appendIdentifierR4(&sr.Identifier, group.Common.PlacerOrderNumber)
-	appendIdentifierR4(&sr.Identifier, group.Common.FillerOrderNumber)
+	appendIdentifierR4(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
+	appendIdentifierR4(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
 
 	status := orderStatusR4(group.Common)
 	sr.Status = &status
@@ -154,12 +154,15 @@ func serviceCodeR4(cwe hl7v2.CWE) *r4.CodeableConcept {
 
 // appendIdentifierR4 appends an R4 Identifier built from an HL7 EI order number,
 // the R4 twin of appendIdentifier.
-func appendIdentifierR4(ids *[]r4.Identifier, value string) {
+func appendIdentifierR4(ids *[]r4.Identifier, value, role string) {
 	if value == "" {
 		return
 	}
 	v := value
-	*ids = append(*ids, r4.Identifier{Value: &v})
+	system := orderIdentifierTypeSystem
+	*ids = append(*ids, r4.Identifier{Value: &v, Type: &r4.CodeableConcept{
+		Coding: []r4.Coding{{System: &system, Code: &role}},
+	}})
 }
 
 // orderPriorityR4 maps the HL7 v2 Quantity/Timing priority to an R4

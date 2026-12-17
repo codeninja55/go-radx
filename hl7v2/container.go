@@ -3,6 +3,8 @@ package hl7v2
 import (
 	"bytes"
 	"encoding"
+
+	textencoding "golang.org/x/text/encoding"
 )
 
 // Container is implemented by Message, Batch, and File so ParseAny can return any
@@ -57,7 +59,7 @@ func ParseBatch(b []byte, opts ...ParseOption) (*Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	return batchFromSegments(segments, enc)
+	return batchFromSegments(segments, enc, cfg.charset)
 }
 
 // ParseFile decodes an FHS/FTS file (or a bare batch) into a File. The
@@ -78,7 +80,7 @@ func ParseFile(b []byte, opts ...ParseOption) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fileFromSegments(segments, enc)
+	return fileFromSegments(segments, enc, cfg.charset)
 }
 
 // ParseAny dispatches on the leading segment: a single-MSH body yields a
@@ -98,9 +100,7 @@ func ParseAny(b []byte, opts ...ParseOption) (Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	dispatchOpts := make([]ParseOption, len(opts), len(opts)+1)
-	copy(dispatchOpts, opts)
-	dispatchOpts = append(dispatchOpts, withoutCharset)
+	dispatchOpts := []ParseOption{WithCharset(cfg.charset), withDecodedCharset}
 
 	switch leadingSegmentID(decoded) {
 	case "MSH":
@@ -144,7 +144,7 @@ func countMSHSegments(b []byte) int {
 // fileFromSegments groups a flat segment list into a File: an optional FHS/FTS
 // pair around one or more batches. The FHS and FTS must both be present or both
 // absent.
-func fileFromSegments(segments []Segment, enc EncodingCharacters) (*File, error) {
+func fileFromSegments(segments []Segment, enc EncodingCharacters, charset textencoding.Encoding) (*File, error) {
 	hasFHS := len(segments) > 0 && segments[0].ID() == "FHS"
 	lastIdx := len(segments) - 1
 	hasFTS := lastIdx >= 0 && segments[lastIdx].ID() == "FTS"
@@ -168,7 +168,7 @@ func fileFromSegments(segments []Segment, enc EncodingCharacters) (*File, error)
 		return nil, err
 	}
 
-	batches, err := splitBatches(body, enc)
+	batches, err := splitBatches(body, enc, charset)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func fileFromSegments(segments []Segment, enc EncodingCharacters) (*File, error)
 // splitBatches groups the body segments of a file into one or more batches on
 // each BHS boundary, applying the batch both-or-neither rule to each group. A
 // file with no inner BHS wraps its messages in a single header-less batch.
-func splitBatches(body []Segment, enc EncodingCharacters) ([]*Batch, error) {
+func splitBatches(body []Segment, enc EncodingCharacters, charset textencoding.Encoding) ([]*Batch, error) {
 	if len(body) == 0 {
 		return nil, nil
 	}
@@ -190,7 +190,7 @@ func splitBatches(body []Segment, enc EncodingCharacters) ([]*Batch, error) {
 		if len(group) == 0 {
 			return nil
 		}
-		batch, err := batchFromSegments(group, enc)
+		batch, err := batchFromSegments(group, enc, charset)
 		if err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ func splitBatches(body []Segment, enc EncodingCharacters) ([]*Batch, error) {
 // batchFromSegments groups a flat segment list into a Batch: an optional BHS/BTS
 // pair around the MSH-led messages. The BHS and BTS must both be present or both
 // absent. A second BHS inside the batch is a malformed batch.
-func batchFromSegments(segments []Segment, enc EncodingCharacters) (*Batch, error) {
+func batchFromSegments(segments []Segment, enc EncodingCharacters, charset textencoding.Encoding) (*Batch, error) {
 	hasBHS := len(segments) > 0 && segments[0].ID() == "BHS"
 	lastIdx := len(segments) - 1
 	hasBTS := lastIdx >= 0 && segments[lastIdx].ID() == "BTS"
@@ -239,7 +239,7 @@ func batchFromSegments(segments []Segment, enc EncodingCharacters) (*Batch, erro
 		return nil, err
 	}
 
-	messages, err := messagesFromSegments(body, enc)
+	messages, err := messagesFromSegments(body, enc, charset)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +250,7 @@ func batchFromSegments(segments []Segment, enc EncodingCharacters) (*Batch, erro
 // messagesFromSegments groups the body segments of a batch into messages on each
 // MSH boundary, preserving each segment's terminator so a message round-trips
 // byte-exactly. A non-MSH segment before the first MSH is a malformed batch.
-func messagesFromSegments(body []Segment, enc EncodingCharacters) ([]*Message, error) {
+func messagesFromSegments(body []Segment, enc EncodingCharacters, charset textencoding.Encoding) ([]*Message, error) {
 	if len(body) == 0 {
 		return nil, nil
 	}
@@ -259,7 +259,7 @@ func messagesFromSegments(body []Segment, enc EncodingCharacters) ([]*Message, e
 	var current *Message
 	for _, seg := range body {
 		if seg.ID() == "MSH" {
-			current = &Message{Enc: enc}
+			current = &Message{Enc: enc, charset: charset}
 			messages = append(messages, current)
 		}
 		if current == nil {

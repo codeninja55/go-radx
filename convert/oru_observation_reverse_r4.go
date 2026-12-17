@@ -14,10 +14,11 @@ import (
 // ok is false for an Observation with no code, since OBX-3 is the observation
 // identifier the forward path requires. A value[x] branch with no OBX form leaves
 // OBX-2/5 unset and records the loss by element path, never the clinical value.
+// ST values are escaped for the default HL7 encoding.
 func ObservationToOBXR4(o *r4.Observation, _ ...Option) (hl7v2.OBX, *Report, bool) {
 	report := &Report{}
 	obx, ok := observationToOBXR4(o, report)
-	return obx, report, ok
+	return escapeStandaloneOBXText(obx), report, ok
 }
 
 // observationToOBXR4 is the loss-aware R4 reverse OBX converter. It records on
@@ -117,8 +118,11 @@ func quantityToCWER4(q r4.Quantity) hl7v2.CWE {
 // the Coding has none, becomes CWE-2. ok is false only for a CWE with neither a
 // code nor text.
 func conceptToCWER4(cc *r4.CodeableConcept) (hl7v2.CWE, bool) {
-	if cc == nil || len(cc.Coding) == 0 {
+	if cc == nil {
 		return hl7v2.CWE{}, false
+	}
+	if len(cc.Coding) == 0 {
+		return textOnlyCWE(cc.Text)
 	}
 	coding := cc.Coding[0]
 	cwe := hl7v2.CWE{}

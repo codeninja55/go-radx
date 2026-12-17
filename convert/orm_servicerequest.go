@@ -53,8 +53,8 @@ func ORMToServiceRequestR5(msg *hl7v2.Message, opts ...Option) (*r5.ServiceReque
 	group := groups[0]
 	sr := &r5.ServiceRequest{}
 
-	appendIdentifier(&sr.Identifier, group.Common.PlacerOrderNumber)
-	appendIdentifier(&sr.Identifier, group.Common.FillerOrderNumber)
+	appendIdentifier(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
+	appendIdentifier(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
 
 	status := orderStatus(group.Common)
 	sr.Status = &status
@@ -184,13 +184,16 @@ func serviceCode(cwe hl7v2.CWE) *r5.CodeableConcept {
 
 // appendIdentifier appends a FHIR Identifier built from an HL7 EI order number,
 // skipping an empty value. The order number carries no assigning-authority
-// namespace in the typed ORC view, so only the value is set.
-func appendIdentifier(ids *[]r5.Identifier, value string) {
+// namespace in the typed ORC view, so the identifier carries its value and role.
+func appendIdentifier(ids *[]r5.Identifier, value, role string) {
 	if value == "" {
 		return
 	}
 	v := value
-	*ids = append(*ids, r5.Identifier{Value: &v})
+	system := orderIdentifierTypeSystem
+	*ids = append(*ids, r5.Identifier{Value: &v, Type: &r5.CodeableConcept{
+		Coding: []r5.Coding{{System: &system, Code: &role}},
+	}})
 }
 
 // orderPriority maps the HL7 v2 Quantity/Timing priority (ORC-7 component 6,

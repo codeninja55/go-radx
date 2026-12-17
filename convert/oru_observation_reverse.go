@@ -15,11 +15,19 @@ import (
 //
 // ok is false for an Observation with no code, since OBX-3 is the observation identifier
 // the forward path requires. A value[x] branch with no OBX form leaves OBX-2/5 unset and
-// records the loss by element path, never the clinical value.
+// records the loss by element path, never the clinical value. ST values are escaped
+// for the default HL7 encoding.
 func ObservationToOBX(o *r5.Observation, _ ...Option) (hl7v2.OBX, *Report, bool) {
 	report := &Report{}
 	obx, ok := observationToOBX(o, report)
-	return obx, report, ok
+	return escapeStandaloneOBXText(obx), report, ok
+}
+
+func escapeStandaloneOBXText(obx hl7v2.OBX) hl7v2.OBX {
+	if obx.ValueType == "ST" && len(obx.Value) != 0 {
+		obx.Value[0] = hl7v2.Escape(obx.Value[0], hl7v2.DefaultEncoding())
+	}
+	return obx
 }
 
 // observationToOBX is the loss-aware reverse OBX converter. It records on report the
@@ -133,8 +141,11 @@ func obxUnitSystem(system string) string {
 // identity (a text-only CWE.2 is a valid identifier the forward path accepts), so only a
 // CWE with neither a code nor text yields ok=false.
 func conceptToCWE(cc *r5.CodeableConcept) (hl7v2.CWE, bool) {
-	if cc == nil || len(cc.Coding) == 0 {
+	if cc == nil {
 		return hl7v2.CWE{}, false
+	}
+	if len(cc.Coding) == 0 {
+		return textOnlyCWE(cc.Text)
 	}
 	coding := cc.Coding[0]
 	cwe := hl7v2.CWE{}
@@ -154,6 +165,13 @@ func conceptToCWE(cc *r5.CodeableConcept) (hl7v2.CWE, bool) {
 		return hl7v2.CWE{}, false
 	}
 	return cwe, true
+}
+
+func textOnlyCWE(text *string) (hl7v2.CWE, bool) {
+	if text == nil || *text == "" {
+		return hl7v2.CWE{}, false
+	}
+	return hl7v2.CWE{Text: *text}, true
 }
 
 // renderInlineCWE renders a CWE as the canonical "code^text^system" OBX-5 value form

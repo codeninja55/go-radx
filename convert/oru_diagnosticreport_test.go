@@ -6,7 +6,122 @@ import (
 
 	"github.com/codeninja55/go-radx/fhir/r5"
 	"github.com/codeninja55/go-radx/hl7v2"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
+
+func TestORULegacyCharsetTextRoundTrip(t *testing.T) {
+	wire := []byte(reverseORUHeader + reverseORURequest +
+		"OBX|1|ST|1^Narrative^L||caf\xe9 r\xf4le " + `\XE9\` + "||||||F\r")
+	msg, err := hl7v2.Parse(wire, hl7v2.WithCharset(charmap.ISO8859_1))
+	mustConvertORU(t, err)
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			var rebuilt *hl7v2.Message
+			var value string
+			if release == "r4" {
+				dr, obs, report, err := ORUToDiagnosticReportR4(msg)
+				mustConvertORU(t, err)
+				value = string(*obs[0].ValueString)
+				mustHaveNoTextLoss(t, report)
+				rebuilt, _, err = DiagnosticReportToORUR4(dr, obs, nil, nil)
+				mustConvertORU(t, err)
+			} else {
+				dr, obs, report, err := ORUToDiagnosticReportR5(msg)
+				mustConvertORU(t, err)
+				value = string(*obs[0].ValueString)
+				mustHaveNoTextLoss(t, report)
+				rebuilt, _, err = DiagnosticReportToORUR5(dr, obs, nil, nil)
+				mustConvertORU(t, err)
+			}
+			if want := "café rôle é"; value != want {
+				t.Errorf("valueString = %q, want %q", value, want)
+			}
+			back, _ := rebuilt.UnescapeText(rebuilt.AllOBX()[0].Value[0])
+			if back != value {
+				t.Errorf("round-tripped OBX-5 = %q, want %q", back, value)
+			}
+			reparsed, err := hl7v2.Parse([]byte(rebuilt.String()))
+			mustConvertORU(t, err)
+			back, _ = reparsed.UnescapeText(reparsed.AllOBX()[0].Value[0])
+			if back != value {
+				t.Errorf("serialized OBX-5 = %q, want %q", back, value)
+			}
+		})
+	}
+}
+
+func TestORUUndecodableHexTextIsReported(t *testing.T) {
+	checkHexLoss(t, reverseORUHeader, `text\XFF\`)
+}
+
+func TestORUHexTextRequiresExplicitDecoder(t *testing.T) {
+	for _, tc := range []struct {
+		label, escaped string
+		charset        encoding.Encoding
+	}{
+		{"BIG-5", `\XA4A4\`, traditionalchinese.Big5},
+		{"GB 18030-2000", `\XD6D0\`, simplifiedchinese.GB18030},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			header := strings.TrimSuffix(reverseORUHeader, "\r") + "||||||" + tc.label + "\r"
+			checkHexLoss(t, header, tc.escaped)
+			checkHexLoss(t, header, `\X41\`)
+
+			msg, err := hl7v2.Parse([]byte(header+reverseORURequest+
+				"OBX|1|ST|1^Narrative^L||"+tc.escaped+"||||||F\r"), hl7v2.WithCharset(tc.charset))
+			mustConvertORU(t, err)
+			_, obs, report, err := ORUToDiagnosticReportR5(msg)
+			mustConvertORU(t, err)
+			mustHaveNoTextLoss(t, report)
+			if got := string(*obs[0].ValueString); got != "中" {
+				t.Errorf("valueString = %q, want 中", got)
+			}
+		})
+	}
+}
+
+func checkHexLoss(t *testing.T, header, want string) {
+	t.Helper()
+	msg, err := hl7v2.Parse([]byte(header + reverseORURequest +
+		"OBX|1|ST|1^Narrative^L||" + want + "||||||F\r"))
+	mustConvertORU(t, err)
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			var value string
+			var report *Report
+			if release == "r4" {
+				_, obs, r, err := ORUToDiagnosticReportR4(msg)
+				mustConvertORU(t, err)
+				value, report = string(*obs[0].ValueString), r
+			} else {
+				_, obs, r, err := ORUToDiagnosticReportR5(msg)
+				mustConvertORU(t, err)
+				value, report = string(*obs[0].ValueString), r
+			}
+			if value != want {
+				t.Errorf("valueString = %q, want %q", value, want)
+			}
+			if len(report.Dropped) != 1 || report.Dropped[0].Source != "OBX-5 ObservationValue" {
+				t.Errorf("want one loss for OBX-5, got %+v", report.Dropped)
+			}
+		})
+	}
+}
+
+func TestORUHexTextUsesMSH18Charset(t *testing.T) {
+	header := strings.Replace(reverseORUHeader, "|2.5.1\r", "|2.5.1||||||8859/1\r", 1)
+	msg := parseReverseORU(t, header+reverseORURequest+
+		`OBX|1|ST|1^Narrative^L||caf\XE9\||||||F\r`)
+	_, obs, report, err := ORUToDiagnosticReportR5(msg)
+	mustConvertORU(t, err)
+	if got, want := string(*obs[0].ValueString), "café"; got != want {
+		t.Errorf("valueString = %q, want %q", got, want)
+	}
+	mustHaveNoTextLoss(t, report)
+}
 
 // canonicalORU is a representative ORU^R01 with header, patient, an observation
 // request (OBR), and a mix of OBX value types: a numeric result with units, a
@@ -380,5 +495,14 @@ func TestOBXRepeatedValueExtrasDropped(t *testing.T) {
 	}
 	if oo := r5.Validate(o); oo.HasErrors() {
 		t.Errorf("Observation fails validation: %+v", oo.Issue)
+	}
+}
+
+func mustHaveNoTextLoss(t *testing.T, report *Report) {
+	t.Helper()
+	for _, field := range report.Dropped {
+		if field.Source == "OBX-5 ObservationValue" {
+			t.Fatalf("unexpected OBX-5 loss: %+v", field)
+		}
 	}
 }

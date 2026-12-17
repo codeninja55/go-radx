@@ -222,6 +222,12 @@ func Escape(value string, enc EncodingCharacters, appMap map[byte]string) string
 // (\Cxxyy\, \Mxxyyzz\) are reported via the returned UnescapeNotes, not
 // silently dropped.
 func Unescape(value string, enc EncodingCharacters, appMap map[string]string) (string, UnescapeNotes)
+
+// UnescapeText decodes text escapes on a parsed message, using WithCharset or
+// the primary character set declared in MSH-18 for hexadecimal escape bytes.
+// BIG-5 and GB 18030-2000 require WithCharset because legacy mappings vary.
+// It preserves undecodable hexadecimal escapes and returns false when any occur.
+func (m *Message) UnescapeText(value string) (string, bool)
 ```
 
 The escape table is derived from the in-force `EncodingCharacters`, not assumed: `\F\` maps to the actual field

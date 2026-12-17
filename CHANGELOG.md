@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `convert.DiagnosticReportToORUR4` and `convert.DiagnosticReportToORUR5` build HL7 v2 ORU^R01 messages from FHIR reports and related resources. ([#190](https://github.com/codeninja55/go-radx/pull/190))
 - `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])
 - The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) describes full-only releases with bundled codecs and how the release workflow builds and verifies them. ([#189])
 - `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
@@ -46,6 +47,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Changed
 
+- ORU conversion decodes OBX hex text and reports undecodable escapes. BIG-5 and GB 18030-2000 require `hl7v2.WithCharset`. ORM conversion preserves placer and filler roles in `Identifier.type`. ([#190](https://github.com/codeninja55/go-radx/pull/190))
 - `radx` release archives for Linux, macOS, and Windows on amd64 and arm64 now bundle JPEG, JPEG-LS, JPEG 2000, and HTJ2K codecs. The release workflow verifies the packaged binaries on each target before creating a draft release. ([#189])
 - **Breaking:** The C-GET and C-MOVE SCPs answer `0xC000` ("Sub-operations Complete - All yielding Failure") when
   every sub-operation failed. They answered `0xA702`. Both are Failure statuses. (#188)

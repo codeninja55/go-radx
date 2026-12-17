@@ -37,6 +37,7 @@ sub-package type; the table lists the `…R5` form, with the `…R4` form differ
 | `SRToDiagnosticReportR5` | `*dicom.DataSet` (SR document) | `*r5.DiagnosticReport` + `[]*r5.Observation` |
 | `DiagnosticReportToSRR5` | `*r5.DiagnosticReport` + observations | `*dicom.DataSet` (SR document) |
 | `ORUToDiagnosticReportR5` | `*hl7v2.Message` (`ORU^R01`) | `*r5.DiagnosticReport` + `[]*r5.Observation` |
+| `DiagnosticReportToORUR5` | `*r5.DiagnosticReport` + observations, patient and service request | `*hl7v2.Message` |
 | `ORMToServiceRequestR5` | `*hl7v2.Message` (`ORM^O01` / `OMG^O19`) | `*r5.ServiceRequest` |
 | `ADTToPatientR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Patient` |
 | `ADTToEncounterR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Encounter` |
@@ -366,6 +367,21 @@ OBX value-type (OBX-2) to FHIR `value[x]`:
 Lossy behaviour: HL7 fields with no FHIR Observation home (OBX-17 method when uncoded, sub-ID grouping in OBX-4 beyond
 `hasMember` linking) are recorded in `Report.Dropped`. Numeric reference ranges that cannot be parsed are kept verbatim
 as `referenceRange.text` and noted as a `Substitution`.
+
+## Build an ORU result message
+
+Use `DiagnosticReportToORUR4` or `DiagnosticReportToORUR5` to build one `ORU^R01` message. Pass the resolved Observations in the order you want them to appear. The Patient and ServiceRequest can be nil. Use `WithORUHeader` to supply the sending and receiving systems, creation time, message control ID, processing ID, and version. The converter sets the message type and uses HL7 v2.5.1 when you omit the version. It does not generate a control ID or timestamp.
+
+| Segment | Source |
+|---------|--------|
+| PID | Patient identifiers, first name and address, birth date, and administrative gender. Omitted without an identifier and name |
+| PV1 | Requires PID and a patient class supplied through `WithORUPatientClass`. Includes the logical visit identifier from the ServiceRequest encounter, or the DiagnosticReport encounter if the former is absent, when available |
+| ORC and OBR | ServiceRequest identifiers typed as `PLAC` and `FILL` in the HL7 v2-0203 code system; untyped identifiers do not establish either role |
+| ORC | Results notification control code, supported ServiceRequest status, authored time, and requester identifier |
+| OBR | DiagnosticReport code, supported result status, effective date/time, issuance time, and ServiceRequest date/time and priority |
+| OBX | Observation code, supported value and result status, units, abnormal flags, and the first reference range |
+
+The report is required, and a missing OBR-4 code returns `ErrMissingIdentifier`. The converter reports unmapped source values by their FHIR paths without including the values. It leaves unmapped fields blank or omits optional segments when required fields are unavailable. Use `WithStrictLoss` to receive a `LossError` when any value drops. The forward conversion does not preserve transport metadata or every HL7 field, so the reverse converter cannot recover them.
 
 ## ORMToServiceRequest
 

@@ -4,13 +4,15 @@ import (
 	"bytes"
 
 	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // parseConfig holds the resolved options for a single Parse call. It is never a
 // package global: encoding characters and limits are per-message so a
 // non-standard sender round-trips correctly (PRD §9.4).
 type parseConfig struct {
-	charset encoding.Encoding // nil means the bytes are already UTF-8/ASCII
+	charset        encoding.Encoding // nil means the bytes are already UTF-8/ASCII
+	charsetDecoded bool
 }
 
 // ParseOption configures a parse. Pass none for the standard behaviour.
@@ -31,10 +33,10 @@ func WithCharset(charset encoding.Encoding) ParseOption {
 	return func(cfg *parseConfig) { cfg.charset = charset }
 }
 
-// withoutCharset clears any charset previously set on the config. ParseAny uses
+// withDecodedCharset skips the wire transcoding step. ParseAny uses
 // it when delegating to Parse, ParseBatch, or ParseFile after it has already
 // decoded the buffer once, so the delegate does not decode the same bytes twice.
-func withoutCharset(cfg *parseConfig) { cfg.charset = nil }
+func withDecodedCharset(cfg *parseConfig) { cfg.charsetDecoded = true }
 
 func newParseConfig(opts ...ParseOption) parseConfig {
 	var cfg parseConfig
@@ -47,13 +49,23 @@ func newParseConfig(opts ...ParseOption) parseConfig {
 // decodeCharset returns b decoded from cfg.charset to UTF-8, or b unchanged when
 // no charset option was given. A decode error is surfaced as a *ParseError so a
 // caller handles it like any other malformed input.
-func (cfg parseConfig) decodeCharset(b []byte) ([]byte, error) {
-	if cfg.charset == nil {
+func (cfg *parseConfig) decodeCharset(b []byte) ([]byte, error) {
+	if cfg.charset == nil || cfg.charsetDecoded {
 		return b, nil
 	}
 	decoded, err := cfg.charset.NewDecoder().Bytes(b)
 	if err != nil {
 		return nil, &ParseError{Offset: 0, Reason: "charset decode failed: " + err.Error()}
+	}
+	// Hex escapes are fragments of the same stream, without their own BOM.
+	switch cfg.charset {
+	case unicode.UTF16(unicode.BigEndian, unicode.UseBOM), unicode.UTF16(unicode.LittleEndian, unicode.UseBOM),
+		unicode.UTF16(unicode.BigEndian, unicode.ExpectBOM), unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM):
+		if bytes.HasPrefix(b, []byte{0xff, 0xfe}) {
+			cfg.charset = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM)
+		} else if bytes.HasPrefix(b, []byte{0xfe, 0xff}) {
+			cfg.charset = unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM)
+		}
 	}
 	return decoded, nil
 }
@@ -64,6 +76,7 @@ func (cfg parseConfig) decodeCharset(b []byte) ([]byte, error) {
 type Message struct {
 	Segments []Segment
 	Enc      EncodingCharacters
+	charset  encoding.Encoding
 }
 
 // Segment is one delimiter-separated line. Fields[0] is the segment ID, e.g.
@@ -132,7 +145,7 @@ func Parse(b []byte, opts ...ParseOption) (*Message, error) {
 		return nil, err
 	}
 
-	return &Message{Segments: segments, Enc: enc}, nil
+	return &Message{Segments: segments, Enc: enc, charset: cfg.charset}, nil
 }
 
 // splitSegments breaks b into segments on \r, \n, or \r\n terminators,
