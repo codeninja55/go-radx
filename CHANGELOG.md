@@ -10,6 +10,11 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ## [Unreleased]
 
+### Added
+
+- `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])
+- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) keeps static releases and plans a full build with bundled codecs for Linux and macOS on amd64 and arm64. ([#189])
+
 ### Changed
 
 - The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding
@@ -891,3 +896,4 @@ legacy codebase (`legacy-main`) and are not continued here.
 [#35]: https://github.com/codeninja55/go-radx/pull/35
 [#36]: https://github.com/codeninja55/go-radx/pull/36
 [#38]: https://github.com/codeninja55/go-radx/pull/38
+[#189]: https://github.com/codeninja55/go-radx/pull/189
