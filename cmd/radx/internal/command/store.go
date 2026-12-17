@@ -453,7 +453,12 @@ func (c *StoreCmd) emit(rc *RunContext, r storeResult) error {
 		return rc.Out.EmitJSONLine(r)
 	}
 	if r.Status == "success" {
-		_, err := fmt.Fprintf(rc.Out.Machine, "%s: stored (%s)\n", r.File, r.DIMSEStatus)
+		// The name tells the operator whether a compressed file went unchanged or decompressed.
+		sent := ""
+		if r.TransferSyntax != "" {
+			sent = " as " + dicom.TransferSyntax(r.TransferSyntax).Name()
+		}
+		_, err := fmt.Fprintf(rc.Out.Machine, "%s: stored%s (%s)\n", r.File, sent, r.DIMSEStatus)
 		return err
 	}
 	detail := r.Error

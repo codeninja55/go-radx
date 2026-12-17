@@ -517,6 +517,21 @@ func TestStoreCompressedCLI(t *testing.T) {
 		}
 	})
 
+	t.Run("AutomaticDecompressHumanOutput", func(t *testing.T) {
+		path := writeCompressedStorableDICOM(t, t.TempDir(), "1.2.3.4.5.57")
+		peer := startStoreCLIPeer(t, dimse.StorageContexts())
+		stdout, _, code := runRadx(t, "store", "--host", "127.0.0.1", "--port", strconv.Itoa(peer.port),
+			"--called-ae", "RADX-SCP", "--workers", "1", "--timeout", "5s", path)
+		stores := peer.received()
+		if code != exitcode.Success || len(stores) != 1 {
+			t.Fatalf("exit code = %d with %d C-STOREs, want success with one", code, len(stores))
+		}
+		if !strings.Contains(stdout, stores[0].syntax.Name()) {
+			t.Errorf("human output = %q, want the name of the transfer syntax the peer received, %q",
+				stdout, stores[0].syntax.Name())
+		}
+	})
+
 	t.Run("CodecUnavailable", func(t *testing.T) {
 		path, file := readStoreCLIFixture(t, "liver_j2k.dcm", dicom.JPEG2000Lossless)
 		pixels, err := dicom.NewPixelData(file.DataSet, dicom.JPEG2000Lossless)
