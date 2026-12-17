@@ -49,6 +49,9 @@ legacy codebase (`legacy-main`) and are not continued here.
   context for a data set without Pixel Data now returns `dimse.AssociationNoAcceptedContext`. (#188)
 - When an existing `dimse.GetHandler` or `dimse.MoveHandler` yields an instance with encapsulated pixel data, the
   server counts one failed sub-operation and continues the retrieve. (#188)
+- The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding
+  agents: a Claude Code skill, hooks and a status line, the MCP server entries, and a section in `AGENTS.md`. The
+  graph cache `graft/` is ignored by git. This changes no Go code. (#187)
 
 ### Fixed
 
