@@ -355,6 +355,8 @@ Lossless (CharLS). With the relevant tag disabled, requesting decoded frames fro
 typed `dicom.ErrCodecUnavailable` naming the transfer syntax: a clear failure, never a build break or a silent
 partial image (PRD §7.3).
 
+Full [`radx` release archives](../reference/cli.md#download-radx) include these optional codecs. The [radx codec packaging decision](../development/radx-codec-packaging.md) leaves the library defaults unchanged.
+
 The CGo codecs and their build tags and backing libraries:
 
 - `dicom_openjpeg` — OpenJPEG (`libopenjp2`): JPEG 2000 and High-Throughput JPEG 2000.

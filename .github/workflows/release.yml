@@ -1,30 +1,8 @@
-# Release engineering for the radx CLI.
-#
-# go-radx is a Go LIBRARY (versioned by git tags + semver, consumed through the module proxy) plus
-# one binary artifact: the `radx` command-line interface, which lives in its own module at cmd/radx.
-# This workflow builds and publishes only that CLI; the library itself needs no binary release.
-#
-# Two jobs:
-#   - `release` runs only on a pushed `v*` tag. It builds the cross-platform `radx` binaries with
-#     GoReleaser, generates an SBOM (CycloneDX + SPDX via syft) per archive, signs the checksums
-#     file with cosign keyless (Sigstore/Fulcio over the GitHub OIDC token — no stored key), and
-#     attaches SLSA build provenance to every published artifact.
-#   - `validate` runs on every push and pull request to main (NOT tag-gated). It runs
-#     `goreleaser check` and a full `goreleaser release --snapshot --clean` (build + archive + SBOM,
-#     no publish, no signing), so the release config is exercised on every change rather than first
-#     discovered to be broken at tag time.
-#
-# Workflow-author invariant: NEVER reference the `runner`, `steps`, `needs`, or `job` contexts inside
-# a workflow- or job-level `env:` block. Only github/env/vars/secrets/inputs/matrix are valid there;
-# anything else fails the whole workflow at startup (the class of failure that bit ci.yml). Where a
-# step needs a RUNNER_TEMP-derived path, set it from the always-present `$RUNNER_TEMP` shell variable
-# inside a step via `$GITHUB_ENV`, never in an env block.
 name: release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
     branches: [main]
   pull_request:
     branches: [main]
@@ -32,93 +10,261 @@ on:
 permissions:
   contents: read
 
-# Opt the Node20-based actions into the Node24 runtime ahead of the forced migration, matching ci.yml.
-# Only literal/github/env-context values are legal in a workflow-level env block; this is a literal.
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
-  release:
-    name: Build, sign, SBOM, and publish the radx release
-    # Only a pushed v* tag publishes a release. PRs and branch pushes never reach this job.
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      # Least privilege for a signed, provenance-bearing release:
-      contents: write # create the GitHub release and upload archives, checksums, SBOMs, signatures
-      id-token: write # mint the OIDC token cosign and the provenance attestor exchange for a cert
-      attestations: write # write the SLSA build-provenance attestation for each artifact
+  build:
+    name: Build radx (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix: &targets
+        include:
+          - target: linux-amd64
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64@sha256:daedec8eee37001857cff8e048a301ccb6b70ac8e3c7200b6c431a8748028e96
+          - { target: darwin-amd64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: windows-amd64, runner: windows-2025, build_runner: ubuntu-24.04, cpu: x86_64 }
+          - { target: windows-arm64, runner: windows-11-arm, build_runner: ubuntu-24.04, cpu: aarch64 }
+    runs-on: ${{ matrix.build_runner || matrix.runner }}
+    container: ${{ matrix.container || '' }}
+    env:
+      GOWORK: "off"
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # GoReleaser needs the full history and tags to compute the version and changelog context.
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+          persist-credentials: false
+      - name: Trust the runner checkout in the build container
+        if: matrix.container != ''
+        shell: bash
+        run: |
+          {
+            echo "GIT_CONFIG_COUNT=1"
+            echo "GIT_CONFIG_KEY_0=safe.directory"
+            echo "GIT_CONFIG_VALUE_0=$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
-          go-version: "1.27.5" # the pinned toolchain; matches mise.toml [tools]
-      - uses: anchore/sbom-action/download-syft@v0 # installs syft; goreleaser shells out to it
-      - uses: sigstore/cosign-installer@v3 # installs cosign for keyless checksum signing
-      - name: Run GoReleaser (build, archive, SBOM, sign, publish)
-        uses: goreleaser/goreleaser-action@v6
+          go-version: "1.27.5"
+          cache: false # Go's cache does not track changes to external C libraries.
+      - name: Install native build tools
+        shell: bash
+        run: |
+          if [[ "$AUDITWHEEL_POLICY" == manylinux_2_28 ]]; then
+            dnf install -y cmake nasm pkgconf-pkg-config
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential cmake nasm pkg-config
+          else
+            command -v nasm >/dev/null || brew install nasm
+            command -v pkg-config >/dev/null || brew install pkgconf
+          fi
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          distribution: goreleaser
-          version: "~> v2" # pin the GoReleaser v2 line; never `latest`
-          # The CLI config lives beside its module; the workspace dir keeps `main: .` and the
-          # `replace ../..` resolving the in-tree library, matching the cmd-radx CI job.
-          workdir: cmd/radx
-          args: release --clean
+          path: ${{ runner.temp }}/radx-codec-sources/*.tar.gz
+          key: release-codecs-${{ hashFiles('tools/versions') }}
+      - name: Install Windows cross-toolchain
+        if: startsWith(matrix.target, 'windows-')
+        shell: bash
         env:
-          # GITHUB_TOKEN is a secret context, which IS valid in a step-level env block.
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The tag that started this run. Without it GoReleaser selects a tag itself, and a commit
-          # can also carry the tag of a nested library module (`pdftext/vX.Y.Z`).
-          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
-      - name: Attest build provenance for the release artifacts
-        uses: actions/attest-build-provenance@v2
+          CPU: ${{ matrix.cpu }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          version=$(sed -n 's/^llvm-mingw\.version=//p' tools/versions)
+          sha256=$(sed -n 's/^llvm-mingw\.sha256=//p' tools/versions)
+          toolchain="llvm-mingw-$version-ucrt-ubuntu-22.04-x86_64"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$toolchain.tar.xz" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/$toolchain.tar.xz"
+          printf '%s  %s\n' "$sha256" "$toolchain.tar.xz" | sha256sum -c -
+          tar -xf "$toolchain.tar.xz"
+          {
+            echo "CC=$RUNNER_TEMP/$toolchain/bin/$CPU-w64-mingw32-clang"
+            echo "CXX=$RUNNER_TEMP/$toolchain/bin/$CPU-w64-mingw32-clang++"
+            echo "GOOS=windows"
+            echo "GOARCH=${TARGET#*-}"
+            echo "RADX_WINDOWS_CPU=$CPU"
+            echo "CGO_CPPFLAGS=-DCHARLS_STATIC -DOPJ_STATIC"
+            echo "CGO_LDFLAGS=-static -lc++"
+            echo "RADX_TOOLCHAIN_LICENSE=$RUNNER_TEMP/$toolchain/LICENSE.TXT"
+          } >> "$GITHUB_ENV"
+      - name: Build pinned static codec libraries
+        shell: bash
+        run: |
+          prefix="$RUNNER_TEMP/radx-codecs"
+          bash tools/build-release-codecs.sh "$RUNNER_TEMP/radx-codec-sources" "$prefix"
+          {
+            echo "PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig"
+            echo "PKG_CONFIG_PATH="
+            echo "PKG_CONFIG=$GITHUB_WORKSPACE/tools/pkg-config-static.sh"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/native"
+          cp -R "$prefix/licenses" "$RUNNER_TEMP/native/"
+          cp LICENSE "$RUNNER_TEMP/native/licenses/radx.txt"
+          if [[ -n "${RADX_TOOLCHAIN_LICENSE:-}" ]]; then
+            cp "$RADX_TOOLCHAIN_LICENSE" "$RUNNER_TEMP/native/licenses/llvm-mingw.txt"
+          fi
+      - name: Select tag and build mode
+        id: options
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag=$(git describe --tags --match 'v*' --abbrev=0)
+            echo "snapshot=--snapshot" >> "$GITHUB_OUTPUT"
+          fi
+          echo "GORELEASER_CURRENT_TAG=$tag" >> "$GITHUB_ENV"
+          test "$(go env GOOS)-$(go env GOARCH)" = "$TARGET"
+          binary=radx
+          if [[ "$TARGET" == windows-* ]]; then
+            binary=radx.exe
+          fi
+          {
+            echo "native_dir=$RUNNER_TEMP/native"
+            echo "binary=$RUNNER_TEMP/native/$binary"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          TARGET: ${{ matrix.target }}
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
         with:
-          # Provenance over every archive, the checksums file, and the per-archive SBOMs GoReleaser
-          # wrote under cmd/radx/dist. The sboms block names documents `${artifact}.cyclonedx.sbom.json`
-          # and `${artifact}.spdx.sbom.json`, so `*.sbom.json` attests both renderings.
+          version: v2.20.6
+          workdir: cmd/radx
+          args: build --clean --single-target --output "${{ steps.options.outputs.binary }}" ${{ steps.options.outputs.snapshot }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-${{ matrix.target }}
+          path: ${{ steps.options.outputs.native_dir }}
+          if-no-files-found: error
+
+  package:
+    name: Package full radx archives
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.27.5"
+          cache-dependency-path: cmd/radx/go.sum
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/prebuilt
+      - name: Stage native builds and license notices
+        id: options
+        shell: bash
+        run: |
+          prebuilt="$RUNNER_TEMP/prebuilt"
+          for target in "$prebuilt"/native-*; do
+            mv "$target" "$prebuilt/${target##*/native-}"
+          done
+          cp -R "$prebuilt/linux-amd64/licenses" cmd/radx/
+          cp "$prebuilt/windows-amd64/licenses/llvm-mingw.txt" cmd/radx/licenses/
+          echo "RADX_PREBUILT=$prebuilt" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag=$(git describe --tags --match 'v*' --abbrev=0)
+            echo "snapshot=--snapshot --skip=sign,publish" >> "$GITHUB_OUTPUT"
+          fi
+          echo "GORELEASER_CURRENT_TAG=$tag" >> "$GITHUB_ENV"
+      - uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0
+        with:
+          syft-version: v1.34.2
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.5
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        with:
+          version: v2.20.6
+          workdir: cmd/radx
+          args: check
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6
+        with:
+          version: v2.20.6
+          workdir: cmd/radx
+          args: release --clean ${{ steps.options.outputs.snapshot || '--skip=publish' }}
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
           subject-path: |
             cmd/radx/dist/*.tar.gz
             cmd/radx/dist/*.zip
             cmd/radx/dist/*_checksums.txt
             cmd/radx/dist/*.sbom.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: radx-release
+          path: |
+            cmd/radx/dist/*.tar.gz
+            cmd/radx/dist/*.zip
+            cmd/radx/dist/*_checksums.txt
+            cmd/radx/dist/*.sbom.json
+            cmd/radx/dist/*.sigstore.json
+          if-no-files-found: error
 
   validate:
-    name: Validate the release config (goreleaser check + snapshot, no publish)
-    # Exercise the release pipeline on every change without publishing, so a broken config is caught
-    # in PR review rather than at tag time. Never runs on a tag (that is the release job's lane).
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/v'))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read # snapshot builds nothing that needs write; least privilege
+    name: Verify packaged radx (${{ matrix.target }})
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix: *targets
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container || '' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          go-version: "1.27.5"
-      - uses: anchore/sbom-action/download-syft@v0 # syft so the snapshot exercises SBOM generation
-      - name: goreleaser check (config is structurally valid)
-        uses: goreleaser/goreleaser-action@v6
+          name: radx-release
+          path: ${{ runner.temp }}/release
+      - name: Verify the target archive without installing codecs
+        shell: bash
+        run: bash tools/check-release-codecs.sh "$RUNNER_TEMP/release" "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+
+  release:
+    name: Publish verified radx assets to a draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          distribution: goreleaser
-          version: "~> v2"
-          workdir: cmd/radx
-          args: check
-      - name: Select the latest radx tag
-        # The nearest tag can be the tag of a nested library module (`pdftext/vX.Y.Z`). GoReleaser
-        # cannot read that as a version, and the snapshot build then fails. Name the latest `v*` tag.
-        run: echo "GORELEASER_CURRENT_TAG=$(git describe --tags --match 'v*' --abbrev=0)" >> "$GITHUB_ENV"
-      - name: goreleaser release --snapshot (build + archive + SBOM, no publish, no sign)
-        uses: goreleaser/goreleaser-action@v6
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          distribution: goreleaser
-          version: "~> v2"
-          workdir: cmd/radx
-          # --snapshot disables PUBLISHING but still runs the signs block; signing needs cosign + the
-          # OIDC token that only exist in the tag-gated release job, so skip it here. SBOM stays (syft
-          # is installed above), exercising the build, archive, checksum, and SBOM config end to end.
-          args: release --snapshot --clean --skip=sign
+          name: radx-release
+          path: ${{ runner.temp }}/release
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == v0.* || "$GITHUB_REF_NAME" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/release/* \
+            --verify-tag --draft "${flags[@]}" --title "radx ${GITHUB_REF_NAME#v}" \
+            --notes-file cmd/radx/release-notes.md

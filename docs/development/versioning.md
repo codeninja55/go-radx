@@ -133,8 +133,7 @@ The `radx` CLI is released as a signed binary. Each tagged `v*` release is built
 [`.github/workflows/release.yml`](../../.github/workflows/release.yml) with
 [GoReleaser](https://goreleaser.com/) and carries:
 
-- Cross-platform archives for linux, macOS, and Windows on amd64 and arm64, each stamping the build
-  version, commit, and date into `radx --version` via linker flags.
+- Full archives for Linux, macOS, and Windows on amd64 and arm64. Each bundles codec license notices and stamps the build version, commit, and date into `radx --version`.
 - A `checksums.txt` listing the SHA-256 of every archive.
 - A `cosign` keyless signature over the checksums file. Signing uses Sigstore with the GitHub Actions
   OIDC token, so there is no long-lived signing key to manage; verify it with
@@ -145,9 +144,9 @@ The `radx` CLI is released as a signed binary. Each tagged `v*` release is built
   [`actions/attest-build-provenance`](https://github.com/actions/attest-build-provenance) and
   verifiable with `gh attestation verify`.
 
-These artifacts are produced only by the tag-triggered release pipeline. A `goreleaser check` and a
-no-publish snapshot build run on every pull request, so the release configuration is exercised before
-a tag is ever pushed.
+Tag builds produce signed and attested artifacts. The workflow runs `goreleaser check` and assembles an unsigned snapshot on every pull request. Both paths verify the packaged binaries on native runners. Only tag builds that pass verification create a draft GitHub release.
+
+See the [CLI download guidance](../reference/cli.md#download-radx) for supported targets and codecs. See the [radx codec packaging decision](radx-codec-packaging.md) for the full-build design.
 
 ## See also
 

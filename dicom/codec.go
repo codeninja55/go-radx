@@ -1,8 +1,10 @@
 package dicom
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // Codec decodes, and where an encoder exists encodes, one transfer syntax's pixel
@@ -89,6 +91,25 @@ var defaultCodecs = &codecRegistry{byTS: make(map[TransferSyntax]Codec)}
 // other goroutines read the registry, is a data race and is not supported.
 func RegisterCodec(c Codec) {
 	defaultCodecs.byTS[c.TransferSyntax()] = c
+}
+
+// CodecCapability describes a registered pixel decoder and whether it can also encode.
+type CodecCapability struct {
+	TransferSyntax TransferSyntax
+	CanEncode      bool
+}
+
+// RegisteredCodecs returns the pixel codecs available in this build, ordered by transfer syntax UID.
+// Every listed codec can decode. A transfer syntax with no registered codec is not listed.
+func RegisteredCodecs() []CodecCapability {
+	codecs := make([]CodecCapability, 0, len(defaultCodecs.byTS))
+	for ts, codec := range defaultCodecs.byTS {
+		codecs = append(codecs, CodecCapability{TransferSyntax: ts, CanEncode: codec.CanEncode()})
+	}
+	slices.SortFunc(codecs, func(a, b CodecCapability) int {
+		return cmp.Compare(a.TransferSyntax, b.TransferSyntax)
+	})
+	return codecs
 }
 
 // lookupCodec returns the codec registered for ts. The native codecs cover the four
