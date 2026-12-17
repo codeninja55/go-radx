@@ -45,6 +45,9 @@ build() {
 version=$(pin openjpeg version)
 build openjpeg "$version" "https://github.com/uclouvain/openjpeg/archive/refs/tags/v$version.tar.gz" LICENSE \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON -DBUILD_CODEC=OFF -DBUILD_TESTING=OFF
+# OpenJPEG 2.5.4 may prefix CMake's already formed -lpthread flag with another -l.
+sed -i.bak 's/-l-lpthread/-lpthread/g' "$prefix/lib/pkgconfig/libopenjp2.pc"
+rm "$prefix/lib/pkgconfig/libopenjp2.pc.bak"
 
 version=$(pin libjpeg-turbo version)
 build libjpeg-turbo "$version" "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/$version/libjpeg-turbo-$version.tar.gz" LICENSE.md \
