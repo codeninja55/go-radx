@@ -69,8 +69,8 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 
 // Store transmits one data set via C-STORE (PS3.4 B.2). WithStoreTransferSyntax declares its
 // transfer syntax. Encapsulated pixel data requires an accepted context for the SOP Class with
-// that exact syntax. Without pixel data, an encapsulated declaration prefers an exact context
-// and permits an uncompressed context as a fallback. An uncompressed or absent declaration
+// that exact syntax. Without pixel data, an encapsulated declaration selects only an
+// uncompressed context (PS3.5 A.4). An uncompressed or absent declaration
 // selects only an uncompressed context. Store encodes the data set in the selected syntax.
 // A missing context returns an *AssociationError of kind AssociationNoAcceptedContext before
 // any PDU is sent: it never reports success on work it did not do (PRD §9.2 fail-closed).
@@ -231,8 +231,9 @@ type storageContext struct {
 func selectStorageContext(
 	sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, hasPixelData bool, candidates []storageContext,
 ) (uint8, dicom.TransferSyntax, bool) {
-	preferExact := isEncapsulatedDeclaration(declared)
-	allowUncompressed := !preferExact || !hasPixelData
+	// An encapsulated transfer syntax applies only when Pixel Data is present (PS3.5 A.4).
+	preferExact := isEncapsulatedDeclaration(declared) && hasPixelData
+	allowUncompressed := !preferExact
 	var uncompressed storageContext
 	var foundUncompressed bool
 	for _, candidate := range candidates {

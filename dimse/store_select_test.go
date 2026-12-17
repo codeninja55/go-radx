@@ -30,7 +30,8 @@ func TestStorageContextSelection(t *testing.T) {
 		{"only encapsulated context for native pixels", "", true, []dicom.TransferSyntax{j2k}, 0, "", false},
 		{"first uncompressed context", "", true, []dicom.TransferSyntax{j2k, evr, ivr}, 5, evr, true},
 		{"implicit accepted for explicit declaration", evr, true, []dicom.TransferSyntax{ivr}, 3, ivr, true},
-		{"exact preferred without pixels", j2k, false, []dicom.TransferSyntax{evr, j2k}, 5, j2k, true},
+		{"uncompressed over exact without pixels", j2k, false, []dicom.TransferSyntax{j2k, evr}, 5, evr, true},
+		{"only exact context without pixels", j2k, false, []dicom.TransferSyntax{j2k}, 0, "", false},
 		{"uncompressed fallback without pixels", j2k, false, []dicom.TransferSyntax{evr}, 3, evr, true},
 		{"no exact or fallback without pixels", j2k, false, []dicom.TransferSyntax{jls}, 0, "", false},
 	}

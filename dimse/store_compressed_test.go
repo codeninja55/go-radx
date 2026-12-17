@@ -427,8 +427,8 @@ func TestStoreDeclaredCompressedWithoutPixelData(t *testing.T) {
 		wantID    uint8
 		wantTS    dicom.TransferSyntax
 	}{
-		{"exact syntax preferred", []dicom.TransferSyntax{dicom.ExplicitVRLittleEndian, declared}, 3, declared},
-		{"uncompressed fallback", []dicom.TransferSyntax{dicom.ExplicitVRLittleEndian}, 1, dicom.ExplicitVRLittleEndian},
+		{"exact syntax also accepted", []dicom.TransferSyntax{dicom.ExplicitVRLittleEndian, declared}, 1, dicom.ExplicitVRLittleEndian},
+		{"only uncompressed accepted", []dicom.TransferSyntax{dicom.ExplicitVRLittleEndian}, 1, dicom.ExplicitVRLittleEndian},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			supported := []PresentationContext{NewPresentationContext(1, sopClass, tt.supported...)}
