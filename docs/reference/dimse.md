@@ -1023,7 +1023,10 @@ Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.Fil
   the server releases the current association and opens another with the preset and all known pairs.
 - An uncompressed retrieve uses one association. When every open succeeds, the server opens one association for the
   first match, plus one for each later distinct pair it has not proposed before.
-- If the destination never opens, the server dials it once. It counts every match as a failed sub-operation.
+- If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. A
+  lossless instance then goes decompressed, and a lossy instance counts as a failure.
+- If the destination never opens, the server dials it at most twice. It counts every match as a failed
+  sub-operation.
 - If a replacement association fails to open, the server counts one failure and forgets the new pair. For the next
   instance, the server opens an association with the pairs that the destination accepted before. A later instance
   with the same pair tries the larger proposal again.

@@ -168,8 +168,9 @@ an archive reads its instances with `dicom.ReadFile`.
 The Move SCP opens the destination association for the first matched instance, as the brainstorm agreed. An earlier
 version of this design opened it with `StorageContexts()` before the first match and answered `0xA702` on a failure.
 PS3.4 C.4.2.3.1 counts a sub-operation that the SCP cannot initiate as a failed sub-operation, so a destination that
-does not open now counts every instance as failed. The SCP dials such a destination once. A retrieve of uncompressed
-instances still opens one association with the same proposals as before.
+does not open now counts every instance as failed. The SCP dials such a destination at most twice: once with the pair
+of the first instance, and once with the Storage preset alone, because the first refusal can concern the pair. A
+retrieve of uncompressed instances still opens one association with the same proposals as before.
 
 A small unexported type owns the destination association for one retrieve. It holds the current association and the
 set of compressed pairs that it proposed. For each instance:

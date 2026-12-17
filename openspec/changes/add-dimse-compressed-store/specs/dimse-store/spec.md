@@ -272,7 +272,7 @@ every compressed pair seen so far in the retrieve.
 
 - **WHEN** a C-MOVE matches two instances and the destination refuses every connection
 - **THEN** the final C-MOVE response has a Failure status and reports two failed sub-operations
-- **AND** the Move SCP dialled the destination once
+- **AND** the Move SCP dialled the destination at most twice
 
 #### Scenario: Uncompressed retrieve opens one association
 
