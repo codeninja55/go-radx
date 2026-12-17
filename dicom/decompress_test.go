@@ -175,4 +175,55 @@ func TestDecompressPixelDataRefusesExtraRLESegments(t *testing.T) {
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 2*side*side {
 		t.Errorf("allocated %d bytes, want at most the limit of %d", allocated, 2*side*side)
 	}
+
+	// A one-bit image has no valid RLE form, and the decoder would give one byte for each pixel.
+	src.Geometry.BitsAllocated = 1
+	runtime.ReadMemStats(&before)
+	_, err = DecompressPixelData(t.Context(), src, ExplicitVRLittleEndian, 2*side*side)
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, ErrDecodedFrameMismatch) || allocated > side*side {
+		t.Errorf("one-bit geometry: error = %v with %d bytes allocated, want ErrDecodedFrameMismatch before any decode", err, allocated)
+	}
+}
+
+// The decoders give little-endian samples, so a big-endian target would hold swapped values.
+func TestDecompressPixelDataRefusesABigEndianTarget(t *testing.T) {
+	compressed, err := Transcode(twoFrameNativePixelData(t), RLELossless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecompressPixelData(t.Context(), compressed, ExplicitVRBigEndian, 0); !errors.Is(err, ErrEncodeUnsupported) {
+		t.Errorf("error = %v, want ErrEncodeUnsupported", err)
+	}
+}
+
+// Native frames are packed without padding between them (PS3.5 8.1.1). Each decoded frame ends on a
+// byte, so two frames of 9 one-bit pixels cannot be joined.
+func TestDecompressPixelDataRefusesFramesThatEndInsideAByte(t *testing.T) {
+	codec := &hookCodec{onDecode: func(int) []byte { return make([]byte, 2) }}
+	src := hookedPixelData(t, codec)
+	src.Geometry.Rows, src.Geometry.Columns, src.Geometry.BitsAllocated = 3, 3, 1
+	_, err := DecompressPixelData(t.Context(), src, ExplicitVRLittleEndian, 0)
+	if !errors.Is(err, ErrDecodedFrameMismatch) || codec.calls != 0 {
+		t.Errorf("error = %v after %d decode calls, want ErrDecodedFrameMismatch before any decode", err, codec.calls)
+	}
+}
+
+func TestNativeFrameLength(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		geom PixelGeometry
+		want int64
+	}{
+		{"one-bit, rounded to a byte", PixelGeometry{Rows: 3, Columns: 3, SamplesPerPixel: 1, BitsAllocated: 1}, 2},
+		// 2^32 bits: an int of 32 bits holds zero for this frame.
+		{"512 MiB", PixelGeometry{Rows: 16384, Columns: 16384, SamplesPerPixel: 1, BitsAllocated: 16}, 512 << 20},
+		{"largest fields", PixelGeometry{Rows: 65535, Columns: 65535, SamplesPerPixel: 65535, BitsAllocated: 65535}, 2305702274946531329},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := nativeFrameLength(tt.geom); got != tt.want {
+				t.Errorf("nativeFrameLength = %d, want %d", got, tt.want)
+			}
+		})
+	}
 }
