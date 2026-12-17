@@ -33,7 +33,7 @@ This ADR supersedes ADR 0001 for lossless pixel data. ADR 0001 still holds for l
   frames of 1-bit samples end inside a byte, or a sequence item holds encapsulated Pixel Data (for example a
   compressed icon).
 - Only the 32-bit length is the size waiver of the standard. A missing decoder, the limit of the AE and the other
-  cases are limits of this implementation, so such a send does not conform.
+  cases are limits of this implementation.
 - The fallback uses a little-endian uncompressed context only. The decoders give little-endian samples.
 - A pure-Go build decodes RLE Lossless only. The JPEG, JPEG-LS and JPEG 2000 decoders need the optional CGo build
   tags. Without them, a lossless file in those syntaxes still fails for a peer that refuses its transfer syntax.
