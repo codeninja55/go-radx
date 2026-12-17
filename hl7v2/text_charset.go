@@ -24,7 +24,7 @@ func (m *Message) UnescapeText(value string) (string, bool) {
 	}
 	text, notes := unescape(value, m.Enc, escapeConfig{}, func(raw string) (string, bool) {
 		if charset != nil {
-			decoded, err := (parseConfig{charset: charset}).decodeCharset([]byte(raw))
+			decoded, err := charset.NewDecoder().Bytes([]byte(raw))
 			// Some decoders replace invalid input without reporting an error.
 			return string(decoded), err == nil && utf8.Valid(decoded) && !strings.ContainsRune(string(decoded), utf8.RuneError)
 		}

@@ -4,7 +4,24 @@ import (
 	"testing"
 
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/unicode"
 )
+
+func TestHexTextUsesWireByteOrder(t *testing.T) {
+	wire, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().Bytes([]byte("MSH|^~\\&|||||||||||2.5.1\r"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, policy := range []unicode.BOMPolicy{unicode.UseBOM, unicode.ExpectBOM} {
+		container, err := ParseAny(wire, WithCharset(unicode.UTF16(unicode.BigEndian, policy)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := container.(*Message).UnescapeText(`\XE900\`); !ok || got != "é" {
+			t.Errorf("policy %v: got %q, %t; want é, true", policy, got, ok)
+		}
+	}
+}
 
 func TestMSH18TextCharset(t *testing.T) {
 	if charset := declaredTextCharset("8859/1"); charset == nil {

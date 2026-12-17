@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/unicode"
 )
 
 // parseConfig holds the resolved options for a single Parse call. It is never a
@@ -48,13 +49,23 @@ func newParseConfig(opts ...ParseOption) parseConfig {
 // decodeCharset returns b decoded from cfg.charset to UTF-8, or b unchanged when
 // no charset option was given. A decode error is surfaced as a *ParseError so a
 // caller handles it like any other malformed input.
-func (cfg parseConfig) decodeCharset(b []byte) ([]byte, error) {
+func (cfg *parseConfig) decodeCharset(b []byte) ([]byte, error) {
 	if cfg.charset == nil || cfg.charsetDecoded {
 		return b, nil
 	}
 	decoded, err := cfg.charset.NewDecoder().Bytes(b)
 	if err != nil {
 		return nil, &ParseError{Offset: 0, Reason: "charset decode failed: " + err.Error()}
+	}
+	// Hex escapes are fragments of the same stream, without their own BOM.
+	switch cfg.charset {
+	case unicode.UTF16(unicode.BigEndian, unicode.UseBOM), unicode.UTF16(unicode.LittleEndian, unicode.UseBOM),
+		unicode.UTF16(unicode.BigEndian, unicode.ExpectBOM), unicode.UTF16(unicode.LittleEndian, unicode.ExpectBOM):
+		if bytes.HasPrefix(b, []byte{0xff, 0xfe}) {
+			cfg.charset = unicode.UTF16(unicode.LittleEndian, unicode.IgnoreBOM)
+		} else if bytes.HasPrefix(b, []byte{0xfe, 0xff}) {
+			cfg.charset = unicode.UTF16(unicode.BigEndian, unicode.IgnoreBOM)
+		}
 	}
 	return decoded, nil
 }

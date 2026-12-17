@@ -100,9 +100,7 @@ func ParseAny(b []byte, opts ...ParseOption) (Container, error) {
 	if err != nil {
 		return nil, err
 	}
-	dispatchOpts := make([]ParseOption, len(opts), len(opts)+1)
-	copy(dispatchOpts, opts)
-	dispatchOpts = append(dispatchOpts, withDecodedCharset)
+	dispatchOpts := []ParseOption{WithCharset(cfg.charset), withDecodedCharset}
 
 	switch leadingSegmentID(decoded) {
 	case "MSH":
