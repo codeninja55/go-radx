@@ -305,3 +305,52 @@ func TestServeMoveCancelDuringCountAnswersCancel(t *testing.T) {
 		}
 	}
 }
+
+// singleSlotMoveHandler models a handler whose count and match stream share one resource, such as a
+// pool with one connection. The stream holds the slot from the MoveFile call until its iterator ends.
+type singleSlotMoveHandler struct {
+	*movingFindHandler
+	slot chan struct{}
+}
+
+func (h singleSlotMoveHandler) CountRetrieve(ctx context.Context, _ *dicom.DataSet, _ QueryLevel, _ OpInfo) (int, bool) {
+	select {
+	case h.slot <- struct{}{}:
+		<-h.slot
+		return len(h.instances), true
+	case <-time.After(300 * time.Millisecond):
+	case <-ctx.Done():
+	}
+	return 0, false
+}
+
+func (h singleSlotMoveHandler) MoveFile(
+	_ context.Context, _ *dicom.DataSet, _ QueryLevel, _ AETitle, _ OpInfo,
+) iter.Seq2[Status, *dicom.File] {
+	h.slot <- struct{}{}
+	return func(yield func(Status, *dicom.File) bool) {
+		defer func() { <-h.slot }()
+		for _, ds := range h.instances {
+			if !yield(StatusMovePending, &dicom.File{DataSet: ds}) {
+				return
+			}
+		}
+	}
+}
+
+func TestServeMoveCountsBeforeItStartsTheMatches(t *testing.T) {
+	handler := singleSlotMoveHandler{
+		&movingFindHandler{instances: []*dicom.DataSet{instanceDataset("1.2.3.1"), instanceDataset("1.2.3.2")}},
+		make(chan struct{}, 1),
+	}
+	_, destAddr, _ := startDestinationSCP(t)
+	moveAddr := startMoveServer(t, handler, map[AETitle]string{"RADX-DEST": destAddr})
+	assoc, ctx, cancel := dialMoveServerSCU(t, moveAddr)
+	defer cancel()
+	out := collectRetrieve(t, assoc, assoc.Move(ctx, dicom.NewDataSet(), QueryLevelStudy, "RADX-DEST"))
+	_ = assoc.Release(ctx)
+	if !slices.Equal(out.remaining, []uint16{1, 0}) || out.terminal != StatusMoveSuccess {
+		t.Errorf("remaining = %v with %d unknown, terminal = %s, want [1 0] and Success",
+			out.remaining, out.unknown, out.terminal)
+	}
+}

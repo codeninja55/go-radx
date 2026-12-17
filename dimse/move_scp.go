@@ -253,10 +253,6 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 		return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, progress.counts(), progress.failedIdentifier(status))
 	}
 
-	instances := h.MoveFile(handlerCtx, query, level, dest, info)
-	matches := newFindMatchPump(handlerCtx, instances, sink, errorInfoFor(info))
-	defer matches.stop()
-
 	// A single inbound watcher reads the inbound association for an interleaved C-CANCEL-RQ for the
 	// lifetime of the sub-operation loop. A C-MOVE occupies the inbound association until it
 	// terminates (the sub-operation C-STOREs ride the separate destination association), so the only
@@ -268,8 +264,22 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, limits, cmd.MessageID, cancel)
 	defer watcher.stop()
 
-	// The count runs after the watcher starts, so a C-CANCEL-RQ interrupts a handler that waits.
+	// The count runs after the watcher starts, so a C-CANCEL-RQ interrupts a handler that waits. It
+	// runs before the handler starts its matches: a handler whose count and matches share a resource
+	// would otherwise wait on itself, because the first match waits for the loop below.
 	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
+	select {
+	case res := <-watcher.result:
+		if res.err != nil {
+			return res.err
+		}
+		return sendFinal(StatusMoveCancel)
+	default:
+	}
+
+	instances := h.MoveFile(handlerCtx, query, level, dest, info)
+	matches := newFindMatchPump(handlerCtx, instances, sink, errorInfoFor(info))
+	defer matches.stop()
 
 	for {
 		// Block on the next match from the handler OR an inbound C-CANCEL-RQ. A handler that blocks
