@@ -249,7 +249,6 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	defer cancel()
 
 	var progress retrieveProgress
-	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
 	sendFinal := func(status Status, counts SubOperationCounts) error {
 		return sendRetrieveResponse(ctx, acc, CommandCMoveRSP, cmd, pcID, status, counts, progress.failedIdentifier(status))
 	}
@@ -268,6 +267,9 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 	// the store to finish (PS3.4 C.4.2.2.3 "as soon as possible").
 	watcher := newFindCancelWatcher(handlerCtx, acc.Conn(), m, limits, cmd.MessageID, cancel)
 	defer watcher.stop()
+
+	// The count runs after the watcher starts, so a C-CANCEL-RQ interrupts a handler that waits.
+	progress.total, progress.totalKnown = countRetrieve(handlerCtx, h, query, level, info)
 
 	var counts SubOperationCounts
 	for {

@@ -376,6 +376,7 @@ func (c *StoreCmd) runWorker(
 			}
 			record(j.idx, storeResult{
 				File: j.path, SOPInstanceUID: sopInstance, Status: "failure", Error: message,
+				TransferSyntax: string(sent),
 			}, serr)
 			if !noContext {
 				releaseAssoc()

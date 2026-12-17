@@ -201,7 +201,8 @@ func (s *getSubOperationStore) send(
 	if err := validateStoreTransferSyntax(declared, pixelData, hasPixelData); err != nil {
 		return StatusStoreCannotUnderstand, false, nil
 	}
-	pcID, ts, ds, err := prepareStorage(ds, dicom.SOPClassUID(sopClass), declared, s.storageCandidates(dicom.SOPClassUID(sopClass)))
+	pcID, ts, ds, err := prepareStorage(
+		ctx, ds, dicom.SOPClassUID(sopClass), declared, s.storageCandidates(dicom.SOPClassUID(sopClass)))
 	if err != nil {
 		return StatusStoreCannotUnderstand, false, nil
 	}

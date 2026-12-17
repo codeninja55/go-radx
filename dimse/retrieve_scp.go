@@ -39,8 +39,10 @@ const maxFailedUIDListLength = 0xFFFE
 type retrieveProgress struct {
 	total      int
 	totalKnown bool
-	failed     []string
-	failedLen  int
+	// processed counts the Pending responses. The wire counts are 16-bit and wrap.
+	processed int
+	failed    []string
+	failedLen int
 }
 
 // fail records the SOP Instance UID of a failed sub-operation for the Failed SOP Instance UID List.
@@ -65,12 +67,13 @@ func (p *retrieveProgress) fail(ds *dicom.DataSet) {
 }
 
 // pending returns counts with the remaining sub-operations of a Pending response, when known.
+// Call it once for each matched instance.
 func (p *retrieveProgress) pending(counts SubOperationCounts) SubOperationCounts {
+	p.processed++
 	if !p.totalKnown {
 		return counts
 	}
-	done := int(counts.Completed) + int(counts.Failed) + int(counts.Warning)
-	counts.Remaining = uint16(min(max(p.total-done, 0), math.MaxUint16)) //nolint:gosec // bounded by min and max
+	counts.Remaining = uint16(min(max(p.total-p.processed, 0), math.MaxUint16)) //nolint:gosec // bounded by min and max
 	counts.RemainingKnown = true
 	return counts
 }

@@ -2,6 +2,8 @@ package dimse
 
 import (
 	"bytes"
+	"context"
+	"encoding/binary"
 	"errors"
 	"testing"
 
@@ -53,9 +55,7 @@ func rleStoreFixture(t *testing.T, name string) *dicom.File {
 }
 
 func TestStoreDecompressesLosslessPixelData(t *testing.T) {
-	for _, accepted := range []dicom.TransferSyntax{
-		dicom.ImplicitVRLittleEndian, dicom.ExplicitVRLittleEndian, dicom.ExplicitVRBigEndian,
-	} {
+	for _, accepted := range []dicom.TransferSyntax{dicom.ImplicitVRLittleEndian, dicom.ExplicitVRLittleEndian} {
 		t.Run(accepted.Name(), func(t *testing.T) {
 			original := readStoreFixture(t, "MR2_UNCI.dcm")
 			file := rleStoreFixture(t, "MR2_UNCI.dcm")
@@ -200,6 +200,130 @@ func TestNativePixelDataLength(t *testing.T) {
 			got, fits := nativePixelDataLength(tt.geometry)
 			if got != tt.want || fits != tt.fits {
 				t.Errorf("length = %d, fits = %t, want %d, %t", got, fits, tt.want, tt.fits)
+			}
+		})
+	}
+}
+
+func TestStoreDoesNotDecompressForBigEndianContext(t *testing.T) {
+	// The decoders give little-endian samples, so a Big Endian context would change 16-bit values.
+	file := rleStoreFixture(t, "MR2_UNCI.dcm")
+	declared := file.Meta.TransferSyntaxUID
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	supported := []PresentationContext{NewPresentationContext(1, sopClass, dicom.ExplicitVRBigEndian)}
+	proposed := []PresentationContext{
+		NewPresentationContext(1, sopClass, dicom.ExplicitVRBigEndian),
+		NewPresentationContext(3, sopClass, declared),
+	}
+	assoc, _ := associateToStoreServer(t, supported, proposed, &storeOnlyHandler{status: StatusStoreSuccess})
+	_, err := assoc.Store(t.Context(), file.DataSet, WithStoreTransferSyntax(declared))
+	assocErr, ok := errors.AsType[*AssociationError](err)
+	if !ok || assocErr.Kind != AssociationNoAcceptedContext || assocErr.TransferSyntax != declared {
+		t.Fatalf("Store error = %T, want a missing exact presentation context", err)
+	}
+}
+
+// rleFrame builds one RLE frame of segments byte planes, each a literal run of plane.
+func rleFrame(segments int, plane []byte) []byte {
+	header := make([]byte, 64)
+	binary.LittleEndian.PutUint32(header, uint32(segments))
+	segment := append([]byte{byte(len(plane) - 1)}, plane...)
+	if len(segment)%2 != 0 {
+		segment = append(segment, 0x80)
+	}
+	frame := header
+	for i := range segments {
+		binary.LittleEndian.PutUint32(frame[4+4*i:], uint32(len(frame)))
+		frame = append(frame, segment...)
+	}
+	return frame
+}
+
+// rleRGBDataSet holds two RGB frames of one row and two columns, one RLE frame for each entry of
+// segments. Three segments make a frame that matches the Image Pixel attributes.
+func rleRGBDataSet(t *testing.T, segments ...int) *dicom.DataSet {
+	t.Helper()
+	ds := dicom.NewDataSet()
+	ds.SetString(tagSOPClassUID, "1.2.840.10008.5.1.4.1.1.7")
+	ds.SetString(tagSOPInstanceUID, "1.2.3.4.5")
+	for tag, value := range map[dicom.Tag]int64{
+		dicom.TagSamplesPerPixel: 3, dicom.TagPlanarConfiguration: 0, dicom.TagRows: 1, dicom.TagColumns: 2,
+		dicom.TagBitsAllocated: 8, dicom.TagBitsStored: 8, dicom.TagHighBit: 7, dicom.TagPixelRepresentation: 0,
+	} {
+		ds.Set(dicom.Element{Tag: tag, VR: dicom.VRUS, Value: dicom.NewInts(dicom.VRUS, value)})
+	}
+	ds.SetString(dicom.TagPhotometricInterpretation, "RGB")
+	ds.SetString(dicom.TagNumberOfFrames, "2")
+	var encoded bytes.Buffer
+	if err := dicom.EncodeDataSet(&encoded, ds, dicom.RLELossless); err != nil {
+		t.Fatal(err)
+	}
+	item := func(tag uint16, value []byte) {
+		encoded.Write([]byte{0xFE, 0xFF, byte(tag), byte(tag >> 8)})
+		_ = binary.Write(&encoded, binary.LittleEndian, uint32(len(value)))
+		encoded.Write(value)
+	}
+	encoded.Write([]byte{0xE0, 0x7F, 0x10, 0x00, 'O', 'B', 0, 0, 0xFF, 0xFF, 0xFF, 0xFF})
+	item(0xE000, nil)
+	for _, count := range segments {
+		item(0xE000, rleFrame(count, []byte{1, 2}))
+	}
+	item(0xE0DD, nil)
+	out, err := dicom.DecodeDataSet(&encoded, dicom.RLELossless)
+	if err != nil {
+		t.Fatalf("decode crafted data set: %v", err)
+	}
+	return out
+}
+
+func TestDecompressForStorageChecksEachFrame(t *testing.T) {
+	const target = dicom.ExplicitVRLittleEndian
+	valid, err := decompressForStorage(t.Context(), rleRGBDataSet(t, 3, 3), dicom.RLELossless, target)
+	if err != nil {
+		t.Fatalf("two frames of three segments: %v", err)
+	}
+	pixels, _ := valid.Get(dicom.TagPixelData)
+	if value, ok := pixels.Value.(*dicom.Bytes); !ok || len(value.Bytes()) != 12 {
+		t.Error("two valid frames did not decompress to 12 bytes of native pixel data")
+	}
+	// Frames of 4 and 8 bytes total 12 bytes, the length of two valid frames, but a receiver would
+	// read pixels across the frame boundary.
+	_, err = decompressForStorage(t.Context(), rleRGBDataSet(t, 2, 4), dicom.RLELossless, target)
+	if _, ok := errors.AsType[*ValidationError](err); !ok {
+		t.Errorf("frames of two and four segments: error = %v, want *ValidationError", err)
+	}
+}
+
+func TestDecompressForStorageStopsWhenCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := decompressForStorage(ctx, rleRGBDataSet(t, 3, 3), dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+}
+
+func TestSubByteFramesPackContinuously(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		geometry dicom.PixelGeometry
+		want     bool
+	}{
+		{"8-bit", dicom.PixelGeometry{Rows: 1, Columns: 3, SamplesPerPixel: 1, BitsAllocated: 8, NumberOfFrames: 2}, true},
+		{"1-bit, one frame", dicom.PixelGeometry{Rows: 1, Columns: 3, SamplesPerPixel: 1, BitsAllocated: 1}, true},
+		{
+			"1-bit, frames end on a byte",
+			dicom.PixelGeometry{Rows: 2, Columns: 4, SamplesPerPixel: 1, BitsAllocated: 1, NumberOfFrames: 3}, true,
+		},
+		{
+			"1-bit, frames end inside a byte",
+			dicom.PixelGeometry{Rows: 1, Columns: 2, SamplesPerPixel: 1, BitsAllocated: 1, NumberOfFrames: 2}, false,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := framesEndOnByteBoundary(tt.geometry); got != tt.want {
+				t.Errorf("framesEndOnByteBoundary = %t, want %t", got, tt.want)
 			}
 		})
 	}
