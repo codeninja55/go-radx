@@ -83,8 +83,13 @@ func (d *moveDestination) association(
 	if err != nil {
 		return nil, err
 	}
-	d.release()
+	// A replacement release rides the move ctx so that a C-CANCEL-RQ or a shutdown interrupts a
+	// destination that withholds the A-RELEASE-RP.
+	d.release(ctx)
 	d.pairs = pairs
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	assoc, err := d.open(ctx, contexts)
 	if err != nil {
 		// Association setup wraps dial and negotiation errors. Use the handler context to
@@ -98,16 +103,16 @@ func (d *moveDestination) association(
 	return assoc, nil
 }
 
-func (d *moveDestination) release() {
+func (d *moveDestination) release(parent context.Context) {
 	if d.assoc == nil {
 		return
 	}
 	// Track and release every destination association; never fire-and-forget (PRD §9.4).
-	// The release rides a fresh context (NOT the move ctx, which may be cancelled) bounded
+	// The final release rides a fresh context (NOT the move ctx, which may be cancelled) bounded
 	// by the AE's ACSE timeout; a non-positive timeout means unbounded (mirroring AE.acseContext) so a
 	// Server configured with WithACSETimeout(0) still writes the A-RELEASE-RQ rather than handing the
 	// release an already-expired context.
-	releaseCtx := context.Background()
+	releaseCtx := parent
 	if d.acseTimeout > 0 {
 		var cancel context.CancelFunc
 		releaseCtx, cancel = context.WithTimeout(releaseCtx, d.acseTimeout)
@@ -216,7 +221,7 @@ func serveMoveMessage(ctx context.Context, acc *acse.Acceptor, h MoveFileHandler
 			return move.ae.Associate(ctx, destAddr, dest, contexts)
 		},
 	}
-	defer destination.release()
+	defer destination.release(context.Background())
 
 	// Derive a cancellable context for the handler so a C-CANCEL-RQ (or Server.Shutdown) stops its
 	// iterator.

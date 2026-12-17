@@ -51,6 +51,28 @@ func (a *moveDestinationProbe) Release(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// stalledReleaseProbe models a destination that withholds the A-RELEASE-RP.
+type stalledReleaseProbe struct {
+	moveStorageAssociation
+	started chan struct{}
+	stop    chan struct{}
+	closed  bool
+}
+
+func (a *stalledReleaseProbe) Release(ctx context.Context) error {
+	a.stop = make(chan struct{})
+	close(a.started)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-a.stop:
+		return errors.New("release stalled")
+	}
+}
+
+func (a *stalledReleaseProbe) unblock()        { close(a.stop) }
+func (a *stalledReleaseProbe) closeTransport() { a.closed = true }
+
 func TestMoveDestinationAssociation(t *testing.T) {
 	firstPair := StorageSyntax{SOPClass: "1.2.840.10008.5.1.4.1.1.2", TransferSyntax: dicom.JPEG2000Lossless}
 	secondPair := StorageSyntax{SOPClass: firstPair.SOPClass, TransferSyntax: dicom.JPEGLSLossless}
@@ -129,11 +151,43 @@ func TestMoveDestinationAssociation(t *testing.T) {
 			}
 		})
 	}
+	t.Run("cancel interrupts the replacement release", func(t *testing.T) {
+		current := &stalledReleaseProbe{started: make(chan struct{})}
+		destination := moveDestination{
+			assoc: current,
+			open: func(context.Context, []PresentationContext) (moveStorageAssociation, error) {
+				t.Error("unexpected destination open after cancel")
+				return nil, context.Canceled
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := destination.association(ctx, firstPair, true)
+			done <- err
+		}()
+		<-current.started
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("association error = %v, want context.Canceled", err)
+			}
+		case <-time.After(5 * time.Second):
+			current.unblock()
+			t.Fatal("cancel did not interrupt the replacement release")
+		}
+		if !current.closed || destination.assoc != nil {
+			t.Fatalf("closed = %t, current = %v, want a closed transport and no association",
+				current.closed, destination.assoc)
+		}
+	})
 	t.Run("release is idempotent", func(t *testing.T) {
 		current := &moveDestinationProbe{t: t}
 		destination := moveDestination{assoc: current}
-		destination.release()
-		destination.release()
+		destination.release(context.Background())
+		destination.release(context.Background())
 		if current.releases != 1 || destination.assoc != nil {
 			t.Fatalf("releases = %d, current = %v, want one release and no association", current.releases, destination.assoc)
 		}
@@ -283,7 +337,7 @@ func TestMoveDestinationClosesTransportWhenReleaseTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	destination := moveDestination{assoc: &Association{requestor: requestor}, acseTimeout: 50 * time.Millisecond}
-	destination.release()
+	destination.release(context.Background())
 	if err := <-peerResult; !errors.Is(err, io.EOF) {
 		t.Fatalf("destination transport read after unanswered release = %v, want EOF", err)
 	}
