@@ -13,9 +13,11 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Added
 
 - `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])
-- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) plans full-only releases with bundled codecs for Linux and macOS on amd64 and arm64, with Windows deferred. ([#189])
+- The [radx codec packaging decision record](docs/development/radx-codec-packaging.md) describes full-only releases with bundled codecs and how the release workflow builds and verifies them. ([#189])
 
 ### Changed
+
+- `radx` release archives for Linux, macOS, and Windows on amd64 and arm64 now bundle JPEG, JPEG-LS, JPEG 2000, and HTJ2K codecs. The release workflow verifies the packaged binaries on each target before creating a draft release. ([#189])
 
 - The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding
   agents: a Claude Code skill, hooks and a status line, the MCP server entries, and a section in `AGENTS.md`. The
