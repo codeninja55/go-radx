@@ -45,7 +45,14 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	if len(pid.AllPatientIDs) == 0 {
 		return nil, report, fmt.Errorf("%w: MDM requires Patient.identifier and name", ErrMissingIdentifier)
 	}
-	if consumeORUSubject(result, pid) {
+	subject := result.object("subject")
+	if id, relative := strings.CutPrefix(subject.text("reference"), patientReferenceType+"/"); relative {
+		resourceID, _, _ := strings.Cut(id, "/_history/")
+		if patientID := pat.text("id"); patientID != "" && resourceID != patientID {
+			return nil, report, fmt.Errorf("%w: DiagnosticReport.subject.reference conflicts with Patient.id", ErrMalformedSource)
+		}
+	}
+	if consumeORUSubject(subject, pid) {
 		return nil, report, fmt.Errorf("%w: DiagnosticReport.subject.identifier conflicts with Patient.identifier", ErrMalformedSource)
 	}
 	if cfg.patientClass == "" {
@@ -133,7 +140,7 @@ func mdmDocument(result oruSource, code string) hl7v2.TXA {
 func mdmContents(result oruSource, code hl7v2.CWE, status string, enc hl7v2.EncodingCharacters) []hl7v2.OBX {
 	var contents []hl7v2.OBX
 	for _, form := range result.items("presentedForm") {
-		kind, value := mdmValue(form.text("contentType"), form.text("data"), enc)
+		kind, value := mdmValue(form, enc)
 		if kind != "" {
 			contents = append(contents, hl7v2.OBX{SetID: strconv.Itoa(len(contents) + 1), ObservationID: code, ValueType: kind, Value: []string{value}, ResultStatus: status})
 			form.remove("contentType", "data")
@@ -143,12 +150,12 @@ func mdmContents(result oruSource, code hl7v2.CWE, status string, enc hl7v2.Enco
 	return contents
 }
 
-func mdmValue(contentType, data string, enc hl7v2.EncodingCharacters) (string, string) {
-	media, params, err := mime.ParseMediaType(contentType)
+func mdmValue(form oruSource, enc hl7v2.EncodingCharacters) (string, string) {
+	media, params, err := mime.ParseMediaType(form.text("contentType"))
 	if err != nil {
 		return "", ""
 	}
-	raw, err := base64.StdEncoding.DecodeString(data)
+	raw, err := base64.StdEncoding.DecodeString(form.text("data"))
 	if err != nil || len(raw) == 0 {
 		return "", ""
 	}
@@ -158,12 +165,21 @@ func mdmValue(contentType, data string, enc hl7v2.EncodingCharacters) (string, s
 		}
 		return "TX", hl7v2.Escape(string(raw), enc)
 	}
+	var prefix string
 	switch media {
 	case "application/pdf":
-		return "ED", "^AP^PDF^Base64^" + base64.StdEncoding.EncodeToString(raw)
+		prefix = "^AP^PDF^Base64^"
 	case "application/octet-stream":
-		return "ED", "^AP^Octet-stream^Base64^" + base64.StdEncoding.EncodeToString(raw)
+		prefix = "^AP^Octet-stream^Base64^"
 	default:
 		return "", ""
 	}
+	// HL7 v2.5.1 limits the entire ED value, including component separators.
+	const maxEDLength = 65536
+	if len(prefix)+base64.StdEncoding.EncodedLen(len(raw)) > maxEDLength {
+		form.report.dropped(form.path+".data", "encoded attachment exceeds the HL7 ED length limit")
+		form.remove("data")
+		return "", ""
+	}
+	return "ED", prefix + base64.StdEncoding.EncodeToString(raw)
 }

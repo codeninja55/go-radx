@@ -78,8 +78,8 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 	if obrCode.Code == "" && obrCode.Text == "" {
 		return nil, report, fmt.Errorf("%w: DiagnosticReport.code has no value for OBR-4", ErrMissingIdentifier)
 	}
-	consumeORUSubject(result, pid)
-	consumeORUSubject(order, pid)
+	consumeORUSubject(result.object("subject"), pid)
+	consumeORUSubject(order.object("subject"), pid)
 	orc := oruOrder(order)
 	msg.AppendSegment(orc.Segment(enc))
 	obr := hl7v2.OBR{
@@ -325,8 +325,7 @@ func oruCode(src oruSource) hl7v2.CWE {
 	return cwe
 }
 
-func consumeORUSubject(src oruSource, pid hl7v2.PID) (conflict bool) {
-	subject := src.object("subject")
+func consumeORUSubject(subject oruSource, pid hl7v2.PID) (conflict bool) {
 	id := subject.object("identifier")
 	system, value := id.text("system"), id.text("value")
 	for _, cx := range pid.AllPatientIDs {

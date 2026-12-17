@@ -172,3 +172,69 @@ func TestMDMSubjectIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMDMRelativePatientReference(t *testing.T) {
+	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
+	patient := strings.Replace(mdmPatientJSON, `"identifier"`, `"id":"alpha","identifier"`, 1)
+	for _, tc := range []struct {
+		ref      string
+		conflict bool
+	}{
+		{"Patient/alpha", false}, {"Patient/beta", true}, {"Patient/beta/_history/2", true},
+		{"https://example.org/Patient/beta", false},
+	} {
+		t.Run(tc.ref, func(t *testing.T) {
+			report := strings.Replace(mdmReportJSON, `"status"`, `"subject":{"reference":"`+tc.ref+`"},"status"`, 1)
+			msg4, _, err4 := DiagnosticReportToMDMR4(mdmFixture[r4.DiagnosticReport](t, report), mdmFixture[r4.Patient](t, patient), opts...)
+			msg5, _, err5 := DiagnosticReportToMDMR5(mdmFixture[r5.DiagnosticReport](t, report), mdmFixture[r5.Patient](t, patient), opts...)
+			if tc.conflict {
+				if msg4 != nil || msg5 != nil || !errors.Is(err4, ErrMalformedSource) || !errors.Is(err5, ErrMalformedSource) {
+					t.Fatalf("expected rejection in both releases: %v %v", err4, err5)
+				}
+				return
+			}
+			if err4 != nil || err5 != nil || msg4.String() != msg5.String() {
+				t.Fatalf("unexpected R4/R5 result: %v %v", err4, err5)
+			}
+		})
+	}
+}
+
+func TestMDMEncodedDocumentLimit(t *testing.T) {
+	header, _ := parseReverseORU(t, reverseORUHeader).MSH()
+	opts := []Option{WithMDMHeader(header), WithMDMTranscriptionTime(header.DateTime), WithMDMPatientClass("O")}
+	patient := mdmFixture[r5.Patient](t, mdmPatientJSON)
+	for _, tc := range []struct{ media, prefix string }{
+		{"application/pdf", "^AP^PDF^Base64^"}, {"application/octet-stream", "^AP^Octet-stream^Base64^"},
+	} {
+		t.Run(tc.media, func(t *testing.T) {
+			dr := mdmFixture[r5.DiagnosticReport](t, mdmReportJSON)
+			dr.PresentedForm[1].ContentType = &tc.media
+			maxRaw := (65536 - len(tc.prefix)) / 4 * 3
+			data := base64.StdEncoding.EncodeToString(make([]byte, maxRaw))
+			dr.PresentedForm[1].Data = &data
+			msg, _, err := DiagnosticReportToMDMR5(dr, patient, append(opts, WithStrictLoss())...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := msg.Get("OBX2.5.1.5"); err != nil || got != data {
+				t.Fatalf("largest fitting attachment changed: %v", err)
+			}
+			data = base64.StdEncoding.EncodeToString(make([]byte, maxRaw+1))
+			msg, rep, err := DiagnosticReportToMDMR5(dr, patient, opts...)
+			if err != nil || len(msg.AllSegments("OBX")) != 1 || len(rep.Dropped) == 0 || rep.Dropped[0].Source != "DiagnosticReport.presentedForm[1].data" {
+				t.Fatalf("oversized attachment: %v %+v", err, rep)
+			}
+			_, _, err = DiagnosticReportToMDMR5(dr, patient, append(opts, WithStrictLoss())...)
+			var loss *LossError
+			if !errors.As(err, &loss) {
+				t.Fatalf("expected strict loss: %v", err)
+			}
+			dr.PresentedForm = dr.PresentedForm[1:]
+			if msg, _, err = DiagnosticReportToMDMR5(dr, patient, opts...); msg != nil || !errors.Is(err, ErrMalformedSource) {
+				t.Fatalf("oversized only: %v", err)
+			}
+		})
+	}
+}
