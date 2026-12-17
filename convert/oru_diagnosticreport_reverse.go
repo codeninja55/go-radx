@@ -462,6 +462,8 @@ func oruRange(src oruSource, value string, enc hl7v2.EncodingCharacters) string 
 		if i == 0 && value != "" {
 			if rr.text("text") != "" {
 				rr.remove("text")
+			} else if len(rr.fields["low"]) == 0 || len(rr.fields["high"]) == 0 {
+				value = ""
 			} else {
 				for _, bound := range []string{"low", "high"} {
 					quantity := rr.object(bound)

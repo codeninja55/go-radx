@@ -207,6 +207,20 @@ func TestDiagnosticReportToORUTextOnlyConcept(t *testing.T) {
 	}
 }
 
+func TestDiagnosticReportToORUUpperOnlyRange(t *testing.T) {
+	dr, obs, _, err := ORUToDiagnosticReportR5(parseReverseORU(t, reverseORUHeader+reverseORURequest+reverseORUResults))
+	mustConvertORU(t, err)
+	obs[0].ReferenceRange[0].Low = nil
+	msg, report, err := DiagnosticReportToORUR5(dr, obs, nil, nil)
+	mustConvertORU(t, err)
+	if got := getField(msg, "OBX-7"); got != "" {
+		t.Errorf("OBX-7 = %q, want empty rather than changing the bound", got)
+	}
+	if !slices.ContainsFunc(report.Dropped, func(field DroppedField) bool { return field.Source == "Observation[0].referenceRange[0].high" }) {
+		t.Errorf("missing loss for the upper bound: %+v", report.Dropped)
+	}
+}
+
 func parseReverseORU(t *testing.T, wire string) *hl7v2.Message {
 	t.Helper()
 	msg, err := hl7v2.Parse([]byte(wire))
