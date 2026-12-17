@@ -80,7 +80,7 @@ func associateForStore(ctx context.Context, t *testing.T, srv *Server) (*Associa
 	if err != nil {
 		t.Fatalf("Associate: %v", err)
 	}
-	pcID, ts, ok := assoc.contextForStorage(ctImageStorage)
+	pcID, ts, ok := assoc.contextForStorage(ctImageStorage, "", false)
 	if !ok {
 		t.Fatalf("no accepted context for %s", ctImageStorage)
 	}

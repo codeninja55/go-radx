@@ -630,7 +630,7 @@ func TestServerLargeStoreNotCappedByIdleTimeout(t *testing.T) {
 	// Select the accepted Storage context and its transfer syntax, then build the C-STORE-RQ exactly
 	// as Store does, fragmenting with the production fragmenter under the SCU's send cap.
 	sopClass, _ := sentDS.GetString(tagSOPClassUID)
-	pcID, ts, ok := assoc.contextForStorage(dicom.SOPClassUID(sopClass))
+	pcID, ts, ok := assoc.contextForStorage(dicom.SOPClassUID(sopClass), "", false)
 	if !ok {
 		t.Fatalf("no accepted presentation context for SOP Class %s", sopClass)
 	}

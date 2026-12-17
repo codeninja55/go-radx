@@ -586,6 +586,32 @@ split across associations because the A-ASSOCIATE-RQ has a 128-context limit, wh
 set stays well under the limit. The accepted side always returns a single transfer syntax per context; rejected contexts
 still encode exactly one (insignificant) transfer-syntax sub-item, which the prototype omitted (Codex DIMSE-008).
 
+### Dedicated presentation contexts
+
+Use `AddDedicatedContexts` before you open an association. Each Storage pair holds a SOP Class and a transfer syntax.
+The function adds one presentation context per distinct pair with an encapsulated syntax and proposes that syntax alone.
+
+```go
+type StorageSyntax struct {
+	SOPClass       dicom.SOPClassUID
+	TransferSyntax dicom.TransferSyntax
+}
+
+func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([]PresentationContext, error)
+```
+
+The function copies the base contexts in order and keeps their identifiers without checking them.
+It appends contexts in input order and uses the lowest free odd identifier for each added context.
+
+A pair with a recognised non-encapsulated syntax adds no context. This includes uncompressed syntaxes and Deflated.
+You can add a pair for a SOP Class outside the base list. For such a SOP Class, the function first adds one context
+with `DefaultTransferSyntaxes`, so the proposal offers Implicit VR Little Endian for that SOP Class (PS3.5 10.1).
+That SOP Class uses two contexts for its first pair. The function does not change a SOP Class that the base list
+covers: if you build the base list yourself, offer Implicit VR Little Endian for each SOP Class in it.
+
+A pair with an unrecognised or empty transfer syntax returns a `*ValidationError` and no context list.
+The same error type applies if the result would exceed 128 contexts.
+
 ## The DUL state machine (PS3.8 Table 9-10)
 
 The DICOM Upper Layer is a faithful, table-driven implementation of PS3.8 Table 9-10. The prototype shipped a two-state
@@ -690,24 +716,80 @@ func (a *Association) Echo(ctx context.Context) (Status, error)
 ### C-STORE
 
 ```go
-// Store transmits one dataset via C-STORE. The presentation context is selected by the dataset's SOP Class UID, and the
-// dataset is encoded in that context's negotiated transfer syntax; if no accepted context matches, Store returns a typed
-// error and transmits nothing. It never reports success on work it did not do (PRD §9.2 fail-closed rule, which the
-// prototype's `store` violated).
-//
-// Limitation: selection is by SOP Class only. The dicom.DataSet does not carry its source transfer syntax (that lives on
-// the File Meta group, separate from the dataset), so Store cannot yet prefer a context whose accepted transfer syntax
-// matches the dataset's own. Transfer-syntax-faithful selection — required to send compressed pixel data as-is and avoid
-// transcoding that would corrupt it — is deferred to a later increment. Today Store assumes the dataset is encodable in
-// the context's negotiated transfer syntax.
 func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...StoreOption) (Status, error)
 
 type StoreOption func(*storeConfig)
 
 func WithStorePriority(p Priority) StoreOption
+func WithStoreTransferSyntax(ts dicom.TransferSyntax) StoreOption
 // For sub-operation stores (e.g. inside a C-MOVE/C-GET origin) the move originator can be propagated.
 func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption
 ```
+
+Use `WithStoreTransferSyntax` to supply the declared transfer syntax. For a DICOM file, use
+`file.Meta.TransferSyntaxUID`.
+If you omit the option or pass an empty syntax, the data set has no declared transfer syntax.
+
+`Store` considers accepted contexts for the data set's SOP Class UID in proposal order.
+
+| Declared transfer syntax and Pixel Data | Accepted context selected |
+| --- | --- |
+| Encapsulated syntax with Pixel Data (7FE0,0010) | First exact transfer syntax match |
+| Uncompressed or absent syntax | First uncompressed context |
+| Encapsulated syntax without Pixel Data (7FE0,0010) | First uncompressed context |
+
+When the peer accepted an exact match, `Store` sends compressed pixel data unchanged.
+
+When the peer accepted no exact match, the result depends on the declared transfer syntax (PS3.5 section 10.1):
+
+| Declared transfer syntax | Result |
+| --- | --- |
+| Lossless | `Store` sends a decompressed copy in the first little-endian uncompressed context. |
+| Lossy | `Store` returns the error for no accepted presentation context. It never decompresses lossy pixel data. |
+
+The decompressed copy leaves your data set unchanged.
+
+Use `WithStoreSentTransferSyntax` to learn the transfer syntax of the presentation context in use:
+
+```go
+var sent dicom.TransferSyntax
+status, err := assoc.Store(ctx, file.DataSet,
+	dimse.WithStoreTransferSyntax(file.Meta.TransferSyntaxUID),
+	dimse.WithStoreSentTransferSyntax(&sent),
+)
+```
+
+Decompression needs a decoder for the declared transfer syntax. RLE Lossless is always available. The JPEG, JPEG-LS
+and JPEG 2000 decoders need the optional CGo build tags. `Store` returns the error for no accepted presentation
+context, with the cause in `Err`, in these cases:
+
+- The build has no decoder for the transfer syntax.
+- The Image Pixel attributes describe more native pixel data than the limit of the AE, or more than a 32-bit length
+  holds. The limit is 256 MiB for one instance. Set it with `WithMaxDecompressedPixelData`.
+- The count of decoded frames, or the length of one decoded frame, does not match the Image Pixel attributes.
+- The data set holds several frames of 1-bit samples, and a frame ends inside a byte.
+- A sequence item of the data set holds encapsulated Pixel Data, for example in an Icon Image Sequence.
+
+`Store` decodes each frame once and holds the decompressed instance in memory. It checks the limit before it decodes,
+and it checks the context before each frame, so a cancel stops the decompression between frames.
+
+`Store` does not use an Explicit VR Big Endian context for decompressed pixel data, because the decoders give
+little-endian samples. When the peer accepted only that context, `Store` returns the error with an empty `Err`,
+because it did not try to decompress.
+
+The C-GET and C-MOVE sub-operations of the server follow the same rule.
+
+An unrecognised declared transfer syntax returns a `*ValidationError`.
+You also get this error if the declared transfer syntax and pixel data disagree.
+Encapsulated pixel data without a declared transfer syntax returns the same error type.
+
+If the peer accepted no suitable context, `Store` returns `*AssociationError` with kind `AssociationNoAcceptedContext`
+before sending any data.
+This kind also covers a missing context for the SOP Class.
+`SOPClassUID` identifies the required SOP Class when its UID is valid.
+`TransferSyntax` holds the encapsulated declared transfer syntax when Pixel Data is present.
+It is empty when any uncompressed syntax was acceptable. `Err` holds the cause when decompression failed.
+You can retry with a matching context or transcode explicitly before sending.
 
 ### C-FIND, C-GET, C-MOVE — the streaming query contract
 
@@ -925,19 +1007,111 @@ ID**, and each C-STORE-RSP is read through the same reassembly loop as a normal 
 `MessageID: 0` and read exactly one P-DATA-TF, which miscounted failures and hung against compliant peers (Codex
 DIMSE-016).
 
+### Returning encapsulated pixel data with C-GET
+
+Implement `GetFileHandler.GetFile` to yield a Pending status and a `*dicom.File` for each match.
+
+- The server uses `File.Meta.TransferSyntaxUID` as the declared transfer syntax.
+- Without a File Meta header, an instance has no declared transfer syntax. Valid instances use an uncompressed context.
+- Encapsulated pixel data without a declared transfer syntax counts as a failed sub-operation.
+- Implement `GetFileHandler` to serve compressed instances.
+- If your handler implements both `GetFileHandler` and `GetHandler`, the server calls `GetFileHandler`.
+- List the encapsulated transfer syntax first for that Storage SOP Class in the supported contexts for `NewServer`.
+- The server picks its first supported syntax that the requestor proposed in each presentation context.
+- Use `WithGetStorageRoles` to let the requestor negotiate the Storage SCP role for that SOP Class.
+- The requestor can propose a dedicated presentation context to offer only the required syntax.
+
+If validation fails or no accepted context can carry the file, the server counts one failure and continues the retrieve.
+When the requestor accepted no context with the transfer syntax of a lossless instance, the server decompresses the
+instance. This needs an accepted uncompressed context for the SOP Class and a decoder in the build. Without either,
+the instance counts as a failure. See [the limits of the decompression](#c-store).
+
+### Sending encapsulated pixel data with C-MOVE
+
+Configure the destination with `WithMoveDestinations`. The destination must accept the required Storage contexts.
+
+Implement `MoveFileHandler.MoveFile` to yield a Pending status and a `*dicom.File` for each match.
+
+- The server uses `File.Meta.TransferSyntaxUID` as the declared transfer syntax when File Meta Information is present.
+- If your handler implements both `MoveFileHandler` and `MoveHandler`, the server calls `MoveFileHandler`.
+- The server opens the destination association for the first match. It proposes `StorageContexts()` and the pair of
+  that match when the match needs one.
+- Encapsulated pixel data needs a dedicated presentation context for a SOP Class and declared transfer syntax pair.
+- The server holds one destination association at a time. When an instance needs a pair the server has never proposed,
+  the server releases the current association and opens another with the preset and all known pairs.
+- An uncompressed retrieve uses one association. When every open succeeds, the server opens one association for the
+  first match, plus one for each later distinct pair it has not proposed before.
+- If the first association fails to open with a new pair, the server opens one with `StorageContexts()` alone. The
+  server then tries to decompress a lossless instance when the destination accepted an uncompressed context for its
+  SOP Class. An instance that it cannot decompress, and each lossy instance, counts as a failure.
+- If the destination never opens, the server dials it at most twice. It counts every match as a failed
+  sub-operation.
+- A destination that opens, and that refuses the association for one pair, is asked again for each later instance
+  with that pair.
+- If a replacement association fails to open, the server counts one failure and forgets the new pair. For the next
+  instance, the server opens an association with the pairs that the destination accepted before. A later instance
+  with the same pair tries the larger proposal again.
+
+If validation fails or the destination refuses the required context, the server counts one failure and continues the
+retrieve. When the destination refuses the transfer syntax of a lossless instance, the server decompresses the
+instance. This needs an accepted uncompressed context for the SOP Class and a decoder in the build. Without either,
+the instance counts as a failure.
+
+### Progress and failures in C-GET and C-MOVE responses
+
+The server follows PS3.4 sections C.4.2 and C.4.3 for the responses of a retrieve:
+
+| Response | Content |
+| --- | --- |
+| Pending | The Completed, Failed and Warning counts. The Remaining count, when the handler supplies a total. |
+| Final, all sub-operations succeeded | Success (`0x0000`) with the counts. |
+| Final, all sub-operations failed | Failure (`0xC000`) with the counts and the Failed SOP Instance UID List. |
+| Final, other cases | Warning (`0xB000`) with the counts. The Failed SOP Instance UID List, when one failed. |
+| Final, after a C-CANCEL | Cancel (`0xFE00`) with the counts. The Failed SOP Instance UID List, when one failed. |
+
+DCMTK and pynetdicom answer `0xA702` when all sub-operations failed. Both codes are Failure statuses, so test the
+status class in a requestor, not one code.
+
+Each count in a response is a 16-bit value. The server sends 65,535 for a count above that value, and it decides
+the final status from the full counts.
+
+The Failed SOP Instance UID List (0008,0058) holds the SOP Instance UID of each failed sub-operation. The server omits
+an instance without a valid UID, and it stops adding UIDs when the list reaches 65,534 bytes.
+
+The server cannot know the Remaining count while your handler still yields matches. Implement the optional
+`RetrieveCounter` interface on your C-GET or C-MOVE handler to supply the total:
+
+```go
+func (h *archiveHandler) CountRetrieve(
+	ctx context.Context, query *dicom.DataSet, level dimse.QueryLevel, info dimse.OpInfo,
+) (count int, ok bool) {
+	return h.index.CountInstances(ctx, query, level)
+}
+```
+
+Return the number of instances that the iterator yields for the same request. Return `false` when you do not know
+it. Without a total, the Pending responses omit the Remaining count. PS3.4 requires that count in a Pending response,
+so implement the interface for full conformance.
+
+The server calls `CountRetrieve` before it starts the matches of your handler, so the two calls can share a
+resource. A C-CANCEL from the requestor during the count ends the context of the count, and the server answers
+Cancel.
+
 ## Error model
 
 Errors are values (PRD §8.2). Five typed error categories cover the protocol surface, all compatible with
 `errors.Is` / `errors.As`:
 
 ```go
-// AssociationError reports a failed or refused association: A-ASSOCIATE-RJ (with source/reason/result) or an A-ABORT
-// during establishment. Rendered with the rejection reason by name, never bare codes.
+// AssociationError reports an association fault or the absence of a suitable accepted presentation context.
 type AssociationError struct {
-	Kind   AssociationErrorKind // Rejected, Aborted, ProviderAborted, Timeout
-	Result uint8                // A-ASSOCIATE-RJ result: 1 rejected-permanent, 2 rejected-transient
-	Source uint8                // PS3.8 rejection/abort source
-	Reason uint8                // PS3.8 reason
+	Kind           AssociationErrorKind
+	Result         uint8 // A-ASSOCIATE-RJ result: 1 rejected-permanent, 2 rejected-transient
+	Source         uint8 // PS3.8 rejection/abort source
+	Reason         uint8 // PS3.8 reason
+	Detail         string
+	SOPClassUID    dicom.SOPClassUID
+	TransferSyntax dicom.TransferSyntax
 }
 func (e *AssociationError) Error() string
 
@@ -1038,26 +1212,70 @@ if !status.IsSuccess() {
 fmt.Println("verification succeeded")
 ```
 
-### C-STORE (storage)
+### Store a compressed file
+
+You need a compressed DICOM file named `CT-compressed.dcm` in your working directory. Use a peer that accepts
+the file's SOP Class and transfer syntax. Set the address and called Application Entity (AE) title to match your peer.
+
+Build the pair from the data set's SOP Class UID (0008,0016) because `Store` uses it to select the context.
 
 ```go
-ds, err := dicom.ReadFile("CT.dcm") // from the dicom package
-if err != nil {
-	log.Fatal(err)
-}
+package main
 
-assoc, err := ae.Associate(ctx, "pacs.example.org:104", called, dimse.StorageContexts())
-if err != nil {
-	log.Fatal(err)
-}
-defer assoc.Release(ctx)
+import (
+	"context"
+	"log"
+	"time"
 
-status, err := assoc.Store(ctx, ds)
-if err != nil {
-	log.Fatalf("c-store failed: %v", err) // typed error if no accepted context matched the SOP Class
-}
-if !status.IsSuccess() && !status.IsWarning() {
-	log.Fatalf("peer refused storage: %s", status)
+	"github.com/codeninja55/go-radx/dicom"
+	"github.com/codeninja55/go-radx/dimse"
+)
+
+func main() {
+	file, err := dicom.ReadFile("CT-compressed.dcm")
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	sopClass, ok := file.DataSet.GetString(dicom.TagSOPClassUID)
+	if !ok || sopClass == "" {
+		log.Print("data set has no SOP Class UID (0008,0016)")
+		return
+	}
+	syntax := file.Meta.TransferSyntaxUID
+	contexts, err := dimse.AddDedicatedContexts(dimse.StorageContexts(), dimse.StorageSyntax{
+		SOPClass:       dicom.SOPClassUID(sopClass),
+		TransferSyntax: syntax,
+	})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+
+	ae, err := dimse.NewAE("RADX-SCU")
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	assoc, err := ae.Associate(ctx, "127.0.0.1:11112", "PACS", contexts)
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	defer func() {
+		if err := assoc.Release(ctx); err != nil {
+			log.Print(err)
+		}
+	}()
+
+	status, err := assoc.Store(ctx, file.DataSet, dimse.WithStoreTransferSyntax(syntax))
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	log.Print(status)
 }
 ```
 

@@ -38,12 +38,14 @@ type aeConfig struct {
 	// maxElementLen, maxMessageBytes and maxInflatedBytes hold the receive limits a caller set; the
 	// matching *Set flag is false when the option was not given, so NewAE validates only what the
 	// caller asked for.
-	maxElementLen       uint32
-	maxElementLenSet    bool
-	maxMessageBytes     int64
-	maxMessageBytesSet  bool
-	maxInflatedBytes    int64
-	maxInflatedBytesSet bool
+	maxElementLen           uint32
+	maxElementLenSet        bool
+	maxDecompressedBytes    int64
+	maxDecompressedBytesSet bool
+	maxMessageBytes         int64
+	maxMessageBytesSet      bool
+	maxInflatedBytes        int64
+	maxInflatedBytesSet     bool
 	// limits is the resolved form NewAE builds once from the fields above. Every association the AE
 	// opens or accepts copies it, so no receive path re-derives it per PDU or per message.
 	limits receiveLimits
@@ -180,6 +182,25 @@ func WithMaxInflatedBytes(n int64) AEOption {
 	}
 }
 
+// WithMaxDecompressedPixelData sets the largest native pixel data, in bytes for one instance, that
+// this AE produces when a send decompresses lossless pixel data for a peer that accepted no
+// presentation context with its transfer syntax (default 256 MiB). It applies to Association.Store
+// and to the C-GET and C-MOVE sub-operations of a Server of this AE. The check uses the Image Pixel
+// attributes and runs before any frame is decoded. A send over the limit fails as a send without a
+// decoder does: the *AssociationError holds a *dicom.LimitExceededError, and a retrieve counts one
+// failed sub-operation. A send in the declared transfer syntax has no such limit.
+//
+// A small compressed instance can describe a large frame, so this limit bounds the native pixel
+// data that one send holds. A decoder also uses working memory of its own for the frame it decodes.
+// Each concurrent send can hold one decompressed instance. n must be greater than zero; NewAE
+// returns a *ValidationError otherwise.
+func WithMaxDecompressedPixelData(n int64) AEOption {
+	return func(c *aeConfig) {
+		c.maxDecompressedBytes = n
+		c.maxDecompressedBytesSet = true
+	}
+}
+
 // dicomDefaultMaxInflatedBytes mirrors the dicom package's default inflated-size bound for a Deflated
 // data set. A message limit is derived as the inflated limit only when it is lower, so setting
 // WithMaxMessageBytes can tighten that bound but never loosen it.
@@ -199,7 +220,13 @@ func (c *aeConfig) resolveLimits() error {
 	if c.maxInflatedBytesSet && c.maxInflatedBytes <= 0 {
 		return &ValidationError{Detail: "maximum inflated size must be greater than zero"}
 	}
+	if c.maxDecompressedBytesSet && c.maxDecompressedBytes <= 0 {
+		return &ValidationError{Detail: "maximum decompressed pixel data size must be greater than zero"}
+	}
 	limits := defaultReceiveLimits()
+	if c.maxDecompressedBytesSet {
+		limits.maxDecompressedBytes = c.maxDecompressedBytes
+	}
 	if c.maxMessageBytesSet {
 		limits.maxMessageBytes = c.maxMessageBytes
 	}

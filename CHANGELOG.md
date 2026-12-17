@@ -13,14 +13,83 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Added
 
 - `convert.DiagnosticReportToORUR4` and `convert.DiagnosticReportToORUR5` build HL7 v2 ORU^R01 messages from FHIR reports and related resources. ([#190](https://github.com/codeninja55/go-radx/pull/190))
+- `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
+  SOP Class, an encapsulated declaration with Pixel Data selects the first exact accepted match. An absent or
+  non-encapsulated declaration, or a data set without Pixel Data, selects the first accepted non-encapsulated
+  context (PS3.5 A.4). DIMSE sends encapsulated pixel data unchanged in an exact accepted match. (#188)
+- `dimse.AddDedicatedContexts` adds one dedicated presentation context per distinct encapsulated SOP Class and
+  transfer syntax pair supplied as a `dimse.StorageSyntax`. For a SOP Class that the base list does not cover, it
+  also adds one context with `dimse.DefaultTransferSyntaxes`, so that the proposal offers Implicit VR Little Endian
+  for each SOP Class (PS3.5 10.1). It returns a `*dimse.ValidationError` for an empty or
+  unrecognised transfer syntax or if the result would exceed 128 presentation contexts. (#188)
+- `dimse.AssociationNoAcceptedContext` identifies a missing presentation context on an established association.
+  The `*dimse.AssociationError` carries `SOPClassUID` when valid and `TransferSyntax` when encapsulated pixel data
+  requires an exact match. (#188)
+- `dimse.GetFileHandler` and `dimse.MoveFileHandler` yield Part 10 files so the server can use the transfer syntax
+  from File Meta Information. The Move SCP reopens its destination association with the Storage preset and all
+  known pairs when encapsulated pixel data requires a new SOP Class and transfer syntax pair. (#188)
+- The final C-GET and C-MOVE responses of the server carry the Failed SOP Instance UID List (0008,0058) for a
+  Failure, Warning or Cancel status when at least one sub-operation failed (PS3.4 C.4.2.1.4.2 and C.4.3.1.3.2). (#188)
+- `dimse.RetrieveCounter` is an optional interface of a C-GET or C-MOVE handler. When a handler supplies the number
+  of matches, each Pending response carries Number of Remaining Sub-operations (PS3.4 C.4.2.1.6 and C.4.3.1.5). (#188)
+- `dicom.DecompressPixelData` decodes encapsulated pixel data once into native pixel data. It fails with
+  `dicom.ErrDecodedFrameMismatch` unless the frames match the Image Pixel attributes, checks a context before each
+  frame, and returns a `*dicom.LimitExceededError` before it decodes pixel data over a byte limit. (#188)
+- `dimse.WithMaxDecompressedPixelData` sets the largest native pixel data of one instance that a send decompresses
+  (default 256 MiB). (#188)
+- `dicom.TransferSyntax.IsRecognised` reports whether the data set reader and writer support a transfer syntax,
+  independently of pixel codec availability. (#188)
+- `radx store` scans file headers up to Pixel Data before opening associations when you omit `--transcode-to`.
+  It proposes a dedicated presentation context per distinct recognised encapsulated SOP Class and transfer syntax
+  pair and sends encapsulated pixel data unchanged when the peer accepts the declared transfer syntax. (#188)
 
 ### Changed
 
 - ORU conversion decodes OBX hex text and reports undecodable escapes. BIG-5 and GB 18030-2000 require `hl7v2.WithCharset`. ORM conversion preserves placer and filler roles in `Identifier.type`. ([#190](https://github.com/codeninja55/go-radx/pull/190))
-
+- **Breaking:** The C-GET and C-MOVE SCPs answer `0xC000` ("Sub-operations Complete - All yielding Failure") when
+  every sub-operation failed. They answered `0xA702`. Both are Failure statuses. (#188)
+- **Breaking:** The C-MOVE SCP opens the destination association for the first matched instance, not before the
+  first match. A destination that does not open now counts every instance as a failed sub-operation and ends with a
+  Failure status and those counts. Previously the SCP answered `0xA702` with no counts. A retrieve whose first
+  instance needs a dedicated presentation context opens one association fewer. (#188)
+- **Breaking:** `Association.Store`, the C-GET and C-MOVE sub-operations of the server, and `radx store` decompress
+  lossless pixel data when the peer accepted no presentation context with the declared transfer syntax, and send it in
+  an accepted uncompressed context (PS3.5 10.1). Previously the send failed. The caller's data set is unchanged.
+  `dimse.WithStoreSentTransferSyntax` and the `transfer_syntax` field of each `radx store` result report the transfer
+  syntax in use. Lossy pixel data still fails. The fallback uses a little-endian context only. A missing decoder,
+  pixel data over the limit of `dimse.WithMaxDecompressedPixelData`, decoded frames that do not match the Image Pixel
+  attributes, or encapsulated Pixel Data in a sequence item fails with the cause in `AssociationError.Err`. The human
+  output of `radx store` names the transfer syntax in each line. ADR 0002 records the decision. (#188)
+- **Breaking:** `Association.Store` returns `dimse.AssociationNoAcceptedContext` where it returned
+  `dimse.AssociationNotEstablished` when no accepted presentation context matched. Update callers that test the
+  error kind for this case. (#188)
+- **Breaking:** `radx store` without `--transcode-to` now sends files with encapsulated pixel data unchanged.
+  Previously those files failed. A peer that refuses the declared transfer syntax receives lossless pixel data
+  decompressed, and a lossy file fails. If the Storage preset and
+  dedicated presentation contexts together exceed 128 contexts, the batch exits with code `2` before opening an
+  association. (#188)
+- **Breaking:** `Association.Store` returns a `*dimse.ValidationError` before wire I/O when the declared transfer
+  syntax and the form of Pixel Data disagree. Encapsulated pixel data with no declared transfer syntax previously
+  went out when the selected context was encapsulated, and returned a `*dicom.ValueError` from the encoder when it
+  was not. Pass the transfer syntax of the data set with `dimse.WithStoreTransferSyntax`. (#188)
+- **Breaking:** `Association.Store` and the C-GET sub-operations of the server skip encapsulated presentation
+  contexts when the declared transfer syntax is absent or non-encapsulated, including for data sets without Pixel
+  Data. Previously each selected the first accepted context for the SOP Class. A send that used an encapsulated
+  context for a data set without Pixel Data now uses an accepted non-encapsulated context for the SOP Class. It
+  returns `dimse.AssociationNoAcceptedContext` only when the peer accepted none. (#188)
+- When an existing `dimse.GetHandler` or `dimse.MoveHandler` yields an instance with encapsulated pixel data, the
+  server counts one failed sub-operation and continues the retrieve. (#188)
 - The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding
   agents: a Claude Code skill, hooks and a status line, the MCP server entries, and a section in `AGENTS.md`. The
   graph cache `graft/` is ignored by git. This changes no Go code. (#187)
+
+### Fixed
+
+- The Move SCP closes the destination transport if association release fails, including when the destination does
+  not answer before the release timeout. (#188)
+- The C-GET and C-MOVE SCPs decide the final status from counts wider than 16 bits. A retrieve with 65,536 failed
+  sub-operations answered Success, because the failed count wrapped to zero. A response now carries 65,535 for a
+  count above that value. (#188)
 
 ## [0.14.0] - 2026-12-16
 

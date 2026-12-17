@@ -108,14 +108,24 @@ func serveFindMessage(ctx context.Context, acc *acse.Acceptor, h FindHandler, li
 				// Success RSP, the no-hang contract (zero matches still terminates). Stop the cancel
 				// watcher's blocking read FIRST so the PDU the SCU sends next (an A-RELEASE-RQ or its
 				// next request) is not consumed by the watcher and lost from the main dispatch loop.
-				watcher.stop()
+				if res, ok := watcher.stopAndTake(); ok {
+					if res.err != nil {
+						return res.err
+					}
+					return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
+				}
 				return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(0x0000, svc), nil)
 			}
 			if !match.status.IsPending() {
 				// The handler yielded a terminal status (Success/Warning/Failure); send it with no
 				// dataset and stop. A terminal mid-iteration ends the query (PS3.4 C.4.1.3). Stop the
 				// watcher before sending so the SCU's next PDU reaches the main dispatch loop.
-				watcher.stop()
+				if res, ok := watcher.stopAndTake(); ok {
+					if res.err != nil {
+						return res.err
+					}
+					return sendFindResponse(ctx, acc, cmd, pcID, NewStatus(StatusCancel.Code, svc), nil)
+				}
 				return sendFindResponse(ctx, acc, cmd, pcID, match.status, nil)
 			}
 			// A Pending match: send it with its identifier dataset.
@@ -142,6 +152,7 @@ type findCancelResult struct {
 // dangling goroutine outlives the operation (PRD §9.4).
 type findCancelWatcher struct {
 	result   chan findCancelResult
+	done     chan struct{}
 	cancel   context.CancelFunc
 	stopOnce sync.Once
 }
@@ -161,9 +172,11 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 	ctx, cancel := context.WithCancel(parent) // #nosec G118 -- cancel is stored on the watcher and invoked via stopOnce in stop()
 	w := &findCancelWatcher{
 		result: make(chan findCancelResult, 1),
+		done:   make(chan struct{}),
 		cancel: cancel,
 	}
 	go func() {
+		defer close(w.done)
 		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
 		if err != nil {
 			// A context cancellation is the normal end-of-query teardown, not a fault: exit silently.
@@ -197,23 +210,38 @@ func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMa
 // the goroutine so it exits promptly.
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
-// findMatch is one yield pulled from a FindHandler's iterator: a status, its identifier (Pending
+// stopAndTake stops the watcher, waits for its read to end, and returns the result that the read
+// queued, if any. A caller uses it before it lets another reader have the association, and before a
+// final response: stop alone returns while the read can still be in progress, and that read can then
+// take the next message of the peer, such as its A-RELEASE-RQ.
+func (w *findCancelWatcher) stopAndTake() (findCancelResult, bool) {
+	w.stop()
+	<-w.done
+	select {
+	case res := <-w.result:
+		return res, true
+	default:
+		return findCancelResult{}, false
+	}
+}
+
+// findMatch is one yield pulled from a handler's iterator: a status, its identifier or file (Pending
 // only), and ok=false once the iterator is exhausted. panicked is non-nil when the iterator panicked;
 // the consumer re-panics with it on the association goroutine, where it is reported and aborted.
-type findMatch struct {
+type findMatch[T any] struct {
 	status     Status
-	identifier *dicom.DataSet
+	identifier T
 	ok         bool
 	panicked   *HandlerPanicError
 }
 
-// findMatchPump drives a FindHandler's iter.Seq2 in a tracked goroutine, delivering each yield over a
+// findMatchPump drives a handler's iter.Seq2 in a tracked goroutine, delivering each yield over a
 // channel so the dispatch loop can select between the next match and an inbound C-CANCEL-RQ without a
 // blocking handler wedging the SCP. The goroutine ends when the iterator is exhausted, when the
 // handler's context is cancelled, or when stop is called (idempotent), so it is never fire-and-forget
 // (PRD §9.4).
-type findMatchPump struct {
-	ch       chan findMatch
+type findMatchPump[T any] struct {
+	ch       chan findMatch[T]
 	quit     chan struct{}
 	stopOnce sync.Once
 }
@@ -225,9 +253,11 @@ type findMatchPump struct {
 // still waiting (it is then reported once, by the association), and reports it here with info
 // otherwise. The goroutine is started through sink so Server.Shutdown joins it: an iterator that
 // ignores its context keeps Shutdown from reporting a clean stop, as any other handler does.
-func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet], sink faultSink, info ServerErrorInfo) *findMatchPump {
-	p := &findMatchPump{
-		ch:   make(chan findMatch),
+func newFindMatchPump[T any](
+	ctx context.Context, seq iter.Seq2[Status, T], sink faultSink, info ServerErrorInfo,
+) *findMatchPump[T] {
+	p := &findMatchPump[T]{
+		ch:   make(chan findMatch[T]),
 		quit: make(chan struct{}),
 	}
 	sink.spawn(func() {
@@ -238,7 +268,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 			}
 			hp := newHandlerPanicError(r)
 			select {
-			case p.ch <- findMatch{panicked: hp}:
+			case p.ch <- findMatch[T]{panicked: hp}:
 			case <-ctx.Done():
 				sink.reportFault(hp, info)
 			case <-p.quit:
@@ -247,7 +277,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		}()
 		for status, identifier := range seq {
 			select {
-			case p.ch <- findMatch{status: status, identifier: identifier, ok: true}:
+			case p.ch <- findMatch[T]{status: status, identifier: identifier, ok: true}:
 			case <-ctx.Done():
 				return
 			case <-p.quit:
@@ -256,7 +286,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 		}
 		// Iterator exhausted: signal end-of-matches once, then exit.
 		select {
-		case p.ch <- findMatch{ok: false}:
+		case p.ch <- findMatch[T]{ok: false}:
 		case <-ctx.Done():
 		case <-p.quit:
 		}
@@ -268,7 +298,7 @@ func newFindMatchPump(ctx context.Context, seq iter.Seq2[Status, *dicom.DataSet]
 // so a handler blocked between yields — once its context is also cancelled — observes the signal and
 // returns; stop covers the case where the dispatch loop ends the query (cancel, terminal, or fault)
 // before the handler is done.
-func (p *findMatchPump) stop() { p.stopOnce.Do(func() { close(p.quit) }) }
+func (p *findMatchPump[T]) stop() { p.stopOnce.Do(func() { close(p.quit) }) }
 
 // sendFindResponse writes one C-FIND-RSP: a Pending response carries the matching identifier dataset
 // (CommandDataSetType present), a terminal response carries none (not present), echoing the request's
