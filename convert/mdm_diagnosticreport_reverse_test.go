@@ -235,6 +235,10 @@ func TestMDMEncodedDocumentLimit(t *testing.T) {
 			if msg, _, err = DiagnosticReportToMDMR5(dr, patient, opts...); msg != nil || !errors.Is(err, ErrMalformedSource) {
 				t.Fatalf("oversized only: %v", err)
 			}
+			msg, _, err = DiagnosticReportToMDMR5(dr, patient, append(opts, WithStrictLoss())...)
+			if msg != nil || !errors.Is(err, ErrMalformedSource) || !errors.As(err, &loss) {
+				t.Fatalf("expected malformed source and strict loss: %v", err)
+			}
 		})
 	}
 }

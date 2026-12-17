@@ -2,6 +2,7 @@ package convert
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"mime"
 	"strconv"
@@ -87,7 +88,9 @@ func diagnosticReportToMDM(dr, patient any, cfg config) (*hl7v2.Message, *Report
 	result.remove("status")
 	contents := mdmContents(result, escapedORUCWE(code, enc), status, enc)
 	if len(contents) == 0 {
-		return nil, report, fmt.Errorf("%w: no usable inline DiagnosticReport.presentedForm", ErrMalformedSource)
+		rep, loss := cfg.finalize(report)
+		err := fmt.Errorf("%w: no usable inline DiagnosticReport.presentedForm", ErrMalformedSource)
+		return nil, rep, errors.Join(err, loss)
 	}
 	txa.Presentation = "TEXT"
 	if contents[0].ValueType == "ED" {
