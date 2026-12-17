@@ -73,7 +73,7 @@ func ORUToDiagnosticReportR4(msg *hl7v2.Message, opts ...Option) (*r4.Diagnostic
 
 	var observations []*r4.Observation
 	for i := range group.Observations {
-		o, ok := obxToObservationR4(decodeOBXText(group.Observations[i], msg.Enc), report)
+		o, ok := obxToObservationR4(decodeOBXText(group.Observations[i], msg.Enc, report), report)
 		if !ok {
 			report.dropped(
 				fmt.Sprintf("OBX (observation %d)", i+1),
@@ -127,7 +127,7 @@ func diagnosticReportStatusR4(msg *hl7v2.Message, report *Report) r4.DiagnosticR
 // observation.
 func OBXToObservationR4(obx hl7v2.OBX, _ ...Option) (*r4.Observation, *Report, bool) {
 	report := &Report{}
-	o, ok := obxToObservationR4(decodeOBXText(obx, hl7v2.DefaultEncoding()), report)
+	o, ok := obxToObservationR4(decodeOBXText(obx, hl7v2.DefaultEncoding(), report), report)
 	return o, report, ok
 }
 

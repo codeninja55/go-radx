@@ -1,12 +1,40 @@
 package convert
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/codeninja55/go-radx/fhir/r5"
 	"github.com/codeninja55/go-radx/hl7v2"
 )
+
+func TestORUInvalidUTF8TextIsReported(t *testing.T) {
+	msg := parseReverseORU(t, reverseORUHeader+reverseORURequest+`OBX|1|ST|1^Narrative^L||text\XFF\`+"||||||F\r")
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			var observation any
+			var report *Report
+			if release == "r4" {
+				_, obs, r, err := ORUToDiagnosticReportR4(msg)
+				mustConvertORU(t, err)
+				observation, report = obs[0], r
+			} else {
+				_, obs, r, err := ORUToDiagnosticReportR5(msg)
+				mustConvertORU(t, err)
+				observation, report = obs[0], r
+			}
+			body, err := json.Marshal(observation)
+			mustConvertORU(t, err)
+			if strings.Contains(string(body), `"valueString"`) {
+				t.Errorf("invalid UTF-8 produced a FHIR value: %s", body)
+			}
+			if len(report.Dropped) != 1 || report.Dropped[0].Source != "OBX-5 ObservationValue" {
+				t.Errorf("want one loss for OBX-5, got %+v", report.Dropped)
+			}
+		})
+	}
+}
 
 // canonicalORU is a representative ORU^R01 with header, patient, an observation
 // request (OBR), and a mix of OBX value types: a numeric result with units, a

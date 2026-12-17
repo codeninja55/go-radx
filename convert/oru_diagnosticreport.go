@@ -2,6 +2,8 @@ package convert
 
 import (
 	"fmt"
+	"slices"
+	"unicode/utf8"
 
 	"github.com/codeninja55/go-radx/fhir"
 	"github.com/codeninja55/go-radx/fhir/r5"
@@ -87,7 +89,7 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 
 	var observations []*r5.Observation
 	for i := range group.Observations {
-		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.Enc), report)
+		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.Enc, report), report)
 		if !ok {
 			// An OBX with no OBX-3 identifier has no FHIR home (Observation.code is
 			// required); record the loss by locus so the OBX-5 clinical value is not
@@ -158,7 +160,7 @@ func diagnosticReportStatus(msg *hl7v2.Message, report *Report) r5.DiagnosticRep
 // rather than rejecting the observation, so the coded identity survives.
 func OBXToObservationR5(obx hl7v2.OBX, _ ...Option) (*r5.Observation, *Report, bool) {
 	report := &Report{}
-	o, _, ok := obxToObservationR5(decodeOBXText(obx, hl7v2.DefaultEncoding()), report)
+	o, _, ok := obxToObservationR5(decodeOBXText(obx, hl7v2.DefaultEncoding(), report), report)
 	return o, report, ok
 }
 
@@ -392,15 +394,18 @@ func splitRange(raw string) (low, high string, isRange bool) {
 	return "", "", false
 }
 
-func decodeOBXText(obx hl7v2.OBX, enc hl7v2.EncodingCharacters) hl7v2.OBX {
+func decodeOBXText(obx hl7v2.OBX, enc hl7v2.EncodingCharacters, report *Report) hl7v2.OBX {
 	switch obx.ValueType {
 	case "ST", "TX", "FT":
 		if len(obx.Value) != 0 {
 			decoded, _ := hl7v2.Unescape(obx.Value[0], enc)
+			if !utf8.ValidString(decoded) {
+				report.dropped("OBX-5 ObservationValue", "the decoded text is not valid UTF-8; valueString was not set")
+				decoded = ""
+			}
 			if decoded != obx.Value[0] {
-				values := append([]string(nil), obx.Value...)
-				values[0] = decoded
-				obx.Value = values
+				obx.Value = slices.Clone(obx.Value)
+				obx.Value[0] = decoded
 			}
 		}
 	}
