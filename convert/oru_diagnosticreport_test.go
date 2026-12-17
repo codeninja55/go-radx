@@ -6,7 +6,10 @@ import (
 
 	"github.com/codeninja55/go-radx/fhir/r5"
 	"github.com/codeninja55/go-radx/hl7v2"
+	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
 )
 
 func TestORULegacyCharsetTextRoundTrip(t *testing.T) {
@@ -51,8 +54,39 @@ func TestORULegacyCharsetTextRoundTrip(t *testing.T) {
 }
 
 func TestORUUndecodableHexTextIsReported(t *testing.T) {
-	msg, err := hl7v2.Parse([]byte(reverseORUHeader + reverseORURequest +
-		`OBX|1|ST|1^Narrative^L||text\XFF\` + "||||||F\r"))
+	checkHexLoss(t, reverseORUHeader, `text\XFF\`)
+}
+
+func TestORUHexTextRequiresExplicitDecoder(t *testing.T) {
+	for _, tc := range []struct {
+		label, escaped string
+		charset        encoding.Encoding
+	}{
+		{"BIG-5", `\XA4A4\`, traditionalchinese.Big5},
+		{"GB 18030-2000", `\XD6D0\`, simplifiedchinese.GB18030},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			header := strings.TrimSuffix(reverseORUHeader, "\r") + "||||||" + tc.label + "\r"
+			checkHexLoss(t, header, tc.escaped)
+			checkHexLoss(t, header, `\X41\`)
+
+			msg, err := hl7v2.Parse([]byte(header+reverseORURequest+
+				"OBX|1|ST|1^Narrative^L||"+tc.escaped+"||||||F\r"), hl7v2.WithCharset(tc.charset))
+			mustConvertORU(t, err)
+			_, obs, report, err := ORUToDiagnosticReportR5(msg)
+			mustConvertORU(t, err)
+			mustHaveNoTextLoss(t, report)
+			if got := string(*obs[0].ValueString); got != "中" {
+				t.Errorf("valueString = %q, want 中", got)
+			}
+		})
+	}
+}
+
+func checkHexLoss(t *testing.T, header, want string) {
+	t.Helper()
+	msg, err := hl7v2.Parse([]byte(header + reverseORURequest +
+		"OBX|1|ST|1^Narrative^L||" + want + "||||||F\r"))
 	mustConvertORU(t, err)
 	for _, release := range []string{"r4", "r5"} {
 		t.Run(release, func(t *testing.T) {
@@ -67,7 +101,7 @@ func TestORUUndecodableHexTextIsReported(t *testing.T) {
 				mustConvertORU(t, err)
 				value, report = string(*obs[0].ValueString), r
 			}
-			if want := `text\XFF\`; value != want {
+			if value != want {
 				t.Errorf("valueString = %q, want %q", value, want)
 			}
 			if len(report.Dropped) != 1 || report.Dropped[0].Source != "OBX-5 ObservationValue" {

@@ -29,8 +29,8 @@ func TestMSH18ChineseText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := msg.UnescapeText(value); !ok || got != "中" {
-			t.Errorf("%s: got %q, %t; want 中, true", label, got, ok)
+		if got, ok := msg.UnescapeText(value); ok || got != value {
+			t.Errorf("%s: got %q, %t; want %q, false", label, got, ok, value)
 		}
 	}
 }
