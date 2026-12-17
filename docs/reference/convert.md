@@ -374,14 +374,14 @@ Use `DiagnosticReportToORUR4` or `DiagnosticReportToORUR5` to build one `ORU^R01
 
 | Segment | Source |
 |---------|--------|
-| PID | Patient identifiers, first name and address, birth date, and administrative gender |
-| PV1 | Logical visit identifier from the ServiceRequest encounter, or the DiagnosticReport encounter if the former is absent |
+| PID | Patient identifiers, first name and address, birth date, and administrative gender. Omitted without an identifier and name |
+| PV1 | Logical visit identifier from the ServiceRequest encounter, or the DiagnosticReport encounter if the former is absent. Requires PID and a patient class supplied through `WithORUPatientClass` |
 | ORC and OBR | ServiceRequest identifiers typed as `PLAC` and `FILL` in the HL7 v2-0203 code system; untyped identifiers do not establish either role |
 | ORC | Results notification control code, supported ServiceRequest status, authored time, and requester identifier |
 | OBR | DiagnosticReport code, supported result status, effective date/time, issuance time, and ServiceRequest date/time and priority |
 | OBX | Observation code, supported value and result status, units, abnormal flags, and the first reference range |
 
-The report is required, and a missing OBR-4 code returns `ErrMissingIdentifier`. The converter reports unmapped source values by their FHIR paths without including the values. It leaves unmapped fields blank, including a visit class when only an encounter identifier is known. Use `WithStrictLoss` to receive a `LossError` when any value drops. The forward conversion does not preserve transport metadata or every HL7 field, so the reverse converter cannot recover them.
+The report is required, and a missing OBR-4 code returns `ErrMissingIdentifier`. The converter reports unmapped source values by their FHIR paths without including the values. It leaves unmapped fields blank or omits optional segments when required fields are unavailable. Use `WithStrictLoss` to receive a `LossError` when any value drops. The forward conversion does not preserve transport metadata or every HL7 field, so the reverse converter cannot recover them.
 
 ## ORMToServiceRequest
 

@@ -17,11 +17,12 @@ type Option func(*config)
 // config is the resolved per-call configuration. There is no global mutable
 // state; every knob is a functional option (PRD §9.4).
 type config struct {
-	uidRoot    dicom.UID
-	strictLoss bool
-	subjectR4  *r4.Reference
-	subjectR5  *r5.Reference
-	oruHeader  hl7v2.MSH
+	uidRoot         dicom.UID
+	strictLoss      bool
+	subjectR4       *r4.Reference
+	subjectR5       *r5.Reference
+	oruHeader       hl7v2.MSH
+	oruPatientClass string
 }
 
 // newConfig resolves the options into a config.

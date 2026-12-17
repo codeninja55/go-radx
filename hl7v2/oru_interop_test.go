@@ -26,7 +26,8 @@ func TestInteropMLLPPeerParsesConvertedORU(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := "SYNTHETIC-PATIENT"
-	patient := &r5.Patient{Identifier: []r5.Identifier{{Value: &id}}}
+	name := "Synthetic"
+	patient := &r5.Patient{Identifier: []r5.Identifier{{Value: &id}}, Name: []r5.HumanName{{Family: &name}}}
 	header, _ := original.MSH()
 	header.ControlID = controlID
 	msg, _, err := convert.DiagnosticReportToORUR5(dr, observations, patient, nil, convert.WithORUHeader(header))

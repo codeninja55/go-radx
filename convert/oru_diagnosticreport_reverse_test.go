@@ -13,7 +13,7 @@ import (
 
 const reverseORUHeader = "MSH|^~\\&|LIS|LAB|EHR|HOSP|20260531124500-0500||ORU^R01^ORU_R01|SYNTHETIC-ORU|P|2.5.1\r"
 const reverseORUPatient = "PID|1||PAT1^^^HOSP~PAT2^^^LAB||DOE^JANE^Q||19620320|F|||1 Test St^Suite 3^Sydney^NSW^2000^AUS\r"
-const reverseORUVisit = "PV1|1||||||||||||||||||VISIT1^^^HOSP\r"
+const reverseORUVisit = "PV1|1|O|||||||||||||||||VISIT1^^^HOSP\r"
 const reverseORUOrder = "ORC|RE|PLACER|FILLER||CM||||20260531123000-0500\r"
 const reverseORURequest = "OBR|1|PLACER|FILLER|24331-1^Lipid panel^LN||20260531123100-0500|20260531124000-0500||||||||||||||||||P\r"
 const reverseORUResults = "OBX|1|NM|2093-3^Cholesterol^LN||242.00|mg/dL^mg/dL^UCUM|0-200|H~HH|||F\r" +
@@ -41,7 +41,7 @@ func TestDiagnosticReportToORURoundTrip(t *testing.T) {
 				mustConvertORU(t, forwardErr)
 				order, _, forwardErr := ORMToServiceRequestR4(orderMsg)
 				mustConvertORU(t, forwardErr)
-				rebuilt, report, err = DiagnosticReportToORUR4(dr, obs, pat, order, WithORUHeader(header))
+				rebuilt, report, err = DiagnosticReportToORUR4(dr, obs, pat, order, WithORUHeader(header), WithORUPatientClass("O"))
 			} else {
 				dr, obs, _, forwardErr := ORUToDiagnosticReportR5(msg)
 				mustConvertORU(t, forwardErr)
@@ -49,7 +49,7 @@ func TestDiagnosticReportToORURoundTrip(t *testing.T) {
 				mustConvertORU(t, forwardErr)
 				order, _, forwardErr := ORMToServiceRequestR5(orderMsg)
 				mustConvertORU(t, forwardErr)
-				rebuilt, report, err = DiagnosticReportToORUR5(dr, obs, pat, order, WithORUHeader(header))
+				rebuilt, report, err = DiagnosticReportToORUR5(dr, obs, pat, order, WithORUHeader(header), WithORUPatientClass("O"))
 			}
 			mustConvertORU(t, err)
 			if rebuilt.String() != input {
@@ -143,6 +143,37 @@ func TestDiagnosticReportToORUEscapedText(t *testing.T) {
 				t.Errorf("OBX-5 = %q, want %q", got, escaped)
 			}
 		})
+	}
+}
+
+func TestDiagnosticReportToORUOmitsMissingPatientAndVisit(t *testing.T) {
+	dr, obs, _, err := ORUToDiagnosticReportR5(parseReverseORU(t, reverseORUHeader+reverseORURequest+reverseORUResults))
+	mustConvertORU(t, err)
+	msg, _, err := DiagnosticReportToORUR5(dr, obs, nil, nil)
+	mustConvertORU(t, err)
+	for _, id := range []string{"PID", "PV1"} {
+		if _, ok := msg.Segment(id); ok {
+			t.Errorf("found %s despite missing patient and visit context", id)
+		}
+	}
+	partial := &r5.Patient{Identifier: []r5.Identifier{{Value: strPtr("PAT1")}}}
+	msg, report, err := DiagnosticReportToORUR5(dr, obs, partial, nil)
+	mustConvertORU(t, err)
+	if _, ok := msg.Segment("PID"); ok {
+		t.Error("found PID despite missing patient name")
+	}
+	if !slices.ContainsFunc(report.Dropped, func(field DroppedField) bool { return field.Source == "Patient.identifier[0]" }) {
+		t.Errorf("missing loss for omitted patient identifier: %+v", report.Dropped)
+	}
+	partial.Name = []r5.HumanName{{Family: strPtr("Synthetic")}}
+	order := &r5.ServiceRequest{Encounter: &r5.Reference{Identifier: &r5.Identifier{Value: strPtr("VISIT1")}}}
+	msg, report, err = DiagnosticReportToORUR5(dr, obs, partial, order)
+	mustConvertORU(t, err)
+	if _, ok := msg.Segment("PV1"); ok {
+		t.Error("found PV1 despite missing patient class")
+	}
+	if !slices.ContainsFunc(report.Dropped, func(field DroppedField) bool { return field.Source == "ServiceRequest.encounter.identifier" }) {
+		t.Errorf("missing loss for omitted encounter: %+v", report.Dropped)
 	}
 }
 
