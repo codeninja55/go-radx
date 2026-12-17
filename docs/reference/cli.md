@@ -113,6 +113,8 @@ Global flags (apply to every command):
 
 `radx --version` prints the build stamp and registered DICOM pixel codecs as text on stderr, even with `--format json`. Each codec line gives its transfer syntax name and UID, and whether it can decode and encode pixels. An omitted transfer syntax has no pixel codec in this build, but radx may still read and preserve its compressed DICOM data. See [DICOM codec support](../conformance/dicom.md#tier-3-compressed-jpeg-family-negotiated-always-pixel-codec-optional-via-cgo) for the optional codecs.
 
+The current static release archives include native and RLE Lossless pixel codecs only. See the [radx codec packaging decision](../development/radx-codec-packaging.md) for the planned full build and its initial targets.
+
 The contract has three rules, binding on every command:
 
 - **Machine output is clean.** Under `--format json` or `--format csv`, stdout contains only the requested payload —

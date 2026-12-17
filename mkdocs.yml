@@ -97,3 +97,4 @@ nav:
       - PDF text extraction: reference/pdftext.md
   - Development:
       - Versioning and API stability: development/versioning.md
+      - Radx codec packaging decision: development/radx-codec-packaging.md

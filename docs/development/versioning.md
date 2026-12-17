@@ -149,6 +149,8 @@ These artifacts are produced only by the tag-triggered release pipeline. A `gore
 no-publish snapshot build run on every pull request, so the release configuration is exercised before
 a tag is ever pushed.
 
+The current release archives use the static build. The [radx codec packaging decision](radx-codec-packaging.md) describes the planned full build and how it will be distributed alongside the static archives.
+
 ## See also
 
 - [README stability banner](../../README.md) — the one-paragraph statement of the pre-1.0 posture.
