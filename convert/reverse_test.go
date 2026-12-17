@@ -8,6 +8,43 @@ import (
 	"github.com/codeninja55/go-radx/hl7v2"
 )
 
+func TestStandaloneOBXEscapedTextRoundTrip(t *testing.T) {
+	const escaped = `pipe\F\ caret\S\ repeat\R\ amp\T\ slash\E\`
+	msg := parseReverseORU(t, reverseORUHeader+reverseORURequest+"OBX|1|ST|1^Narrative^L||"+escaped+"||||||F\r")
+	in := msg.AllOBX()[0]
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			check := func(out hl7v2.OBX, ok bool) {
+				t.Helper()
+				if !ok {
+					t.Fatal("standalone conversion failed")
+				}
+				rebuilt := parseReverseORU(t, reverseORUHeader+reverseORURequest)
+				rebuilt.AppendSegment(out.Segment(rebuilt.Enc))
+				got := parseReverseORU(t, rebuilt.String()).AllOBX()[0]
+				if len(got.Value) != 1 || got.Value[0] != escaped {
+					t.Errorf("serialized OBX-5 = %q, want %q", got.Value, escaped)
+				}
+			}
+			if release == "r4" {
+				o, _, ok := OBXToObservationR4(in)
+				if !ok || o.ValueString == nil || *o.ValueString != "pipe| caret^ repeat~ amp& slash\\" {
+					t.Fatal("R4 conversion did not decode the input")
+				}
+				out, _, ok := ObservationToOBXR4(o)
+				check(out, ok)
+			} else {
+				o, _, ok := OBXToObservationR5(in)
+				if !ok || o.ValueString == nil || *o.ValueString != "pipe| caret^ repeat~ amp& slash\\" {
+					t.Fatal("R5 conversion did not decode the input")
+				}
+				out, _, ok := ObservationToOBX(o)
+				check(out, ok)
+			}
+		})
+	}
+}
+
 // strPtr returns a pointer to s, the helper the reverse tests use to build FHIR
 // primitive value fields.
 func strPtr(s string) *string { return &s }

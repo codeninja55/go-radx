@@ -14,10 +14,11 @@ import (
 // ok is false for an Observation with no code, since OBX-3 is the observation
 // identifier the forward path requires. A value[x] branch with no OBX form leaves
 // OBX-2/5 unset and records the loss by element path, never the clinical value.
+// ST values are escaped for the default HL7 encoding.
 func ObservationToOBXR4(o *r4.Observation, _ ...Option) (hl7v2.OBX, *Report, bool) {
 	report := &Report{}
 	obx, ok := observationToOBXR4(o, report)
-	return obx, report, ok
+	return escapeStandaloneOBXText(obx), report, ok
 }
 
 // observationToOBXR4 is the loss-aware R4 reverse OBX converter. It records on
