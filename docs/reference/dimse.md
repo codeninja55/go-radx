@@ -733,7 +733,7 @@ If you omit the option or pass an empty syntax, the data set has no declared tra
 | --- | --- |
 | Encapsulated syntax with Pixel Data (7FE0,0010) | First exact transfer syntax match |
 | Uncompressed or absent syntax | First uncompressed context |
-| Encapsulated syntax without Pixel Data (7FE0,0010) | First exact match, then first uncompressed context as fallback |
+| Encapsulated syntax without Pixel Data (7FE0,0010) | First uncompressed context |
 
 `Store` preserves compressed pixel data and never transcodes it.
 An unrecognised declared transfer syntax returns a `*ValidationError`.

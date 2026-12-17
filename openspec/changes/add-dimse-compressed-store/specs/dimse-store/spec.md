@@ -88,17 +88,25 @@ syntax than the declared one.
   SOP Class has Implicit VR Little Endian
 - **THEN** the library sends the data set in that presentation context, encoded as Implicit VR Little Endian
 
-### Requirement: A data set without pixel data can go in an uncompressed presentation context
+### Requirement: A data set without pixel data goes in an uncompressed presentation context
 
-When the declared transfer syntax is encapsulated and the data set holds no pixel data, the library SHALL prefer an
-accepted presentation context with exactly the declared transfer syntax. When none was accepted, the library SHALL use
-an accepted presentation context with an uncompressed transfer syntax.
+When the declared transfer syntax is encapsulated and the data set holds no pixel data, the library SHALL use an
+accepted presentation context with an uncompressed transfer syntax. The library SHALL NOT use a presentation context
+with an encapsulated transfer syntax, because an encapsulated transfer syntax applies only when Pixel Data is present
+in the top level data set (PS3.5 A.4).
 
-#### Scenario: Exact context is preferred
+#### Scenario: Uncompressed context is used when an exact context also exists
 
 - **WHEN** a data set with no pixel data has the declared transfer syntax JPEG 2000 Lossless, and the peer accepted one
   context with JPEG 2000 Lossless and one with Explicit VR Little Endian for the SOP Class
-- **THEN** the library sends the data set in the JPEG 2000 Lossless context
+- **THEN** the library sends the data set in the Explicit VR Little Endian context
+
+#### Scenario: Only an exact context was accepted
+
+- **WHEN** a data set with no pixel data has the declared transfer syntax JPEG 2000 Lossless, and the only accepted
+  context for the SOP Class has JPEG 2000 Lossless
+- **THEN** the send returns the error for no accepted presentation context
+- **AND** no PDU leaves
 
 #### Scenario: Uncompressed context is used when no exact context exists
 

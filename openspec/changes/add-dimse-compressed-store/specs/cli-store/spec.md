@@ -74,6 +74,6 @@ with a usage error and SHALL send no file.
 
 #### Scenario: A file that cannot be read does not stop the scan
 
-- **WHEN** one file of the batch is not a readable DICOM file
+- **WHEN** one file of the batch is not a readable DICOM file, and the command runs with `--continue-on-error`
 - **THEN** the command reports that file as a per-file failure, as before this change
 - **AND** the command sends the other files

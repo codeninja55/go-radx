@@ -13,9 +13,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Added
 
 - `dimse.WithStoreTransferSyntax` supplies the declared transfer syntax to `Association.Store`. For the data set's
-  SOP Class, an encapsulated declaration selects the first exact accepted match and permits the first
-  non-encapsulated context as a fallback only when there is no Pixel Data. An absent or non-encapsulated declaration
-  selects the first accepted non-encapsulated context. DIMSE preserves encapsulated pixel data on send. (#188)
+  SOP Class, an encapsulated declaration with Pixel Data selects the first exact accepted match. An absent or
+  non-encapsulated declaration, or a data set without Pixel Data, selects the first accepted non-encapsulated
+  context (PS3.5 A.4). DIMSE preserves encapsulated pixel data on send. (#188)
 - `dimse.AddDedicatedContexts` adds one dedicated presentation context per distinct encapsulated SOP Class and
   transfer syntax pair supplied as a `dimse.StorageSyntax`. It returns a `*dimse.ValidationError` for an empty or
   unrecognised transfer syntax or if the result would exceed 128 presentation contexts. (#188)
@@ -46,7 +46,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 - **Breaking:** `Association.Store` and the C-GET sub-operations of the server skip encapsulated presentation
   contexts when the declared transfer syntax is absent or non-encapsulated, including for data sets without Pixel
   Data. Previously each selected the first accepted context for the SOP Class. A send that used an encapsulated
-  context for a data set without Pixel Data now returns `dimse.AssociationNoAcceptedContext`. (#188)
+  context for a data set without Pixel Data now uses an accepted non-encapsulated context for the SOP Class. It
+  returns `dimse.AssociationNoAcceptedContext` only when the peer accepted none. (#188)
 - When an existing `dimse.GetHandler` or `dimse.MoveHandler` yields an instance with encapsulated pixel data, the
   server counts one failed sub-operation and continues the retrieve. (#188)
 - The repository holds the shared configuration of graft, a CLI that indexes the code into a local graph for coding

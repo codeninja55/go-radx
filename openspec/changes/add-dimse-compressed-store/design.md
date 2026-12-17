@@ -87,7 +87,8 @@ context to use, or the transfer syntax that it needed and did not find. The rule
 1. Declared syntax encapsulated and pixel data present: the first candidate with the SOP Class and exactly that
    syntax.
 2. Declared syntax uncompressed or absent: the first candidate with the SOP Class and an uncompressed syntax.
-3. Declared syntax encapsulated and no pixel data: rule 1, then rule 2.
+3. Declared syntax encapsulated and no pixel data: rule 2. An encapsulated transfer syntax applies only when Pixel
+   Data is present in the top level data set (PS3.5 A.4).
 
 "Pixel data present" means the data set holds `(7FE0,0010)`. Float and Double Float Pixel Data are native by
 definition, so they do not count.

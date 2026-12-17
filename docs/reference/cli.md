@@ -253,7 +253,7 @@ Lines, one object per file (`{"file":"a.dcm","sop_instance_uid":"…","status":"
 in `human`, a progress bar on stderr and a final tally.
 
 Three behaviours diverge deliberately from the prototype. First, transcoding is **off by default and is an explicit
-opt-in**: objects are sent as stored, matching `storescu`, and `--transcode-to` names the target transfer syntax rather
+opt-in**: objects are sent as stored, and `--transcode-to` names the target transfer syntax rather
 than the prototype's silent default-on transcode to JPEG 2000 (RADX-011) — medical-image fidelity is not altered
 without an explicit instruction. The store transport encodes each dataset in the negotiated uncompressed transfer
 syntax when a `--transcode-to` target is given, so the honourable targets are the four uncompressed syntaxes
