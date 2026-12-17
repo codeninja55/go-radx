@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/codeninja55/go-radx/fhir/r4"
 	"github.com/codeninja55/go-radx/fhir/r5"
 	"github.com/codeninja55/go-radx/hl7v2"
 )
@@ -111,6 +112,37 @@ func TestDiagnosticReportToORUMissingReportCode(t *testing.T) {
 	}
 	if _, _, err := DiagnosticReportToORUR5(&r5.DiagnosticReport{}, nil, nil, nil); !errors.Is(err, ErrMissingIdentifier) {
 		t.Errorf("empty code: got %v, want ErrMissingIdentifier", err)
+	}
+}
+
+func TestDiagnosticReportToORUEscapedText(t *testing.T) {
+	const escaped = `pipe\F\ caret\S\ repeat\R\ amp\T\ slash\E\`
+	const decoded = "pipe| caret^ repeat~ amp& slash\\"
+	msg := parseReverseORU(t, reverseORUHeader+reverseORURequest+"OBX|1|ST|1^Narrative^L||"+escaped+"||||||F\r")
+	for _, release := range []string{"r4", "r5"} {
+		t.Run(release, func(t *testing.T) {
+			var rebuilt *hl7v2.Message
+			var err error
+			if release == "r4" {
+				dr, obs, _, forwardErr := ORUToDiagnosticReportR4(msg)
+				mustConvertORU(t, forwardErr)
+				if got := string(*obs[0].ValueString); got != decoded {
+					t.Errorf("FHIR value = %q, want %q", got, decoded)
+				}
+				rebuilt, _, err = DiagnosticReportToORUR4(dr, obs, nil, nil)
+			} else {
+				dr, obs, _, forwardErr := ORUToDiagnosticReportR5(msg)
+				mustConvertORU(t, forwardErr)
+				if got := string(*obs[0].ValueString); got != decoded {
+					t.Errorf("FHIR value = %q, want %q", got, decoded)
+				}
+				rebuilt, _, err = DiagnosticReportToORUR5(dr, obs, nil, nil)
+			}
+			mustConvertORU(t, err)
+			if got := rebuilt.AllOBX()[0].Value[0]; got != escaped {
+				t.Errorf("OBX-5 = %q, want %q", got, escaped)
+			}
+		})
 	}
 }
 

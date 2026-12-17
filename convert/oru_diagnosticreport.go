@@ -87,7 +87,7 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 
 	var observations []*r5.Observation
 	for i := range group.Observations {
-		o, obxReport, ok := obxToObservationR5(group.Observations[i], report)
+		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.Enc), report)
 		if !ok {
 			// An OBX with no OBX-3 identifier has no FHIR home (Observation.code is
 			// required); record the loss by locus so the OBX-5 clinical value is not
@@ -158,7 +158,7 @@ func diagnosticReportStatus(msg *hl7v2.Message, report *Report) r5.DiagnosticRep
 // rather than rejecting the observation, so the coded identity survives.
 func OBXToObservationR5(obx hl7v2.OBX, _ ...Option) (*r5.Observation, *Report, bool) {
 	report := &Report{}
-	o, _, ok := obxToObservationR5(obx, report)
+	o, _, ok := obxToObservationR5(decodeOBXText(obx, hl7v2.DefaultEncoding()), report)
 	return o, report, ok
 }
 
@@ -390,6 +390,21 @@ func splitRange(raw string) (low, high string, isRange bool) {
 		}
 	}
 	return "", "", false
+}
+
+func decodeOBXText(obx hl7v2.OBX, enc hl7v2.EncodingCharacters) hl7v2.OBX {
+	switch obx.ValueType {
+	case "ST", "TX", "FT":
+		if len(obx.Value) != 0 {
+			decoded, _ := hl7v2.Unescape(obx.Value[0], enc)
+			if decoded != obx.Value[0] {
+				values := append([]string(nil), obx.Value...)
+				values[0] = decoded
+				obx.Value = values
+			}
+		}
+	}
+	return obx
 }
 
 // firstValue returns the first OBX-5 repetition, or "".
