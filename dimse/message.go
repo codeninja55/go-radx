@@ -165,6 +165,9 @@ func newMessageReassemblerFunc(resolveTS func(pcID uint8) (dicom.TransferSyntax,
 	return &messageReassembler{resolveTS: resolveTS, maxBytes: defaultMaxMessageBytes}
 }
 
+// started reports whether r holds a part of a message.
+func (r *messageReassembler) started() bool { return r.pcID != 0 }
+
 // withLimits applies an AE's resolved receive limits to r and returns r. A zero receiveLimits (an AE
 // not built by NewAE) keeps the defaults rather than refusing every message.
 func (r *messageReassembler) withLimits(l receiveLimits) *messageReassembler {

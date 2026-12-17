@@ -88,6 +88,15 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 - The Move SCP closes the destination transport if association release fails, including when the destination does
   not answer before the release timeout. (#188)
+- A read on a DIMSE connection that its context ends inside a PDU keeps the bytes it took, and the next read
+  continues that PDU. Before, the next read started inside the PDU and the association failed, or a close inside a
+  PDU read as a clean end. This affects a cancel of a C-FIND, C-GET or C-MOVE on both sides. (#191)
+- The C-FIND and C-MOVE SCPs wait for their cancel reader before the final response, so the reader cannot take the
+  next message of the peer, such as its A-RELEASE-RQ. A C-CANCEL-RQ that is partly received when a count or the
+  matches end gets the Cancel status. (#191)
+- The C-MOVE SCP remembers a permanent A-ASSOCIATE-RJ for the proposal that got it. It proposes a pair that the
+  destination has not seen, also after the destination rejected the Storage preset alone, and it does not propose a
+  rejected pair again for each later instance. (#191)
 - The C-GET and C-MOVE SCPs decide the final status from counts wider than 16 bits. A retrieve with 65,536 failed
   sub-operations answered Success, because the failed count wrapped to zero. A response now carries 65,535 for a
   count above that value. (#188)

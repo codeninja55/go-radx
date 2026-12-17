@@ -155,6 +155,13 @@ type findCancelWatcher struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
 	stopOnce sync.Once
+
+	parent      context.Context
+	conn        *dul.Conn
+	machine     *dul.StateMachine
+	reassembler *messageReassembler
+	msgID       uint16
+	onCancel    func()
 }
 
 // newFindCancelWatcher starts the cancel-watch goroutine bound by a context derived from parent.
@@ -171,49 +178,71 @@ type findCancelWatcher struct {
 func newFindCancelWatcher(parent context.Context, conn *dul.Conn, m *dul.StateMachine, limits receiveLimits, msgID uint16, onCancel func()) *findCancelWatcher {
 	ctx, cancel := context.WithCancel(parent) // #nosec G118 -- cancel is stored on the watcher and invoked via stopOnce in stop()
 	w := &findCancelWatcher{
-		result: make(chan findCancelResult, 1),
-		done:   make(chan struct{}),
-		cancel: cancel,
+		result:      make(chan findCancelResult, 1),
+		done:        make(chan struct{}),
+		cancel:      cancel,
+		parent:      parent,
+		conn:        conn,
+		machine:     m,
+		reassembler: newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits),
+		msgID:       msgID,
+		onCancel:    onCancel,
 	}
 	go func() {
 		defer close(w.done)
-		cmd, _, _, err := receiveMessage(ctx, conn, m, newMessageReassembler(dicom.ImplicitVRLittleEndian).withLimits(limits))
-		if err != nil {
-			// A context cancellation is the normal end-of-query teardown, not a fault: exit silently.
-			if ctx.Err() != nil {
-				return
-			}
-			w.result <- findCancelResult{err: err}
-			return
+		if res, ok := w.read(ctx); ok {
+			w.deliver(res)
 		}
-		if cmd.CommandField == CommandCCancelRQ && cmd.MessageIDBeingRespondedTo == msgID {
-			// Queue the result BEFORE invoking onCancel (see the constructor comment): the buffered
-			// send cannot block, and it must be visible to the dispatcher's non-blocking re-check by
-			// the time the context cancellation unblocks any in-flight sub-operation.
-			w.result <- findCancelResult{}
-			if onCancel != nil {
-				onCancel()
-			}
-			return
-		}
-		// Any other inbound message mid-query is unexpected on this association (a single C-FIND
-		// occupies it until terminated); surface it as a protocol fault rather than silently dropping.
-		w.result <- findCancelResult{err: &ProtocolError{
-			State:  m.CurrentState(),
-			Detail: "unexpected inbound command while draining a C-FIND query; expected only a C-CANCEL-RQ",
-		}}
 	}()
 	return w
+}
+
+// read reads one inbound message and returns what it means for the query. It returns false when the
+// read ended only because ctx ended, which is the normal end of a query and not a fault.
+func (w *findCancelWatcher) read(ctx context.Context) (findCancelResult, bool) {
+	cmd, _, _, err := receiveMessage(ctx, w.conn, w.machine, w.reassembler)
+	if err != nil {
+		if ctx.Err() != nil {
+			return findCancelResult{}, false
+		}
+		return findCancelResult{err: err}, true
+	}
+	if cmd.CommandField == CommandCCancelRQ && cmd.MessageIDBeingRespondedTo == w.msgID {
+		return findCancelResult{}, true
+	}
+	// Any other inbound message mid-query is unexpected on this association (a single C-FIND
+	// occupies it until terminated); surface it as a protocol fault rather than silently dropping.
+	return findCancelResult{err: &ProtocolError{
+		State:  w.machine.CurrentState(),
+		Detail: "unexpected inbound command while draining a C-FIND query; expected only a C-CANCEL-RQ",
+	}}, true
+}
+
+// deliver queues res and then, for a C-CANCEL-RQ, invokes onCancel. Queue the result BEFORE invoking
+// onCancel (see the constructor comment): the buffered send cannot block, and it must be visible to
+// the dispatcher's non-blocking re-check by the time the context cancellation unblocks any in-flight
+// sub-operation.
+func (w *findCancelWatcher) deliver(res findCancelResult) {
+	w.result <- res
+	if res.err == nil && w.onCancel != nil {
+		w.onCancel()
+	}
 }
 
 // stop cancels the watcher's blocking read and is idempotent. Calling it on query teardown unblocks
 // the goroutine so it exits promptly.
 func (w *findCancelWatcher) stop() { w.stopOnce.Do(w.cancel) }
 
-// stopAndTake stops the watcher, waits for its read to end, and returns the result that the read
-// queued, if any. A caller uses it before it lets another reader have the association, and before a
-// final response: stop alone returns while the read can still be in progress, and that read can then
-// take the next message of the peer, such as its A-RELEASE-RQ.
+// stopAndTake stops the watcher, waits for its read to end, and returns the result of that read, if
+// any. A caller uses it before it lets another reader have the association, and before a final
+// response: stop alone returns while the read can still be in progress, and that read can then take
+// the next message of the peer, such as its A-RELEASE-RQ.
+//
+// The read can end inside a message: the transport keeps the bytes of a PDU that is not complete,
+// and the watcher keeps the fragments of a message that is not complete. The peer started that
+// message before the caller answered, and only a C-CANCEL-RQ is valid then. stopAndTake reads the
+// rest of it, for at most defaultFaultIOTimeout, so that the cancel is not lost and the next reader
+// starts at a message boundary.
 func (w *findCancelWatcher) stopAndTake() (findCancelResult, bool) {
 	w.stop()
 	<-w.done
@@ -221,8 +250,20 @@ func (w *findCancelWatcher) stopAndTake() (findCancelResult, bool) {
 	case res := <-w.result:
 		return res, true
 	default:
+	}
+	if !w.conn.HasPartialPDU() && !w.reassembler.started() {
 		return findCancelResult{}, false
 	}
+	ctx, cancel := context.WithTimeout(w.parent, defaultFaultIOTimeout)
+	defer cancel()
+	res, ok := w.read(ctx)
+	if !ok {
+		return findCancelResult{err: ctx.Err()}, true
+	}
+	if res.err == nil && w.onCancel != nil {
+		w.onCancel()
+	}
+	return res, true
 }
 
 // findMatch is one yield pulled from a handler's iterator: a status, its identifier or file (Pending
