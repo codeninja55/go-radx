@@ -101,6 +101,59 @@ func TestStoreDecompressesLosslessPixelData(t *testing.T) {
 	}
 }
 
+// The fixtures need the decoders of the optional build tags. A build without a decoder skips its row.
+func TestStoreDecompressesWithEachLosslessDecoder(t *testing.T) {
+	for _, tt := range []struct {
+		fixture string
+		syntax  dicom.TransferSyntax
+	}{
+		{"JPGLosslessP14SV1_1s_1f_8b.dcm", dicom.JPEGLosslessSV1},
+		{"MR_small_jpeg_ls_lossless.dcm", dicom.JPEGLSLossless},
+		{"liver_j2k.dcm", dicom.JPEG2000Lossless},
+	} {
+		t.Run(tt.syntax.Name(), func(t *testing.T) {
+			file := readStoreFixture(t, tt.fixture)
+			declared := file.Meta.TransferSyntaxUID
+			if declared != tt.syntax {
+				t.Fatalf("fixture transfer syntax = %q, want %q", declared, tt.syntax)
+			}
+			pixels, err := dicom.NewPixelData(file.DataSet, declared)
+			if err != nil {
+				t.Fatalf("pixel data: error type = %T", err)
+			}
+			if _, err := dicom.Transcode(pixels, dicom.ExplicitVRLittleEndian); errors.Is(err, dicom.ErrCodecUnavailable) {
+				t.Skip("the build has no decoder for this transfer syntax")
+			}
+			want := nativeStorePixels(t, file.DataSet, declared)
+			sop, _ := file.DataSet.GetString(tagSOPClassUID)
+			sopClass := dicom.SOPClassUID(sop)
+			const accepted = dicom.ExplicitVRLittleEndian
+			supported := []PresentationContext{NewPresentationContext(1, sopClass, accepted)}
+			proposed := []PresentationContext{
+				NewPresentationContext(1, sopClass, accepted),
+				NewPresentationContext(3, sopClass, declared),
+			}
+			handler := &serverTestHandler{storeStatus: StatusStoreSuccess}
+			assoc, _ := associateToStoreServer(t, supported, proposed, handler)
+
+			var sent dicom.TransferSyntax
+			status, err := assoc.Store(t.Context(), file.DataSet,
+				WithStoreTransferSyntax(declared), WithStoreSentTransferSyntax(&sent))
+			if err != nil || !status.IsSuccess() {
+				t.Fatalf("Store status = %v, error type = %T", status, err)
+			}
+			handler.mu.Lock()
+			defer handler.mu.Unlock()
+			if op := handler.storeOp; sent != accepted || op == nil || op.TransferSyntax != accepted {
+				t.Fatalf("sent transfer syntax = %q, want the store on the %q context", sent, accepted)
+			}
+			if !bytes.Equal(nativeStorePixels(t, handler.storedDS, accepted), want) {
+				t.Error("received pixel data differs from the decoded pixel data of the fixture")
+			}
+		})
+	}
+}
+
 func TestStoreRefusesInconsistentDecompressedPixelData(t *testing.T) {
 	// The fixture holds a 1-bit image as one RLE byte for each pixel, so its decoded frames are
 	// eight times longer than its Image Pixel attributes describe.
