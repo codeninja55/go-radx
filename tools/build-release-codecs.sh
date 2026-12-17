@@ -27,13 +27,12 @@ build() {
   printf '%s  %s\n' "$expected" "$tarball" | shasum -a 256 -c -
   mkdir -p "$source"
   tar -xzf "$tarball" --strip-components=1 -C "$source"
-  local target=()
   if [[ -n ${RADX_WINDOWS_CPU:-} ]]; then
-    target=(-DCMAKE_SYSTEM_NAME=Windows "-DCMAKE_SYSTEM_PROCESSOR=$RADX_WINDOWS_CPU")
+    set -- -DCMAKE_SYSTEM_NAME=Windows "-DCMAKE_SYSTEM_PROCESSOR=$RADX_WINDOWS_CPU" "$@"
   fi
   cmake -S "$source" -B "$source/build" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_INSTALL_PREFIX="$prefix" \
-    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON "${target[@]}" "$@"
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON "$@"
   cmake --build "$source/build" --parallel 4
   cmake --install "$source/build"
   cp "$source/$license" "$prefix/licenses/$codec.txt"
@@ -51,3 +50,6 @@ cp "$work/libjpeg-turbo-$version-src/README.ijg" "$prefix/licenses/libjpeg-turbo
 version=$(pin charls version)
 build charls "$version" "https://github.com/team-charls/charls/archive/refs/tags/$version.tar.gz" LICENSE.md \
   -DBUILD_SHARED_LIBS=OFF
+if [[ "$(uname -s)" == Linux && -z ${RADX_WINDOWS_CPU:-} ]]; then
+  printf '\nLibs.private: -lstdc++\n' >> "$prefix/lib/pkgconfig/charls.pc"
+fi
