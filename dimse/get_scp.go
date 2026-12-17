@@ -223,7 +223,8 @@ func (s *getSubOperationStore) send(
 		return StatusStoreCannotUnderstand, false, nil
 	}
 	pcID, ts, ds, err := prepareStorage(
-		ctx, ds, dicom.SOPClassUID(sopClass), declared, s.storageCandidates(dicom.SOPClassUID(sopClass)))
+		ctx, ds, dicom.SOPClassUID(sopClass), declared, s.storageCandidates(dicom.SOPClassUID(sopClass)),
+		s.limits.maxDecompressedBytes)
 	if err != nil {
 		return StatusStoreCannotUnderstand, false, nil
 	}

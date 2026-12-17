@@ -132,7 +132,8 @@ func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...Stor
 	}
 
 	// No matching context is fail-closed: return before any PDU is written (PRD §9.2).
-	pcID, ts, ds, err := prepareStorage(ctx, ds, dicom.SOPClassUID(sopClass), cfg.transferSyntax, a.storageCandidates())
+	pcID, ts, ds, err := prepareStorage(
+		ctx, ds, dicom.SOPClassUID(sopClass), cfg.transferSyntax, a.storageCandidates(), a.limits.maxDecompressedBytes)
 	if err != nil {
 		return Status{}, err
 	}
@@ -240,7 +241,8 @@ func (a *Association) storageCandidates() []storageContext {
 // no context with the declared syntax (PS3.5 10.1). The returned data set is then a decompressed
 // copy, and ds is unchanged. Lossy pixel data is never decompressed.
 func prepareStorage(
-	ctx context.Context, ds *dicom.DataSet, sopClass dicom.SOPClassUID, declared dicom.TransferSyntax, candidates []storageContext,
+	ctx context.Context, ds *dicom.DataSet, sopClass dicom.SOPClassUID, declared dicom.TransferSyntax,
+	candidates []storageContext, maxDecompressedBytes int64,
 ) (uint8, dicom.TransferSyntax, *dicom.DataSet, error) {
 	_, hasPixelData := ds.Get(dicom.TagPixelData)
 	if id, ts, ok := selectStorageContext(sopClass, declared, hasPixelData, candidates); ok {
@@ -265,7 +267,7 @@ func prepareStorage(
 	if !ok {
 		return 0, "", nil, noContext
 	}
-	decompressed, err := decompressForStorage(ctx, ds, declared, ts)
+	decompressed, err := decompressForStorage(ctx, ds, declared, ts, maxDecompressedBytes)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return 0, "", nil, ctxErr
@@ -280,7 +282,7 @@ func prepareStorage(
 const maxNativePixelDataLength = 0xFFFFFFFE
 
 func decompressForStorage(
-	ctx context.Context, ds *dicom.DataSet, source, target dicom.TransferSyntax,
+	ctx context.Context, ds *dicom.DataSet, source, target dicom.TransferSyntax, maxBytes int64,
 ) (*dicom.DataSet, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -298,10 +300,9 @@ func decompressForStorage(
 	if !framesEndOnByteBoundary(pixels.Geometry) {
 		return nil, &ValidationError{Detail: "frames of sub-byte samples that end inside a byte cannot be decompressed"}
 	}
-	if err := checkDecodedFrames(ctx, pixels); err != nil {
-		return nil, err
-	}
-	native, err := dicom.Transcode(pixels, target)
+	// One pass decodes each frame, compares it with the Image Pixel attributes, and stops when ctx
+	// ends or the attributes describe more than maxBytes.
+	native, err := dicom.DecompressPixelData(ctx, pixels, target, maxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -327,32 +328,6 @@ func decompressForStorage(
 		return nil, &ValidationError{Detail: "decompressed pixel data does not match the Image Pixel attributes"}
 	}
 	return out, nil
-}
-
-// checkDecodedFrames decodes every frame and compares it with the Image Pixel attributes: the
-// count of frames, and the length of each frame. A total length alone does not show frames of
-// unequal length, which a receiver would split at other boundaries. dicom.Transcode decodes the
-// frames again; it joins them without these checks.
-func checkDecodedFrames(ctx context.Context, pixels *dicom.PixelData) error {
-	mismatch := &ValidationError{Detail: "decompressed pixel data does not match the Image Pixel attributes"}
-	frameLength := pixels.Geometry.FrameLength()
-	frames := 0
-	for frame, err := range pixels.Frames() {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err != nil {
-			return err
-		}
-		if len(frame.Pixels) != frameLength {
-			return mismatch
-		}
-		frames++
-	}
-	if frames != max(pixels.Geometry.NumberOfFrames, 1) {
-		return mismatch
-	}
-	return nil
 }
 
 // hasNestedEncapsulatedPixelData reports whether a sequence item of ds, at any depth, holds

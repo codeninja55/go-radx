@@ -119,8 +119,8 @@ func TestStoreRefusesInconsistentDecompressedPixelData(t *testing.T) {
 	if !ok || assocErr.Kind != AssociationNoAcceptedContext || assocErr.TransferSyntax != declared {
 		t.Fatalf("Store error = %T, want a missing exact presentation context", err)
 	}
-	if _, ok := errors.AsType[*ValidationError](assocErr.Err); !ok {
-		t.Errorf("Store error cause = %T, want *ValidationError", assocErr.Err)
+	if !errors.Is(assocErr.Err, dicom.ErrDecodedFrameMismatch) {
+		t.Errorf("Store error cause = %T, want dicom.ErrDecodedFrameMismatch", assocErr.Err)
 	}
 	assertOnlyFollowUpStoreReachedServer(t, assoc, count, nativeStoreDataSet(sopClass))
 }
@@ -279,7 +279,7 @@ func rleRGBDataSet(t *testing.T, segments ...int) *dicom.DataSet {
 
 func TestDecompressForStorageChecksEachFrame(t *testing.T) {
 	const target = dicom.ExplicitVRLittleEndian
-	valid, err := decompressForStorage(t.Context(), rleRGBDataSet(t, 3, 3), dicom.RLELossless, target)
+	valid, err := decompressForStorage(t.Context(), rleRGBDataSet(t, 3, 3), dicom.RLELossless, target, 0)
 	if err != nil {
 		t.Fatalf("two frames of three segments: %v", err)
 	}
@@ -289,16 +289,16 @@ func TestDecompressForStorageChecksEachFrame(t *testing.T) {
 	}
 	// Frames of 4 and 8 bytes total 12 bytes, the length of two valid frames, but a receiver would
 	// read pixels across the frame boundary.
-	_, err = decompressForStorage(t.Context(), rleRGBDataSet(t, 2, 4), dicom.RLELossless, target)
-	if _, ok := errors.AsType[*ValidationError](err); !ok {
-		t.Errorf("frames of two and four segments: error = %v, want *ValidationError", err)
+	_, err = decompressForStorage(t.Context(), rleRGBDataSet(t, 2, 4), dicom.RLELossless, target, 0)
+	if !errors.Is(err, dicom.ErrDecodedFrameMismatch) {
+		t.Errorf("frames of two and four segments: error = %v, want dicom.ErrDecodedFrameMismatch", err)
 	}
 }
 
 func TestDecompressForStorageStopsWhenCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := decompressForStorage(ctx, rleRGBDataSet(t, 3, 3), dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	_, err := decompressForStorage(ctx, rleRGBDataSet(t, 3, 3), dicom.RLELossless, dicom.ExplicitVRLittleEndian, 0)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
@@ -309,7 +309,7 @@ func TestDecompressForStorageChecksTheContextFirst(t *testing.T) {
 	cancel()
 	// A data set without Pixel Data fails in the first step of the decompression, so only a check
 	// that runs before that step returns the context error.
-	_, err := decompressForStorage(ctx, dicom.NewDataSet(), dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	_, err := decompressForStorage(ctx, dicom.NewDataSet(), dicom.RLELossless, dicom.ExplicitVRLittleEndian, 0)
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("error = %v, want context.Canceled", err)
 	}
@@ -324,7 +324,7 @@ func TestPrepareStorageNeverDecompressesALossySyntax(t *testing.T) {
 	} {
 		t.Run(declared.Name(), func(t *testing.T) {
 			ds := rleRGBDataSet(t, 3, 3)
-			_, _, sent, err := prepareStorage(t.Context(), ds, sopClass, declared, candidates)
+			_, _, sent, err := prepareStorage(t.Context(), ds, sopClass, declared, candidates, 0)
 			assocErr, ok := errors.AsType[*AssociationError](err)
 			if !ok || assocErr.Kind != AssociationNoAcceptedContext || assocErr.TransferSyntax != declared {
 				t.Fatalf("error = %v, want a missing exact presentation context", err)
@@ -346,10 +346,69 @@ func TestDecompressForStorageRefusesNestedEncapsulatedPixelData(t *testing.T) {
 	ds.Set(dicom.Element{
 		Tag: dicom.TagIconImageSequence, VR: dicom.VRSQ, Value: dicom.NewSequenceValue(dicom.NewSequence(icon)),
 	})
-	_, err := decompressForStorage(t.Context(), ds, dicom.RLELossless, dicom.ExplicitVRLittleEndian)
+	_, err := decompressForStorage(t.Context(), ds, dicom.RLELossless, dicom.ExplicitVRLittleEndian, 0)
 	if _, ok := errors.AsType[*ValidationError](err); !ok {
 		t.Errorf("error = %v, want *ValidationError", err)
 	}
+}
+
+// rleRGBDataSet(t, 3, 3) describes two frames of 6 bytes.
+func TestDecompressForStorageLimit(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		limit int64
+		fits  bool
+	}{
+		{"one frame is over the limit", 5, false},
+		{"two frames are over the limit", 11, false},
+		{"two frames fit", 12, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := decompressForStorage(
+				t.Context(), rleRGBDataSet(t, 3, 3), dicom.RLELossless, dicom.ExplicitVRLittleEndian, tt.limit)
+			if _, ok := errors.AsType[*dicom.LimitExceededError](err); ok == tt.fits {
+				t.Errorf("error = %v, want a limit error only over the limit", err)
+			}
+		})
+	}
+}
+
+func TestMaxDecompressedPixelDataOption(t *testing.T) {
+	ae, err := NewAE("LIMITS")
+	if err != nil || ae.config().limits.maxDecompressedBytes != 256<<20 {
+		t.Fatalf("default limit = %d, error = %v, want 256 MiB", ae.config().limits.maxDecompressedBytes, err)
+	}
+	ae, err = NewAE("LIMITS", WithMaxDecompressedPixelData(64))
+	if err != nil || ae.config().limits.maxDecompressedBytes != 64 {
+		t.Fatalf("limit = %d, error = %v, want 64", ae.config().limits.maxDecompressedBytes, err)
+	}
+	if _, err := NewAE("LIMITS", WithMaxDecompressedPixelData(0)); err == nil {
+		t.Error("a limit of zero was accepted")
+	}
+}
+
+// The limit of the sending AE applies to Store, and a send over the limit writes no PDU.
+func TestStoreDoesNotDecompressOverTheLimit(t *testing.T) {
+	file := rleStoreFixture(t, "MR2_UNCI.dcm")
+	declared := file.Meta.TransferSyntaxUID
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	sopClass := dicom.SOPClassUID(sop)
+	supported := []PresentationContext{NewPresentationContext(1, sopClass, dicom.ExplicitVRLittleEndian)}
+	proposed := []PresentationContext{
+		NewPresentationContext(1, sopClass, dicom.ExplicitVRLittleEndian),
+		NewPresentationContext(3, sopClass, declared),
+	}
+	assoc, count := associateToStoreServer(
+		t, supported, proposed, &storeOnlyHandler{status: StatusStoreSuccess}, WithMaxDecompressedPixelData(1024))
+	_, err := assoc.Store(t.Context(), file.DataSet, WithStoreTransferSyntax(declared))
+	assocErr, ok := errors.AsType[*AssociationError](err)
+	if !ok || assocErr.Kind != AssociationNoAcceptedContext {
+		t.Fatalf("Store error = %T, want a missing exact presentation context", err)
+	}
+	if _, ok := errors.AsType[*dicom.LimitExceededError](assocErr.Err); !ok {
+		t.Errorf("Store error cause = %T, want *dicom.LimitExceededError", assocErr.Err)
+	}
+	assertOnlyFollowUpStoreReachedServer(t, assoc, count, nativeStoreDataSet(sopClass))
 }
 
 func TestSubByteFramesPackContinuously(t *testing.T) {

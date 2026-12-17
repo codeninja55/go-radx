@@ -48,14 +48,14 @@ func releaseStoreAssociation(t *testing.T, assoc *Association) {
 }
 
 func associateToStoreServer(
-	t *testing.T, supported, proposed []PresentationContext, handler StoreHandler,
+	t *testing.T, supported, proposed []PresentationContext, handler StoreHandler, scuOptions ...AEOption,
 ) (*Association, *atomic.Int32) {
 	t.Helper()
 	scp, err := NewAE("STORE-SCP")
 	if err != nil {
 		t.Fatal(err)
 	}
-	scu, err := NewAE("STORE-SCU")
+	scu, err := NewAE("STORE-SCU", scuOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}
