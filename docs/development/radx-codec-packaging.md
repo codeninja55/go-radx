@@ -25,7 +25,7 @@ Users can decode JPEG-family images with the release binary without a compiler o
 
 ## Consequences
 
-- Linux and macOS build on target-native runners. Windows builds use pinned LLVM MinGW on Linux and run the packaged binary checks on native Windows runners. CharLS requires a C++ toolchain.
+- Linux and macOS build on target-native runners. Linux builds and packaged binary checks run in pinned manylinux containers with glibc 2.28. Windows builds use pinned LLVM MinGW on Linux and run the packaged binary checks on native Windows runners. CharLS requires a C++ toolchain.
 - Each full archive includes license notices and has two software bills of materials, a checksum entry, and build provenance. The Cosign signature covers the checksum manifest as a whole, not each archive individually.
 - Pure-Go builds remain supported for Go library users and [local CLI builds](../reference/cli.md#build-radx-locally). They can read and preserve compressed datasets, but they cannot decode JPEG, JPEG-LS, JPEG 2000, or HTJ2K pixels.
 - The release process must track the statically linked codec versions and their license notices. Updating a bundled library requires rebuilding and releasing the full binary.

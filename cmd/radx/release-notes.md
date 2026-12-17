@@ -1,6 +1,6 @@
 Download the `radx` CLI archive for your system:
 
-- Linux: `linux_amd64` (x86-64) or `linux_arm64` (AArch64).
+- Linux: `linux_amd64` (x86-64) or `linux_arm64` (AArch64). Requires glibc 2.28 or later.
 - macOS: `darwin_amd64` (Intel) or `darwin_arm64` (Apple silicon).
 - Windows: `windows_amd64` (x86-64) or `windows_arm64` (Arm64).
 

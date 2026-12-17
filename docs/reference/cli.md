@@ -31,7 +31,7 @@ choice and records it in the assumptions section.
 
 Choose a `radx` archive from the [GitHub releases](https://github.com/codeninja55/go-radx/releases) that matches your operating system and processor:
 
-- Linux: `linux_amd64` (x86-64) or `linux_arm64` (AArch64).
+- Linux: `linux_amd64` (x86-64) or `linux_arm64` (AArch64). Requires glibc 2.28 or later.
 - macOS: `darwin_amd64` (Intel) or `darwin_arm64` (Apple silicon).
 - Windows: `windows_amd64` (x86-64) or `windows_arm64` (Arm64).
 

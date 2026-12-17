@@ -39,7 +39,12 @@ done
 
 radx="$work/$binary"
 case "$target" in
-  linux-*) dependencies=$(ldd "$radx") ;;
+  linux-*)
+    dependencies=$(ldd "$radx")
+    glibc=$(readelf --version-info "$radx" | grep -Eo 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+    printf 'Newest required glibc symbol version: %s\n' "$glibc"
+    [[ "$(printf '%s\n' "$glibc" GLIBC_2.28 | sort -V | tail -1)" == GLIBC_2.28 ]]
+    ;;
   darwin-*) dependencies=$(otool -L "$radx") ;;
   windows-*)
     dependencies=$(llvm-objdump -p "$radx" | awk '/DLL Name:/ { print $3 }')

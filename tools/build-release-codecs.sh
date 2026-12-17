@@ -24,7 +24,11 @@ build() {
   if [[ ! -f "$tarball" ]]; then
     curl -fsSL --retry 3 --retry-delay 5 -o "$tarball" "$url"
   fi
-  printf '%s  %s\n' "$expected" "$tarball" | shasum -a 256 -c -
+  if command -v sha256sum >/dev/null; then
+    printf '%s  %s\n' "$expected" "$tarball" | sha256sum -c -
+  else
+    printf '%s  %s\n' "$expected" "$tarball" | shasum -a 256 -c -
+  fi
   mkdir -p "$source"
   tar -xzf "$tarball" --strip-components=1 -C "$source"
   if [[ -n ${RADX_WINDOWS_CPU:-} ]]; then
