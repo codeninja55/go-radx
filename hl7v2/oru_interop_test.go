@@ -35,6 +35,11 @@ func TestInteropMLLPPeerParsesConvertedORU(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	assertConvertedACK(t, msg, controlID)
+}
+
+func assertConvertedACK(t *testing.T, msg *hl7v2.Message, controlID string) {
+	t.Helper()
 	client, err := hl7v2.NewClient(os.Getenv("RADX_HL7_MLLP_PEER"), hl7v2.WithClientReadTimeout(10*time.Second))
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +55,34 @@ func TestInteropMLLPPeerParsesConvertedORU(t *testing.T) {
 	}
 	msa, ok := view.MSA()
 	if !ok || msa.AckCode != hl7v2.AckAccept || msa.ControlID != controlID {
-		t.Fatalf("MSA = %+v, present = %v; want accept for the converted ORU", msa, ok)
+		t.Fatalf("MSA = %+v, present = %v; want accept for the converted message", msa, ok)
+	}
+}
+
+func TestInteropMLLPPeerParsesConvertedMDM(t *testing.T) {
+	id, name, code, doc := "P1", "Synthetic", "RAD", "DOC1"
+	patient := &r5.Patient{Identifier: []r5.Identifier{{Value: &id}}, Name: []r5.HumanName{{Family: &name}}}
+	status := r5.DiagnosticReportStatusFinal
+	when, err := hl7v2.ParseDTM("20260531124500-0500")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ kind, media, data string }{
+		{"TX", "text/plain", "SGVsbG8="},
+		{"ED", "application/pdf", "JVBERi0A/w=="},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			header := hl7v2.MSH{ControlID: "MDM-" + tc.kind, ProcessingID: "T", DateTime: when}
+			dr := &r5.DiagnosticReport{
+				Identifier: []r5.Identifier{{Value: &doc}}, Status: &status,
+				Code:          &r5.CodeableConcept{Coding: []r5.Coding{{Code: &code}}},
+				PresentedForm: []r5.Attachment{{ContentType: &tc.media, Data: &tc.data}},
+			}
+			msg, _, err := convert.DiagnosticReportToMDMR5(dr, patient, convert.WithMDMHeader(header), convert.WithMDMTranscriptionTime(when), convert.WithMDMPatientClass("O"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertConvertedACK(t, msg, header.ControlID)
+		})
 	}
 }

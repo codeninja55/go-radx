@@ -37,6 +37,7 @@ sub-package type; the table lists the `…R5` form, with the `…R4` form differ
 | `SRToDiagnosticReportR5` | `*dicom.DataSet` (SR document) | `*r5.DiagnosticReport` + `[]*r5.Observation` |
 | `DiagnosticReportToSRR5` | `*r5.DiagnosticReport` + observations | `*dicom.DataSet` (SR document) |
 | `ORUToDiagnosticReportR5` | `*hl7v2.Message` (`ORU^R01`) | `*r5.DiagnosticReport` + `[]*r5.Observation` |
+| `DiagnosticReportToMDMR5` | `*r5.DiagnosticReport` and patient | `*hl7v2.Message` |
 | `DiagnosticReportToORUR5` | `*r5.DiagnosticReport` + observations, patient and service request | `*hl7v2.Message` |
 | `ORMToServiceRequestR5` | `*hl7v2.Message` (`ORM^O01` / `OMG^O19`) | `*r5.ServiceRequest` |
 | `ADTToPatientR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Patient` |
@@ -382,6 +383,24 @@ Use `DiagnosticReportToORUR4` or `DiagnosticReportToORUR5` to build one `ORU^R01
 | OBX | Observation code, supported value and result status, units, abnormal flags, and the first reference range |
 
 The report is required, and a missing OBR-4 code returns `ErrMissingIdentifier`. The converter reports unmapped source values by their FHIR paths without including the values. It leaves unmapped fields blank or omits optional segments when required fields are unavailable. Use `WithStrictLoss` to receive a `LossError` when any value drops. The forward conversion does not preserve transport metadata or every HL7 field, so the reverse converter cannot recover them.
+
+## Build an MDM document message
+
+Use `DiagnosticReportToMDMR4` or `DiagnosticReportToMDMR5` to send an original document with `MDM^T02`.
+
+- Supply a patient with an identifier and name. Set the visit class with `WithMDMPatientClass`.
+- Pass the timestamp, control ID and processing ID through `WithMDMHeader`. The default version is 2.5.1.
+- Supply the actual transcription time through `WithMDMTranscriptionTime` for TXA-7.
+- Put the document type in the first report coding. The first populated business identifier supplies TXA-12.
+- Use `preliminary` (in progress) or `final` (documented). Neither status asserts a signature.
+- The report issue time supplies EVN-2. The converter records a default when it uses the header timestamp instead.
+
+Each usable inline `presentedForm` produces an OBX in input order. The first usable form determines TXA-3.
+The converter escapes UTF-8 `text/plain` as TX. It sends PDF and octet-stream data as Base64 ED.
+The receiver must recognise the local `PDF` subtype in `AP^PDF`.
+
+The converter reports unsupported forms, malformed data and external URLs by field path.
+It returns an error when no usable form remains. Use `WithStrictLoss` to reject any dropped field.
 
 ## ORMToServiceRequest
 

@@ -18,13 +18,13 @@ const orderIdentifierTypeSystem = "http://terminology.hl7.org/CodeSystem/v2-0203
 // DiagnosticReportToORUR5. The converter sets ORU^R01^ORU_R01 and uses HL7
 // version 2.5.1 if VersionID is empty.
 func WithORUHeader(header hl7v2.MSH) Option {
-	return func(c *config) { c.oruHeader = header }
+	return func(c *config) { c.messageHeader = header }
 }
 
 // WithORUPatientClass supplies PV1-2 when the caller knows the HL7 patient class.
 // A logical encounter reference on its own does not supply this required field.
 func WithORUPatientClass(class string) Option {
-	return func(c *config) { c.oruPatientClass = class }
+	return func(c *config) { c.patientClass = class }
 }
 
 // DiagnosticReportToORUR5 builds one ORU^R01 result group from the R5 report and
@@ -55,7 +55,7 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 
 	enc := hl7v2.DefaultEncoding()
 	msg := hl7v2.NewMessage(enc)
-	header := cfg.oruHeader
+	header := cfg.messageHeader
 	header.MessageType = hl7v2.MessageType{Code: "ORU", TriggerEvent: "R01", Structure: "ORU_R01"}
 	if header.VersionID == "" {
 		header.VersionID = "2.5.1"
@@ -69,16 +69,8 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 	if len(visit.fields) == 0 {
 		visit = result.object("encounter")
 	}
-	if len(pid.AllPatientIDs) != 0 && cfg.oruPatientClass != "" {
-		visitID := oruCX(visit.object("identifier"))
-		if visitID.ID != "" && visit.text("type") == encounterReferenceType {
-			visit.remove("type")
-		}
-		visitID.ID = hl7v2.Escape(visitID.ID, enc)
-		visitID.AssigningAuthority.NamespaceID = hl7v2.Escape(visitID.AssigningAuthority.NamespaceID, enc)
-		msg.AppendSegment(hl7v2.PV1{
-			SetID: "1", PatientClass: hl7v2.Escape(cfg.oruPatientClass, enc), VisitNumber: visitID,
-		}.Segment(enc))
+	if len(pid.AllPatientIDs) != 0 && cfg.patientClass != "" {
+		msg.AppendSegment(visitSegment(visit, cfg.patientClass, enc))
 	}
 	visit.reportRemaining()
 
@@ -86,8 +78,8 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 	if obrCode.Code == "" && obrCode.Text == "" {
 		return nil, report, fmt.Errorf("%w: DiagnosticReport.code has no value for OBR-4", ErrMissingIdentifier)
 	}
-	consumeORUSubject(result, pid)
-	consumeORUSubject(order, pid)
+	consumeORUSubject(result.object("subject"), pid)
+	consumeORUSubject(order.object("subject"), pid)
 	orc := oruOrder(order)
 	msg.AppendSegment(orc.Segment(enc))
 	obr := hl7v2.OBR{
@@ -109,6 +101,18 @@ func diagnosticReportToORU[O any](dr any, observations []*O, patient, request an
 	order.reportRemaining()
 	rep, err := cfg.finalize(report)
 	return msg, rep, err
+}
+
+func visitSegment(visit oruSource, class string, enc hl7v2.EncodingCharacters) hl7v2.Segment {
+	visitID := oruCX(visit.object("identifier"))
+	if visitID.ID != "" && visit.text("type") == encounterReferenceType {
+		visit.remove("type")
+	}
+	visitID.ID = hl7v2.Escape(visitID.ID, enc)
+	visitID.AssigningAuthority.NamespaceID = hl7v2.Escape(visitID.AssigningAuthority.NamespaceID, enc)
+	return hl7v2.PV1{
+		SetID: "1", PatientClass: hl7v2.Escape(class, enc), VisitNumber: visitID,
+	}.Segment(enc)
 }
 
 func oruPatient(src oruSource) hl7v2.PID {
@@ -321,20 +325,27 @@ func oruCode(src oruSource) hl7v2.CWE {
 	return cwe
 }
 
-func consumeORUSubject(src oruSource, pid hl7v2.PID) {
-	subject := src.object("subject")
+func consumeORUSubject(subject oruSource, pid hl7v2.PID) (conflict bool) {
 	id := subject.object("identifier")
+	system, value := id.text("system"), id.text("value")
 	for _, cx := range pid.AllPatientIDs {
-		if id.text("value") == cx.ID && id.text("system") == cx.AssigningAuthority.NamespaceID {
-			id.remove("value", "system")
-			if subject.text("type") == patientReferenceType {
-				subject.remove("type")
-			}
-			break
+		if system != cx.AssigningAuthority.NamespaceID || value == "" {
+			continue
 		}
+		if value != cx.ID {
+			conflict = system != ""
+			continue
+		}
+		conflict = false
+		id.remove("value", "system")
+		if subject.text("type") == patientReferenceType {
+			subject.remove("type")
+		}
+		break
 	}
 	id.reportRemaining()
 	subject.reportRemaining()
+	return conflict
 }
 
 func resolveORUResults[O any](refs []oruSource, observations []*O, toOBX func(*O, *Report) (hl7v2.OBX, bool), msg *hl7v2.Message, report *Report) {
@@ -609,11 +620,11 @@ func (s oruSource) reportRemaining() {
 		if err := json.Unmarshal(s.fields[key], &values); err == nil && values != nil {
 			for i, value := range values {
 				if string(value) != "null" {
-					s.report.dropped(fmt.Sprintf("%s[%d]", path, i), "no ORU mapping for this value")
+					s.report.dropped(fmt.Sprintf("%s[%d]", path, i), "no HL7 mapping for this value")
 				}
 			}
 			continue
 		}
-		s.report.dropped(path, "no ORU mapping for this value")
+		s.report.dropped(path, "no HL7 mapping for this value")
 	}
 }
