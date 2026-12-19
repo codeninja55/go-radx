@@ -53,7 +53,7 @@ func testCompressedStoreGet(ctx context.Context, t *testing.T, addr, title strin
 		name, file string
 		syntax     dicom.TransferSyntax
 	}{
-		{"JPEG2000", "liver_j2k.dcm", dicom.JPEG2000Lossless},
+		{"JPEG2000", "MR_small_jp2klossless.dcm", dicom.JPEG2000Lossless},
 		{"JPEGLS", "MR_small_jpeg_ls_lossless.dcm", dicom.JPEGLSLossless},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
