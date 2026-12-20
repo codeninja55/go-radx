@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.uber.org/zap"
@@ -29,6 +30,8 @@ type GetCmd struct {
 	OutputDir string        `name:"output-dir" default:"./dicom-received" help:"Where to write retrieved objects."`
 	Timeout   time.Duration `name:"timeout" default:"5m" env:"RADX_TIMEOUT" help:"Operation timeout."`
 	MaxPDU    uint32        `name:"max-pdu" default:"${default_max_pdu}" env:"RADX_MAX_PDU" help:"Maximum PDU length in bytes."`
+
+	TransferSyntaxes []string `name:"transfer-syntax" sep:"none" placeholder:"SYNTAX" help:"Also propose a compressed Storage transfer syntax (UID or dicom keyword). Repeat for each syntax."`
 
 	TLSFlags tlsFlags `embed:""`
 }
@@ -65,6 +68,10 @@ func (c *GetCmd) Run(rc *RunContext) error {
 		return err
 	}
 
+	contexts, err := getPresentationContexts(c.TransferSyntaxes)
+	if err != nil {
+		return err
+	}
 	sink, err := newFileStoreSink(c.OutputDir)
 	if err != nil {
 		return err
@@ -91,8 +98,7 @@ func (c *GetCmd) Run(rc *RunContext) error {
 
 	// A C-GET needs the GET model context to carry the request and Storage contexts (with the
 	// Storage SCP role granted) for the sub-operation C-STOREs that arrive back on this association.
-	assoc, err := ae.Associate(rc.Ctx, hostPort(c.Host, c.Port), called,
-		dimse.QueryRetrieveWithStorageContexts(), storageSCPRoles()...)
+	assoc, err := ae.Associate(rc.Ctx, hostPort(c.Host, c.Port), called, contexts, storageSCPRoles()...)
 	if err != nil {
 		return err
 	}
@@ -128,6 +134,62 @@ func (c *GetCmd) Run(rc *RunContext) error {
 		return emitErr
 	}
 	return &exitcode.StatusError{Status: terminal}
+}
+
+func getPresentationContexts(values []string) ([]dimse.PresentationContext, error) {
+	base := dimse.QueryRetrieveWithStorageContexts()
+	if len(values) == 0 {
+		return base, nil
+	}
+
+	var syntaxes []dicom.TransferSyntax
+	for _, value := range values {
+		ts, ok := resolveTransferSyntax(value)
+		if !ok || !ts.IsRecognised() || !ts.IsEncapsulated() {
+			return nil, &exitcode.UsageErr{Message: fmt.Sprintf(
+				"--transfer-syntax %q must be a recognised encapsulated transfer syntax UID or keyword", value)}
+		}
+		if !slices.Contains(syntaxes, ts) {
+			syntaxes = append(syntaxes, ts)
+		}
+	}
+
+	const maxContexts = 128
+	storage := dimse.StorageContexts()
+	required := len(base) + len(storage)*len(syntaxes)
+	if required > maxContexts {
+		return nil, &exitcode.UsageErr{Message: fmt.Sprintf(
+			"--transfer-syntax: %d presentation contexts exceed the limit of %d (at most %d distinct syntaxes)",
+			required, maxContexts, (maxContexts-len(base))/len(storage))}
+	}
+
+	// PS3.5 10.2 requires SV1 for lossless JPEG. A peer selects only one
+	// syntax per context, so keep SV1 separate from native syntaxes when it fits.
+	if slices.Contains(syntaxes, dicom.JPEGLossless) && !slices.Contains(syntaxes, dicom.JPEGLosslessSV1) {
+		if required+len(storage) <= maxContexts {
+			syntaxes = append(syntaxes, dicom.JPEGLosslessSV1)
+		} else {
+			offerSharedSV1(base, storage)
+		}
+	}
+
+	pairs := make([]dimse.StorageSyntax, 0, len(syntaxes)*len(storage))
+	for _, ts := range syntaxes {
+		for _, pc := range storage {
+			pairs = append(pairs, dimse.StorageSyntax{SOPClass: pc.AbstractSyntax, TransferSyntax: ts})
+		}
+	}
+	return dimse.AddDedicatedContexts(base, pairs...)
+}
+
+func offerSharedSV1(base, storage []dimse.PresentationContext) {
+	for i, pc := range base {
+		if slices.ContainsFunc(storage, func(s dimse.PresentationContext) bool {
+			return s.AbstractSyntax == pc.AbstractSyntax
+		}) {
+			base[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEGLosslessSV1)
+		}
+	}
 }
 
 // storageSCPRoles proposes the Storage SCP role for every Storage SOP Class in the validated
