@@ -51,6 +51,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 - `radx store` scans file headers up to Pixel Data before opening associations when you omit `--transcode-to`.
   It proposes a dedicated presentation context per distinct recognised encapsulated SOP Class and transfer syntax
   pair and sends encapsulated pixel data unchanged when the peer accepts the declared transfer syntax. (#188)
+- Added regression tests for HL7 v2 custom delimiters, FHIR R4 resource decoding, PDF page extraction, DICOM association negotiation and data transfer followed by release. ([#199](https://github.com/codeninja55/go-radx/pull/199))
 
 ### Changed
 
