@@ -78,7 +78,12 @@ func (h *scpHandler) Store(_ context.Context, ds *dicom.DataSet, info dimse.OpIn
 		ts := cmp.Or(info.TransferSyntax, dicom.ExplicitVRLittleEndian)
 		err = publishDataSet(path, ds, ts, false)
 		if errors.Is(err, os.ErrExist) {
-			return dimse.NewStatus(0x0111, dimse.ServiceClassStorage)
+			// C-STORE has no duplicate-instance status. The destination is unavailable.
+			h.log.Warn("scp: refused duplicate instance",
+				zap.String("calling_ae", string(info.CallingAETitle)),
+				zap.String("sop_class", string(info.SOPClassUID)),
+			)
+			return dimse.StatusStoreOutOfResources
 		}
 	}
 	if err != nil {

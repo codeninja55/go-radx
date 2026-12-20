@@ -194,7 +194,7 @@ func TestSCPRejectsCompressedResend(t *testing.T) {
 	stdout, stderr, code := runRadx(t, "store", "--host", scp.Bind, "--port", strconv.Itoa(scp.Port),
 		"--called-ae", scp.AET, "--format", "json", source)
 	results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure")
-	if want := dimse.NewStatus(0x0111, dimse.ServiceClassStorage); results[0].DIMSEStatus != want.String() {
+	if want := dimse.StatusStoreOutOfResources; results[0].DIMSEStatus != want.String() {
 		t.Errorf("resend status = %q, want %s", results[0].DIMSEStatus, want)
 	}
 	after, err := os.ReadFile(dest)
@@ -217,7 +217,7 @@ func TestSCPHandlerConcurrentDuplicate(t *testing.T) {
 	}
 	codes := []uint16{(<-statuses).Code, (<-statuses).Code}
 	slices.Sort(codes)
-	if !slices.Equal(codes, []uint16{0, 0x0111}) || h.received.Load() != 1 {
+	if !slices.Equal(codes, []uint16{0, dimse.StatusStoreOutOfResources.Code}) || h.received.Load() != 1 {
 		t.Errorf("store codes = %x, received = %d, want one success and one duplicate", codes, h.received.Load())
 	}
 	dir := filepath.Join(h.root, "1.2.3.4.300.1", "1.2.3.4.300.2")
