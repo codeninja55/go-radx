@@ -19,6 +19,10 @@ own summary. Statuses: MET (implemented
 and tested), PARTIAL (usable subset), NOT-MET (absent), N-A (no sensible Go equivalent). Sizes: S (under 1
 day), M (1-3 days), L (over 3 days).
 
+## Cross-system reference
+
+The [dcm4che and dcm4chee-arc review](dcm4che.md) compares the Java toolkit and archive with Go RadX across all six subsystems. It links implementation gaps to the backlog and identifies archive-specific services. The totals below count each original matrix once.
+
 ## Aggregate results
 
 | Subsystem | Reference(s) | Matrix | Rows | MET | PARTIAL | NOT-MET | N-A |

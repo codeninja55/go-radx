@@ -300,6 +300,7 @@ Before committing documentation:
 
 ## Reference implementation
 
+- [dcm4che toolkit](https://github.com/dcm4che/dcm4che) and [dcm4chee-arc archive](https://github.com/dcm4che/dcm4chee-arc-light) ([reference review](docs/conformance/parity/dcm4che.md))
 - [dcmtk](https://github.com/DCMTK/dcmtk)
 - [pynetdicom](https://github.com/pydicom/pynetdicom)
 - [pydicom](https://github.com/pydicom/pydicom)
