@@ -403,6 +403,7 @@ radx scp [flags]
       --output-dir=./dicom-received   Where to write received objects
       --organize             Lay out by Study/Series/SOP UID (default on)
       --accept-echo          Accept C-ECHO (default on)
+      --transfer-syntax=SYNTAX  Limit encapsulated Storage syntaxes (repeatable), or use none to disable them
       --max-pdu=16382        Maximum PDU length in bytes        [env: RADX_MAX_PDU]
       --max-conns=10         Maximum concurrent associations
       --tls-cert=/--tls-key= Serve over DIMSE-TLS (mutual TLS optional)
@@ -411,13 +412,30 @@ radx scp [flags]
 Input: incoming associations on the bound address. Output: received objects on disk plus a per-object log line on
 stderr.
 
+By default, `scp` accepts all recognised encapsulated transfer syntaxes for each supported Storage SOP Class.
+It records the negotiated syntax in the File Meta Information and preserves the compressed pixel fragments without
+transcoding. You can receive compressed instances even when the corresponding pixel codec is unavailable.
+
+To restrict compressed storage, repeat `--transfer-syntax` with a keyword or UID for each syntax you accept.
+Use `--transfer-syntax none` alone to disable encapsulated syntaxes.
+
+```bash
+radx scp --transfer-syntax JPEG2000Lossless --transfer-syntax JPEGLSLossless
+radx scp --transfer-syntax none
+```
+
+When a peer offers several syntaxes in one context, `scp` prefers Explicit VR Little Endian, Implicit VR Little Endian,
+Deflated Explicit VR Little Endian, then Explicit VR Big Endian. It then considers encapsulated syntaxes in flag order
+or, by default, in lexicographic UID order. A keyword and its UID count once. An invalid value, a non-encapsulated
+syntax or a combination of `none` and another value causes exit code `2` before the listener starts.
+
 Two safe defaults are non-negotiable. The SCP **binds to loopback** (`127.0.0.1`) by default; a non-loopback bind
 (`--bind 0.0.0.0`) is an explicit, logged opt-in (the prototype always bound all interfaces, RADX-017; PRD §9.1).
-Output paths are derived from received UIDs only after validating each UID against DICOM UID syntax and rejecting path
-separators, and objects are written with exclusive-create semantics under a documented duplicate-instance policy, so a
-malformed sender-controlled identifier cannot escape the output directory or silently overwrite a stored instance
-(RADX-016). The SCP shuts down gracefully on `SIGINT`/`SIGTERM`, draining in-flight associations; an interrupted
-shutdown is reported, not masked.
+The SCP validates each UID and rejects path separators before it derives the output path (RADX-016).
+It uses a hard link to publish each complete file, so the output filesystem must support hard links.
+If the Study, Series and SOP Instance UIDs match an existing file, the SCP keeps the original.
+It logs the duplicate and returns the storage refusal `0xA700` even if the sender uses a different transfer syntax.
+On `SIGINT` or `SIGTERM`, the SCP drains active associations and reports any interruption during shutdown.
 
 ### dump — inspect file contents
 
@@ -495,6 +513,9 @@ rewrite only. The pure-Go build encodes the uncompressed and RLE targets; the JP
 the optional CGo codec tags (`conformance/dicom.md`), and a target this build cannot encode is a per-file failure
 (exit `3`) that writes no output — `transcode` never reports success on an unwritten object. Batch destinations are
 validated before any write, so one input's output can never clobber a file a later input still needs.
+
+If a sequence item contains compressed Pixel Data, such as an icon, `transcode` refuses a transfer syntax change.
+It exits with code `3` and preserves the original file.
 
 ### compose — build a Part 10 file from PS3.18 JSON
 

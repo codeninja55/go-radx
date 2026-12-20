@@ -57,6 +57,30 @@ func IsEncapsulatedValue(v Value) bool {
 	}
 }
 
+// HasNestedEncapsulatedPixelData reports whether any sequence item contains compressed
+// Pixel Data, including deferred fragments. A codec change that replaces only the
+// top-level Pixel Data would leave these fragments in the original transfer syntax.
+func (ds *DataSet) HasNestedEncapsulatedPixelData() bool {
+	for element := range ds.All() {
+		sequence, ok := element.Value.(*sequenceValue)
+		if !ok {
+			continue
+		}
+		for item := range sequence.seq.Items() {
+			if item.DataSet == nil {
+				continue
+			}
+			if pixelData, ok := item.DataSet.Get(TagPixelData); ok && IsEncapsulatedValue(pixelData.Value) {
+				return true
+			}
+			if item.DataSet.HasNestedEncapsulatedPixelData() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // encodeStream serialises the parsed fragment stream back into the verbatim
 // item-stream form the writer emits: the Basic Offset Table item, each fragment
 // item, and the Sequence Delimitation Item (PS3.5 A.4). It is the bridge that lets

@@ -195,6 +195,10 @@ func (c *ModifyCmd) modifyOne(path string, plan modifyPlan, gen *dicom.UIDGenera
 // filesystem (a rename within one directory does not cross device boundaries). The File Meta is
 // derived from the dataset's SOP Class/Instance UIDs, mirroring dicom.DataSet.WriteFile.
 func writeDataSetAtomic(dest string, ds *dicom.DataSet, ts dicom.TransferSyntax) error {
+	return publishDataSet(dest, ds, ts, true)
+}
+
+func publishDataSet(dest string, ds *dicom.DataSet, ts dicom.TransferSyntax, overwrite bool) error {
 	f, err := fileFromDataSet(ds, ts)
 	if err != nil {
 		return err
@@ -206,12 +210,13 @@ func writeDataSetAtomic(dest string, ds *dicom.DataSet, ts dicom.TransferSyntax)
 		return err
 	}
 	tmpName := tmp.Name()
-	// Any path out of this function that has not renamed the temp into place removes it, so a failure
-	// never leaves a stray partial file beside the original.
-	committed := false
+	// On failure, discard any partial output. A successful link also leaves the temporary name behind.
+	closed := false
 	defer func() {
-		if !committed {
+		if !closed {
 			_ = tmp.Close()
+		}
+		if tmpName != "" {
 			_ = os.Remove(tmpName)
 		}
 	}()
@@ -226,13 +231,19 @@ func writeDataSetAtomic(dest string, ds *dicom.DataSet, ts dicom.TransferSyntax)
 	if err := tmp.Sync(); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	err = tmp.Close()
+	closed = true
+	if err != nil {
 		return err
+	}
+	if !overwrite {
+		// Link publishes the complete file only if no concurrent store won the same path.
+		return os.Link(tmpName, dest)
 	}
 	if err := os.Rename(tmpName, dest); err != nil {
 		return err
 	}
-	committed = true
+	tmpName = ""
 	return nil
 }
 

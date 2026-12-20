@@ -42,49 +42,12 @@ func readDataSet(br *boundedReader, ts TransferSyntax, cfg readConfig) (*DataSet
 			return ds, nil
 		}
 
-		var v Value
-		if h.tag == TagPixelData && h.length == undefinedLength && ts.IsEncapsulated() {
-			// Encapsulated pixel data: retain the verbatim fragment stream on the
-			// dataset, byte-for-byte and undecoded, so metadata of a compressed file is
-			// reachable and a round-trip re-emits an identical pixel stream. Decoding
-			// stays in the PixelData/Frames pipeline (Codex DCM-006). Under
-			// WithDeferredValues only the stream's validated byte window is recorded;
-			// the delimited length is unknown until scanned, so the threshold does not
-			// apply (see the option's doc).
-			if cfg.deferralEnabled() {
-				dv, err := deferEncapsulatedValue(br, ts, cfg)
-				if err != nil {
-					return nil, err
-				}
-				v = dv
-			} else {
-				stream, err := readEncapsulatedValue(br, ts)
-				if err != nil {
-					return nil, err
-				}
-				v = &encapsulatedValue{stream: stream}
-			}
-		} else if h.vr == VRSQ || h.length == undefinedLength {
-			// An SQ (by VR) or any other undefined-length value is a sequence delimited
-			// by a Sequence Delimitation Item, parsed structurally into nested datasets
-			// so it is never dropped (Codex DCM-005).
-			seq, err := decodeSequenceElement(br, h, ts, cfg, 1)
-			if err != nil {
-				return nil, err
-			}
-			v = &sequenceValue{seq: seq}
+		v, err := decodeElementValue(br, h, ts, cfg, 0)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := v.(*sequenceValue); ok {
 			h.vr = VRSQ
-		} else if cfg.shouldDefer(h) {
-			dv, err := deferElementValue(br, h, ts, cfg)
-			if err != nil {
-				return nil, err
-			}
-			v = dv
-		} else {
-			v, err = decodeValue(br, h, encodingFor(ts), cfg.activeCharset)
-			if err != nil {
-				return nil, err
-			}
 		}
 		if !ds.setAppending(Element{Tag: h.tag, VR: h.vr, Value: v}) {
 			cfg.recordTagOrderViolation(h.tag)
