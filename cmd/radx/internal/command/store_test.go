@@ -754,12 +754,17 @@ type storeCLITransfer struct {
 }
 
 type storeCLIPeer struct {
+	associationRelay
+	mu     sync.Mutex
+	stores []storeCLITransfer
+}
+
+type associationRelay struct {
 	port        int
 	connections atomic.Int64
 
 	mu        sync.Mutex
-	proposals [][]pdu.PresentationContextRQ
-	stores    []storeCLITransfer
+	proposals []*pdu.AssociateRQ
 }
 
 func (p *storeCLIPeer) Store(_ context.Context, dataSet *dicom.DataSet, info dimse.OpInfo) dimse.Status {
@@ -782,7 +787,7 @@ func (p *storeCLIPeer) run(t *testing.T, args ...string) (stdout, stderr string,
 	return runRadx(t, append(flags, args...)...)
 }
 
-func (p *storeCLIPeer) assertProposals(t *testing.T, contexts []dimse.PresentationContext) {
+func (p *associationRelay) assertProposals(t *testing.T, contexts []dimse.PresentationContext) []pdu.RoleSelection {
 	t.Helper()
 	want := make([]pdu.PresentationContextRQ, 0, len(contexts))
 	for _, pc := range contexts {
@@ -797,7 +802,7 @@ func (p *storeCLIPeer) assertProposals(t *testing.T, contexts []dimse.Presentati
 	if len(p.proposals) != 1 {
 		t.Fatalf("got %d association proposals, want one", len(p.proposals))
 	}
-	got := p.proposals[0]
+	got := p.proposals[0].PresentationContexts
 	if len(got) != len(want) {
 		t.Fatalf("proposed %d presentation contexts, want %d", len(got), len(want))
 	}
@@ -806,6 +811,7 @@ func (p *storeCLIPeer) assertProposals(t *testing.T, contexts []dimse.Presentati
 			t.Errorf("presentation context %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
+	return p.proposals[0].UserInfo.RoleSelections
 }
 
 func startStoreCLIPeer(t *testing.T, supported []dimse.PresentationContext) *storeCLIPeer {
@@ -841,6 +847,12 @@ func startStoreCLIPeer(t *testing.T, supported []dimse.PresentationContext) *sto
 		}
 	}
 
+	peer.listen(t, server.Addr().String())
+	return peer
+}
+
+func (peer *associationRelay) listen(t *testing.T, address string) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -855,18 +867,17 @@ func startStoreCLIPeer(t *testing.T, supported []dimse.PresentationContext) *sto
 				return
 			}
 			peer.connections.Add(1)
-			peer.forwardAssociation(t, client, server.Addr().String())
+			peer.forwardAssociation(t, client, address)
 		}
 	}()
 	t.Cleanup(func() {
 		_ = listener.Close()
 		<-proxied
 	})
-	return peer
 }
 
 // The server exposes accepted contexts to its handler. The relay also records rejected proposals.
-func (p *storeCLIPeer) forwardAssociation(t *testing.T, client net.Conn, address string) {
+func (p *associationRelay) forwardAssociation(t *testing.T, client net.Conn, address string) {
 	t.Helper()
 	defer func() { _ = client.Close() }()
 	if err := client.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -880,7 +891,7 @@ func (p *storeCLIPeer) forwardAssociation(t *testing.T, client net.Conn, address
 		return
 	}
 	p.mu.Lock()
-	p.proposals = append(p.proposals, rq.PresentationContexts)
+	p.proposals = append(p.proposals, rq)
 	p.mu.Unlock()
 
 	upstream, err := net.DialTimeout("tcp", address, 5*time.Second)
