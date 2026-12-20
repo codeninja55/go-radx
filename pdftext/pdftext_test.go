@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,6 +77,47 @@ func TestExtractReadsADocumentFollowedByOneNULLByte(t *testing.T) {
 	pdf := append(reportPDF(), 0x00)
 
 	requireReport(t, extract(t, newExtractor(t), pdf))
+}
+
+func TestExtractSeparateDocumentsFromOneReader(t *testing.T) {
+	// A caller can supply a section of a larger file as the document.
+	first := twoPages(
+		pdftest.Flate("", textStream(`Line \(one\)`+"\nLine two")),
+		pdftest.Stream("", "0 0 100 100 re f"),
+	)
+	second := twoPages(
+		pdftest.Stream("", textStream("Another document")),
+		pdftest.Flate("", textStream("Last page")),
+	)
+	const prefix = "fixture header"
+	data := bytes.Join([][]byte{[]byte(prefix), first, second}, nil)
+	reader := bytes.NewReader(data)
+	e := newExtractor(t)
+	for _, tc := range []struct {
+		name         string
+		offset, size int
+		want         []pdftext.Page
+	}{
+		{"compressed then graphics", len(prefix), len(first), []pdftext.Page{
+			{Number: 1, Text: "Line (one)\nLine two", Status: pdftext.PageText},
+			{Number: 2, Status: pdftext.PageNoText},
+		}},
+		{"plain then compressed", len(prefix) + len(first), len(second), []pdftext.Page{
+			{Number: 1, Text: "Another document", Status: pdftext.PageText},
+			{Number: 2, Text: "Last page", Status: pdftext.PageText},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			section := io.NewSectionReader(reader, int64(tc.offset), int64(tc.size))
+			doc, err := e.Extract(t.Context(), section, section.Size())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.Damaged || !slices.Equal(doc.Pages, tc.want) {
+				t.Errorf("damaged = %v, pages = %+v, want intact document with %+v", doc.Damaged, doc.Pages, tc.want)
+			}
+		})
+	}
 }
 
 func TestEngineNameMatchesTheModuleFile(t *testing.T) {

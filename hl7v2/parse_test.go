@@ -51,6 +51,58 @@ func TestParseRoundTripByteExact(t *testing.T) {
 	}
 }
 
+func TestParseMessageDelimitersAndRepetitions(t *testing.T) {
+	for _, tc := range []struct {
+		name, wire, escaped, decoded string
+	}{
+		{
+			"standard",
+			"MSH|^~\\&|LAB|TEST|RAD|TEST|20261001||ORU^R01|MSG1|P|2.5\r" +
+				"OBX|1|ST|A||left\\F\\right~second||\r" +
+				"OBX|2|CE|B||code^label^system&part\r",
+			`left\F\right`, "left|right",
+		},
+		{
+			"custom",
+			"MSH*$%!@*LAB*TEST*RAD*TEST*20261001**ORU$R01*MSG2*P*2.5\r\n" +
+				"OBX*1*ST*A**left!F!right%second**\r\n" +
+				"OBX*2*CE*B**code$label$system@part\r\n",
+			"left!F!right", "left*right",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg, err := Parse([]byte(tc.wire))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for key, want := range map[string]string{
+				"MSH-9-1-2":    "R01",
+				"OBX-5-1":      tc.decoded,
+				"OBX-5-2":      "second",
+				"OBX2-5-1-2":   "label",
+				"OBX2-5-1-3-2": "part",
+			} {
+				if got, err := msg.Get(key); err != nil || got != want {
+					t.Errorf("Get(%q) = %q, %v, want %q", key, got, err, want)
+				}
+			}
+			rows := msg.AllOBX()
+			if len(rows) != 2 || len(rows[0].Value) != 2 {
+				t.Fatal("expected two OBX segments with two repetitions in the first")
+			}
+			if got := rows[0].Value[0]; got != tc.escaped {
+				t.Errorf("raw OBX-5 = %q, want %q", got, tc.escaped)
+			}
+			if got, ok := msg.UnescapeText(rows[0].Value[0]); !ok || got != tc.decoded {
+				t.Errorf("decoded field = %q, %v, want %q", got, ok, tc.decoded)
+			}
+			if wire, err := msg.MarshalText(); err != nil || string(wire) != tc.wire {
+				t.Errorf("MarshalText after field access = %q, %v, want %q", wire, err, tc.wire)
+			}
+		})
+	}
+}
+
 func TestParseRoundTripLineEndings(t *testing.T) {
 	// Lenient on \n and \r\n terminators; each round-trips byte-exact because
 	// the original terminator is preserved per segment.
