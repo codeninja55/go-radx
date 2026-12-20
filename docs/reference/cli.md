@@ -434,7 +434,7 @@ Two safe defaults are non-negotiable. The SCP **binds to loopback** (`127.0.0.1`
 The SCP validates each UID and rejects path separators before it derives the output path (RADX-016).
 It uses a hard link to publish each complete file, so the output filesystem must support hard links.
 If the Study, Series and SOP Instance UIDs match an existing file, the SCP keeps the original.
-It returns `0x0111` (Duplicate SOP Instance) even if the sender uses a different transfer syntax.
+It logs the duplicate and returns the storage refusal `0xA700` even if the sender uses a different transfer syntax.
 On `SIGINT` or `SIGTERM`, the SCP drains active associations and reports any interruption during shutdown.
 
 ### dump — inspect file contents
@@ -513,6 +513,9 @@ rewrite only. The pure-Go build encodes the uncompressed and RLE targets; the JP
 the optional CGo codec tags (`conformance/dicom.md`), and a target this build cannot encode is a per-file failure
 (exit `3`) that writes no output — `transcode` never reports success on an unwritten object. Batch destinations are
 validated before any write, so one input's output can never clobber a file a later input still needs.
+
+If a sequence item contains compressed Pixel Data, such as an icon, `transcode` refuses a transfer syntax change.
+It exits with code `3` and preserves the original file.
 
 ### compose — build a Part 10 file from PS3.18 JSON
 
