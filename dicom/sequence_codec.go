@@ -190,11 +190,23 @@ func decodeItemElements(br *boundedReader, ts TransferSyntax, cfg readConfig, de
 	}
 }
 
-// decodeElementValue decodes one element's value, recursing into a structured
-// Sequence for an SQ (by VR) or for any undefined-length value (an implicit-VR SQ).
+// decodeElementValue decodes one element at the top level or inside a sequence item.
 // depth is the current sequence nesting level. Customisable text VRs decode through
 // cfg's active character set.
 func decodeElementValue(br *boundedReader, h elementHeader, ts TransferSyntax, cfg readConfig, depth int) (Value, error) {
+	// Encapsulated Pixel Data contains fragment items, not nested datasets. This
+	// also applies to compressed icons. Keep the stream verbatim until pixel decode.
+	if h.tag == TagPixelData && h.length == undefinedLength && ts.IsEncapsulated() {
+		if cfg.deferralEnabled() {
+			// The stream's length is unknown until scanned, so the threshold does not apply.
+			return deferEncapsulatedValue(br, ts, cfg)
+		}
+		stream, err := readEncapsulatedValue(br, ts)
+		if err != nil {
+			return nil, err
+		}
+		return &encapsulatedValue{stream: stream}, nil
+	}
 	if h.vr == VRSQ || h.length == undefinedLength {
 		seq, err := decodeSequenceElement(br, h, ts, cfg, depth+1)
 		if err != nil {

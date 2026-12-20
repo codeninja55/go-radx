@@ -301,6 +301,11 @@ func checkGetFiles(t *testing.T, supported []dimse.PresentationContext, files ge
 	if result.Status != "success" || int(result.Completed) != len(files) || result.Stored != len(files) || result.Failed != 0 || result.Warning != 0 {
 		t.Fatalf("expected %d successful retrievals, got %+v", len(files), result)
 	}
+	checkReceivedFiles(t, outDir, files)
+}
+
+func checkReceivedFiles(t *testing.T, outDir string, files []*dicom.File) {
+	t.Helper()
 	for _, file := range files {
 		study, _ := file.DataSet.GetString(dicom.TagStudyInstanceUID)
 		series, _ := file.DataSet.GetString(dicom.TagSeriesInstanceUID)

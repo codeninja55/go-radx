@@ -237,6 +237,27 @@ func TestTranscodeRejectsCSVFormat(t *testing.T) {
 	}
 }
 
+func TestTranscodePreservesOriginalWithCompressedIcon(t *testing.T) {
+	_, file := readStoreCLIFixture(t, "MR_small_jp2klossless.dcm", dicom.JPEG2000Lossless)
+	// With pixels only in the icon, a syntax change would relabel the fragments without any codec call.
+	ds := getInstance("1.2.3.4.5.71")
+	ds.Set(dicom.Element{
+		Tag: dicom.TagIconImageSequence, VR: dicom.VRSQ, Value: dicom.NewSequenceValue(dicom.NewSequence(file.DataSet)),
+	})
+	path := filepath.Join(t.TempDir(), "icon.dcm")
+	if err := ds.WriteFile(path, dicom.JPEG2000Lossless); err != nil {
+		t.Fatal(err)
+	}
+	before := mustRead(t, path)
+	_, _, code := runRadx(t, "transcode", "--in-place", "--to", "RLELossless", path)
+	if code != exitcode.ParseError {
+		t.Errorf("transcode with compressed icon exit = %d, want %d", code, exitcode.ParseError)
+	}
+	if !bytes.Equal(before, mustRead(t, path)) {
+		t.Error("transcode replaced the original file with a mislabeled icon")
+	}
+}
+
 // TestTranscodeSameSyntaxIsByteIdentical pins the passthrough fix: transcoding a file to its own
 // transfer syntax must copy the bytes unchanged (no re-encode that rebuilds File Meta and would
 // break checksums or signatures).
