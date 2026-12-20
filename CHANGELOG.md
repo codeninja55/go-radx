@@ -95,6 +95,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 ### Fixed
 
 - The DICOM reader preserves compressed pixel fragments in icon images inside sequences.
+  `radx transcode` rejects syntax changes that would label those fragments with the wrong codec.
   ([#195](https://github.com/codeninja55/go-radx/pull/195))
 - `radx scp` rejects duplicate instances across transfer syntaxes and concurrent associations.
   It preserves the first stored file. ([#195](https://github.com/codeninja55/go-radx/pull/195))
