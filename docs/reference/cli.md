@@ -365,8 +365,7 @@ radx move [flags]    --move-destination=AE ...              ~ movescu
 and `find` returns one match per JSON Line, mirroring the streaming multi-response contract of the underlying
 `Association.Find` iterator (PRD §8.1). `move` requires `--move-destination`, a named `AETitle`.
 
-By default, `get` proposes uncompressed Storage transfer syntaxes. To receive compressed instances, repeat
-`--transfer-syntax` with a recognised encapsulated syntax UID or keyword for each encoding you want to offer.
+By default, `get` proposes uncompressed Storage transfer syntaxes. To receive compressed instances, repeat `--transfer-syntax` with a recognised encapsulated syntax UID or keyword for each encoding you want to offer.
 
 ```bash
 radx get --host pacs.example.org --called-ae ARCHIVE --level SERIES \
@@ -374,10 +373,11 @@ radx get --host pacs.example.org --called-ae ARCHIVE --level SERIES \
   --transfer-syntax JPEG2000Lossless --transfer-syntax JPEGLSLossless
 ```
 
-Each distinct syntax adds one presentation context per supported Storage SOP Class. The current preset uses 42 of
-128 contexts and adds 36 per syntax, so you can request up to two. A keyword and its UID count once. Invalid values
-or too many contexts cause exit code `2` before connection. The peer can still send uncompressed instances.
-`get` writes each instance in the negotiated syntax and preserves compressed pixel fragments.
+Each distinct syntax adds one presentation context per supported Storage SOP Class. The current preset uses 42 of 128 contexts and adds 36 per syntax, so you can request up to two. A keyword and its UID count once. Invalid values or too many contexts cause exit code `2` before connection.
+
+If you request `JPEGLossless`, `get` also offers `JPEGLosslessSV1` as required by DICOM PS3.5 10.2. It uses the existing Storage contexts for this fallback unless you explicitly request `JPEGLosslessSV1`.
+
+The peer can still send uncompressed instances. `get` writes each instance in the negotiated syntax and preserves compressed pixel fragments.
 
 `find -W` (`--worklist`) queries the Modality Worklist Information Model instead of the Patient/Study Root models,
 matching dcmtk's `findscu -W`: it negotiates the worklist context and sends the Scheduled Procedure Step Sequence
