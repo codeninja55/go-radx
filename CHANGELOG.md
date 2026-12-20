@@ -94,6 +94,10 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
+- The DICOM reader preserves compressed pixel fragments in icon images inside sequences.
+  ([#195](https://github.com/codeninja55/go-radx/pull/195))
+- `radx scp` rejects duplicate instances across transfer syntaxes and concurrent associations.
+  It preserves the first stored file. ([#195](https://github.com/codeninja55/go-radx/pull/195))
 - The Move SCP closes the destination transport if association release fails, including when the destination does
   not answer before the release timeout. (#188)
 - A read on a DIMSE connection that its context ends inside a PDU keeps the bytes it took, and the next read
