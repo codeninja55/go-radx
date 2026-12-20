@@ -124,6 +124,56 @@ func TestSCPPreservesCompressedFiles(t *testing.T) {
 	checkReceivedFiles(t, scp.Output, []*dicom.File{jp2k, jls})
 }
 
+func associateSCP(t *testing.T, ctx context.Context, scp scpStartedResult, proposed []dimse.PresentationContext) *dimse.Association {
+	t.Helper()
+	scu, err := dimse.NewAE("RADX-SCU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assoc, err := scu.Associate(ctx, hostPort(scp.Bind, scp.Port), dimse.AETitle(scp.AET), proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return assoc
+}
+
+func TestSCPPreservesCompressedIcon(t *testing.T) {
+	scp := startSCP(t)
+	const ts = dicom.JPEG2000Lossless
+	_, file := readStoreCLIFixture(t, "MR_small_jp2klossless.dcm", ts)
+	icon := dicom.NewDataSet()
+	pixel, _ := file.DataSet.Get(dicom.TagPixelData)
+	icon.Set(pixel)
+	file.DataSet.Set(dicom.Element{
+		Tag: dicom.TagIconImageSequence, VR: dicom.VRSQ, Value: dicom.NewSequenceValue(dicom.NewSequence(icon)),
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	assoc := associateSCP(t, ctx, scp, []dimse.PresentationContext{storeFixtureContext(file)})
+	defer func() { _ = assoc.Release(ctx) }()
+	status, err := assoc.Store(ctx, file.DataSet, dimse.WithStoreTransferSyntax(ts))
+	if err != nil || !status.IsSuccess() {
+		t.Fatalf("store with compressed icon returned %s, err = %v", status, err)
+	}
+	dest, err := receivedInstancePath(scp.Output, file.DataSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := dicom.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	icons, ok := stored.DataSet.GetSequence(dicom.TagIconImageSequence)
+	if !ok || icons.Len() != 1 {
+		t.Fatal("expected one stored icon")
+	}
+	for item := range icons.Items() {
+		if !bytes.Equal(encodeStoreCLIPixels(t, item.DataSet, ts), encodeStoreCLIPixels(t, icon, ts)) {
+			t.Error("compressed icon fragments changed")
+		}
+	}
+}
+
 func TestSCPRejectsCompressedResend(t *testing.T) {
 	scp := startSCP(t)
 	source, file := readStoreCLIFixture(t, "MR_small_jp2klossless.dcm", dicom.JPEG2000Lossless)
@@ -194,10 +244,6 @@ func TestSCPHandlerFailedWriteAllowsRetry(t *testing.T) {
 
 func TestSCPNegotiatesStoragePreference(t *testing.T) {
 	scp := startSCP(t, "JPEG2000Lossless", "JPEGLSLossless")
-	scu, err := dimse.NewAE("RADX-SCU")
-	if err != nil {
-		t.Fatal(err)
-	}
 	class := dimse.StorageContexts()[0].AbstractSyntax
 	proposed := []dimse.PresentationContext{
 		dimse.NewPresentationContext(1, class, dicom.JPEGLSLossless, dicom.JPEG2000Lossless),
@@ -206,10 +252,7 @@ func TestSCPNegotiatesStoragePreference(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	assoc, err := scu.Associate(ctx, hostPort(scp.Bind, scp.Port), dimse.AETitle(scp.AET), proposed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	assoc := associateSCP(t, ctx, scp, proposed)
 	defer func() { _ = assoc.Release(ctx) }()
 	want := []dimse.PresentationContext{
 		dimse.NewPresentationContext(1, class, dicom.JPEG2000Lossless),
