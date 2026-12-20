@@ -1,6 +1,7 @@
 package command
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,74 @@ func TestSCPPreservesCompressedFiles(t *testing.T) {
 		"--called-ae", scp.AET, "--format", "json", "--workers", "1", jp2kPath, jlsPath)
 	assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success", "success")
 	checkReceivedFiles(t, scp.Output, []*dicom.File{jp2k, jls})
+}
+
+func TestSCPRejectsCompressedResend(t *testing.T) {
+	scp := startSCP(t)
+	source, file := readStoreCLIFixture(t, "MR_small_jp2klossless.dcm", dicom.JPEG2000Lossless)
+	dest, err := receivedInstancePath(scp.Output, file.DataSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed a native instance with the same UIDs as the compressed file on disk.
+	file.DataSet.Delete(dicom.TagPixelData)
+	if err := file.DataSet.WriteFile(dest, dicom.ExplicitVRLittleEndian); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, code := runRadx(t, "store", "--host", scp.Bind, "--port", strconv.Itoa(scp.Port),
+		"--called-ae", scp.AET, "--format", "json", source)
+	results := assertStoreCLIResult(t, stdout, stderr, code, exitcode.NetworkError, "failure")
+	if want := dimse.NewStatus(0x0111, dimse.ServiceClassStorage); results[0].DIMSEStatus != want.String() {
+		t.Errorf("resend status = %q, want %s", results[0].DIMSEStatus, want)
+	}
+	after, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("compressed resend replaced the stored instance")
+	}
+}
+
+func TestSCPHandlerConcurrentDuplicate(t *testing.T) {
+	h := &scpHandler{root: t.TempDir(), log: zap.NewNop()}
+	const uid = "1.2.3.4.400.10"
+	statuses := make(chan dimse.Status, 2)
+	for range 2 {
+		go func() {
+			statuses <- h.Store(t.Context(), getInstance(uid), dimse.OpInfo{TransferSyntax: dicom.ExplicitVRLittleEndian})
+		}()
+	}
+	codes := []uint16{(<-statuses).Code, (<-statuses).Code}
+	slices.Sort(codes)
+	if !slices.Equal(codes, []uint16{0, 0x0111}) || h.received.Load() != 1 {
+		t.Errorf("store codes = %x, received = %d, want one success and one duplicate", codes, h.received.Load())
+	}
+	dir := filepath.Join(h.root, "1.2.3.4.300.1", "1.2.3.4.300.2")
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != uid+".dcm" {
+		t.Fatalf("expected only the stored instance, got %v, err = %v", entries, err)
+	}
+}
+
+func TestSCPHandlerFailedWriteAllowsRetry(t *testing.T) {
+	h := &scpHandler{root: t.TempDir(), log: zap.NewNop()}
+	ds := getInstance("1.2.3.4.400.10")
+	if status := h.Store(t.Context(), ds, dimse.OpInfo{TransferSyntax: "1.2.3"}); !status.IsFailure() {
+		t.Fatalf("invalid transfer syntax returned %s", status)
+	}
+	dir := filepath.Join(h.root, "1.2.3.4.300.1", "1.2.3.4.300.2")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected empty series directory, got %v, err = %v", entries, err)
+	}
+	if status := h.Store(t.Context(), ds, dimse.OpInfo{}); !status.IsSuccess() || h.received.Load() != 1 {
+		t.Errorf("retry status = %s, received = %d, want one success", status, h.received.Load())
+	}
 }
 
 func TestSCPNegotiatesStoragePreference(t *testing.T) {

@@ -1,9 +1,12 @@
 package command
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/signal"
 	"slices"
 	"sync/atomic"
@@ -67,17 +70,24 @@ func (h *scpHandler) Echo(_ context.Context, _ dimse.OpInfo) dimse.Status {
 	return dimse.StatusEchoSuccess
 }
 
-// Store writes one received object and reports the C-STORE status. A write failure is a
-// processing-failure status (never a success on an object that did not land); the per-object log
-// names protocol identifiers only (no PHI).
+// Store counts only newly persisted objects. A duplicate must never replace the first copy,
+// even when peers send different encodings on concurrent associations.
 func (h *scpHandler) Store(_ context.Context, ds *dicom.DataSet, info dimse.OpInfo) dimse.Status {
-	if err := writeReceivedInstance(h.root, ds, info.TransferSyntax); err != nil {
+	path, err := receivedInstancePath(h.root, ds)
+	if err == nil {
+		ts := cmp.Or(info.TransferSyntax, dicom.ExplicitVRLittleEndian)
+		err = publishDataSet(path, ds, ts, false)
+		if errors.Is(err, os.ErrExist) {
+			return dimse.NewStatus(0x0111, dimse.ServiceClassStorage)
+		}
+	}
+	if err != nil {
 		h.log.Warn("scp: failed to write received object",
 			zap.String("calling_ae", string(info.CallingAETitle)),
 			zap.String("sop_class", string(info.SOPClassUID)),
-			zap.Error(err),
+			zap.String("error_type", fmt.Sprintf("%T", err)),
 		)
-		return dimse.NewStatus(0xA700, dimse.ServiceClassStorage)
+		return dimse.StatusStoreOutOfResources
 	}
 	h.received.Add(1)
 	h.log.Info("scp: stored object",
