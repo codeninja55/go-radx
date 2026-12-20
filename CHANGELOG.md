@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- The parity review compares Go RadX with the dcm4che toolkit and dcm4chee-arc archive and links gaps to the backlog. ([#197](https://github.com/codeninja55/go-radx/pull/197))
 - `dimse.StorageSyntaxForFile` pairs the data set's SOP Class with the File Meta transfer syntax for negotiation. `Association.StoreFile` sends the Part 10 file through `Store` using that declared syntax. ([#196](https://github.com/codeninja55/go-radx/pull/196))
 - `radx scp` accepts compressed instances by default. Repeat `--transfer-syntax` to select encodings or use
   `--transfer-syntax none` to disable compressed reception. ([#195](https://github.com/codeninja55/go-radx/pull/195))
