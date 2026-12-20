@@ -12,6 +12,8 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `radx scp` accepts compressed instances by default. Repeat `--transfer-syntax` to select encodings or use
+  `--transfer-syntax none` to disable compressed reception. ([#195](https://github.com/codeninja55/go-radx/pull/195))
 - `radx get` accepts repeated `--transfer-syntax` flags to request compressed instances over C-GET.
   ([#194](https://github.com/codeninja55/go-radx/pull/194))
 - DIMSE interop tests verify JPEG 2000 and JPEG-LS lossless C-STORE and C-GET round trips with Orthanc and dcm4chee, including byte-for-byte pixel fragment checks. ([#193](https://github.com/codeninja55/go-radx/pull/193))
