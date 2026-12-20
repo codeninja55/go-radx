@@ -165,6 +165,15 @@ func (c *TranscodeCmd) transcodeOne(path string, target dicom.TransferSyntax) (t
 		return result, nil
 	}
 
+	if source.IsEncapsulated() && f.DataSet.HasNestedEncapsulatedPixelData() {
+		err := &dicom.ValueError{
+			Tag: dicom.TagPixelData, VR: dicom.VROB,
+			Msg: "cannot change transfer syntax with encapsulated Pixel Data in a sequence item",
+		}
+		result.Status, result.Error = "failure", structuralError(err)
+		return result, err
+	}
+
 	if _, hasPixels := f.DataSet.Get(dicom.TagPixelData); hasPixels {
 		pd, err := dicom.NewPixelData(f.DataSet, source)
 		if err != nil {
