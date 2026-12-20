@@ -20,9 +20,8 @@ type Value interface {
 // For a customisable text VR read under a non-default character set, the reader
 // retains the exact, padded value-field bytes in raw so the writer re-emits them
 // byte-for-byte (a re-encode could pick different but equivalent ISO 2022 escapes).
-// raw is nil for programmatically constructed values and for the default repertoire,
-// so those re-encode from vals exactly as before and the prior byte-identical
-// fixture round-trips are untouched.
+// File Meta UIDs with a legacy space pad also retain their original bytes.
+// Programmatically constructed values always re-encode from vals.
 type Strings struct {
 	vr   VR
 	vals []string

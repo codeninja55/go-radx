@@ -219,6 +219,9 @@ func decodeElementValue(br *boundedReader, h elementHeader, ts TransferSyntax, c
 		// recorded offsets address the source file directly.
 		return deferElementValue(br, h, ts, cfg)
 	}
+	if cfg.fileMeta && depth == 0 && h.tag.Group() == 0x0002 && h.vr == VRUI {
+		return decodeFileMetaUID(br, h.length)
+	}
 	return decodeValue(br, h, encodingFor(ts), cfg.activeCharset)
 }
 

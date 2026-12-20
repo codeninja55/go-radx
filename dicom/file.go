@@ -11,7 +11,8 @@ type File struct {
 
 // FileMeta is the group-0002 File Meta Information, always encoded Explicit VR
 // Little Endian. The required elements are surfaced as typed fields; Elements
-// holds the full group-0002 dataset including any optional elements.
+// holds the full group-0002 dataset including any optional elements. Keep
+// Elements to preserve nonstandard space padding on unchanged UIDs.
 type FileMeta struct {
 	MediaStorageSOPClassUID    SOPClassUID
 	MediaStorageSOPInstanceUID SOPInstanceUID
@@ -27,6 +28,7 @@ type readConfig struct {
 	maxInflatedBytes int64
 	maxSequenceDepth int
 	stopAtPixelData  bool
+	fileMeta         bool // allow a single legacy UI space pad only inside Part 10 File Meta
 	// lenientDates relaxes DA parsing to accept the legacy YYYY and YYYYMM partial
 	// forms. Strict YYYYMMDD is the default (Codex DCM-010). It sits beside the other
 	// bool so the struct does not grow past its 96-byte allocation size class.
