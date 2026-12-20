@@ -234,8 +234,7 @@ func encodeValue(w io.Writer, v Value, enc encoding) (uint32, error) {
 	switch t := v.(type) {
 	case *Strings:
 		if t.raw != nil {
-			// A value read under a non-default character set re-emits its verbatim,
-			// already-padded bytes so the round-trip is byte-exact.
+			// Retained text and File Meta UID bytes already include their padding.
 			written, err := w.Write(t.raw)
 			return uint32(written), err // #nosec G115 -- raw is only set on the read path from a 32-bit length field
 		}

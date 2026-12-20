@@ -82,6 +82,7 @@ func readFileMeta(br *boundedReader, tagOrder *tagOrderReport) (*FileMeta, error
 
 	inner := newBoundedReader(bytes.NewReader(groupBytes), defaultMaxElementLen)
 	metaCfg := newReadConfig()
+	metaCfg.fileMeta = true
 	metaCfg.tagOrder = tagOrder
 	elems, err := readDataSet(inner, fileMetaTransferSyntax, metaCfg)
 	if err != nil {
@@ -93,6 +94,21 @@ func readFileMeta(br *boundedReader, tagOrder *tagOrderReport) (*FileMeta, error
 	metaCfg.recordFileMetaGroupViolations(elems)
 
 	return fileMetaFromDataSet(elems)
+}
+
+// Some senders use SPACE instead of NUL to make an odd-length UI even.
+// Check the actual wire bytes before ordinary UI decoding strips a NUL.
+func decodeFileMetaUID(br *boundedReader, length uint32) (Value, error) {
+	raw, err := br.readN(length)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 && len(raw)%2 == 0 && raw[len(raw)-1] == ' ' {
+		if uid, err := ParseUID(string(raw[:len(raw)-1])); err == nil {
+			return newStringsRaw(VRUI, raw, string(uid)), nil
+		}
+	}
+	return decodeStrings(VRUI, raw, nil)
 }
 
 // fileMetaFromDataSet projects the typed required fields out of the parsed

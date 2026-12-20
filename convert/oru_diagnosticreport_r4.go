@@ -44,7 +44,10 @@ func ORUToDiagnosticReportR4(msg *hl7v2.Message, opts ...Option) (*r4.Diagnostic
 		)
 	}
 
-	group := groups[0]
+	return mapDiagnosticReportR4(msg, groups[0], cfg, report, 0)
+}
+
+func mapDiagnosticReportR4(msg *hl7v2.Message, group hl7v2.ResultGroup, cfg config, report *Report, number int) (*r4.DiagnosticReport, []*r4.Observation, *Report, error) {
 	dr := &r4.DiagnosticReport{}
 
 	// DiagnosticReport.code is required by the R4 model; OBR-4 is its only source.
@@ -55,7 +58,14 @@ func ORUToDiagnosticReportR4(msg *hl7v2.Message, opts ...Option) (*r4.Diagnostic
 	}
 	dr.Code = code
 
-	status := diagnosticReportStatusR4(msg, report)
+	var status r4.DiagnosticReportStatus
+	if number > 0 {
+		status = r4.DiagnosticReportStatus(resultStatus(getField(msg, "OBR-25"), "DiagnosticReport.status", report))
+		dr.Identifier = groupIdentifiersR4(msg)
+		dr.Encounter = encounterReferenceR4(msg)
+	} else {
+		status = diagnosticReportStatusR4(msg, report)
+	}
 	dr.Status = &status
 
 	if when := hl7DateTimeToFHIR(group.Order.ObservationDateTime, report, "DiagnosticReport.effectiveDateTime"); when != "" {
@@ -72,6 +82,9 @@ func ORUToDiagnosticReportR4(msg *hl7v2.Message, opts ...Option) (*r4.Diagnostic
 	}
 
 	var observations []*r4.Observation
+	if number > 0 {
+		controlID = fmt.Sprintf("%s/OBR/%d", controlID, number)
+	}
 	for i := range group.Observations {
 		o, ok := obxToObservationR4(decodeOBXText(group.Observations[i], msg.UnescapeText, report), report)
 		if !ok {
@@ -80,6 +93,12 @@ func ORUToDiagnosticReportR4(msg *hl7v2.Message, opts ...Option) (*r4.Diagnostic
 				"OBX has no OBX-3 observation identifier for the required Observation.code; the row was not mapped",
 			)
 			continue
+		}
+		if number > 0 {
+			observationStatus := r4.ObservationStatus(resultStatus(group.Observations[i].ResultStatus, "Observation.status", report))
+			o.Status = &observationStatus
+			o.Subject = dr.Subject
+			o.Encounter = dr.Encounter
 		}
 		id := deterministicObservationUUID(controlID, len(observations))
 		o.ID = &id

@@ -297,6 +297,16 @@ mapping the DICOM `Code(value, scheme_designator, meaning)` to FHIR `Coding(code
 `scheme_designator` (`DCM`, `SCT`, `LN`, …) is mapped to its registered FHIR `system` URI; an unknown scheme is
 carried as `urn:dicom:scheme:<designator>` and recorded as a `Substitution`.
 
+## Convert all result and order groups
+
+Call `ORUToDiagnosticReportsR4` or `ORUToDiagnosticReportsR5` for `ORU^R01`. Each `DiagnosticReportResult` contains one `DiagnosticReport` and its `Observations`. Each OBR starts a group. Observation IDs use the message control ID, group number and observation position.
+
+Call `ORMToServiceRequestsR4` or `ORMToServiceRequestsR5` for `ORM^O01` or `OMG^O19`. Each `ServiceRequestResult` contains one `ServiceRequest` per ORC/OBR pair. Several OBRs can share one ORC. An ORC without an OBR occupies a failed slot.
+
+Both APIs return a slice in message order and a joined error. Each entry has a one-based `Group`, a conversion `Report` and an `Err`. Inspect `Err` before using the resources. A malformed group or a drop under `WithStrictLoss` leaves that entry without resources. Other groups can succeed. Use `errors.As` on the joined or local error to detect `*LossError`. An unsupported message or ambiguous boundary returns an error and no slice.
+
+Each PID starts a patient context and clears the visit. PV1 supplies the current visit. `WithSubjectR4` or `WithSubjectR5` overrides the subject for every group. A ServiceRequest requires a subject. For each order identifier, the mapper uses the OBR value first and falls back to the ORC value. Missing or unmapped statuses produce `unknown`. The mapper records the default `order` intent for each request.
+
 ## ORUToDiagnosticReport
 
 ```go
@@ -413,11 +423,7 @@ func ORMToServiceRequestR5(msg *hl7v2.Message, opts ...Option) (*r5.ServiceReque
 func ORMToServiceRequestR4(msg *hl7v2.Message, opts ...Option) (*r4.ServiceRequest, *Report, error)
 ```
 
-The single-order-per-call limit is deliberate for v1: it keeps each `ServiceRequest` mapping unambiguous and pushes
-the fan-out decision to the caller, which already has the `hl7v2.OrderGroup` repetitions from the message. A
-multi-order convenience wrapper returning `[]*r5.ServiceRequest` is deferred to a later release (PRD §3.2). There is
-no FHIR `Order` resource; the order maps to `ServiceRequest` (glossary). Mapping reads ORC (common order) and OBR
-(observation request):
+The single-result functions reject multiple ORCs. They map the first OBR under one ORC and report additional requests as drops. Use the plural functions to convert all pairs.
 
 | FHIR `ServiceRequest` element | HL7 v2 source | Notes |
 |-------------------------------|---------------|-------|

@@ -87,13 +87,13 @@ func buildFileMetaGroup(meta *FileMeta) (*DataSet, error) {
 		group.Set(Element{Tag: tagFileMetaInformationVersion, VR: VROB, Value: NewBytes(VROB, fileMetaInformationVersion)})
 	}
 
-	if err := setMetaUID(group, tagMediaStorageSOPClass, UID(meta.MediaStorageSOPClassUID), true); err != nil {
+	if err := meta.setMetaUID(group, tagMediaStorageSOPClass, UID(meta.MediaStorageSOPClassUID), true); err != nil {
 		return nil, err
 	}
-	if err := setMetaUID(group, tagMediaStorageSOPInst, UID(meta.MediaStorageSOPInstanceUID), true); err != nil {
+	if err := meta.setMetaUID(group, tagMediaStorageSOPInst, UID(meta.MediaStorageSOPInstanceUID), true); err != nil {
 		return nil, err
 	}
-	if err := setMetaUID(group, tagTransferSyntax, UID(meta.TransferSyntaxUID), false); err != nil {
+	if err := meta.setMetaUID(group, tagTransferSyntax, UID(meta.TransferSyntaxUID), false); err != nil {
 		return nil, err
 	}
 
@@ -101,7 +101,7 @@ func buildFileMetaGroup(meta *FileMeta) (*DataSet, error) {
 	if implClass == "" {
 		implClass = implementationClassUIDDefault
 	}
-	if err := setMetaUID(group, tagImplementationClassID, implClass, false); err != nil {
+	if err := meta.setMetaUID(group, tagImplementationClassID, implClass, false); err != nil {
 		return nil, err
 	}
 
@@ -114,7 +114,7 @@ func buildFileMetaGroup(meta *FileMeta) (*DataSet, error) {
 // setMetaUID validates u through ParseUID (the single validation path, Codex
 // DCM-009) and sets it as a UI element. When optional is true an empty value is
 // skipped rather than rejected.
-func setMetaUID(group *DataSet, tag Tag, u UID, optional bool) error {
+func (meta *FileMeta) setMetaUID(group *DataSet, tag Tag, u UID, optional bool) error {
 	if u == "" {
 		if optional {
 			return nil
@@ -123,6 +123,14 @@ func setMetaUID(group *DataSet, tag Tag, u UID, optional bool) error {
 	}
 	if _, err := ParseUID(string(u)); err != nil {
 		return &ValueError{Tag: tag, VR: VRUI, Msg: fmt.Sprintf("invalid file-meta UID: %v", err)}
+	}
+	// A typed edit takes precedence over the original value in Elements.
+	if meta.Elements != nil {
+		elem, _ := meta.Elements.Get(tag)
+		if v, ok := elem.Value.(*Strings); ok && elem.VR == VRUI && v.vr == VRUI && string(v.raw) == string(u)+" " {
+			group.Set(elem)
+			return nil
+		}
 	}
 	group.Set(Element{Tag: tag, VR: VRUI, Value: NewStrings(VRUI, string(u))})
 	return nil
