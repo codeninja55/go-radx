@@ -79,6 +79,7 @@ nav:
       - CLI and server: conformance/cli-server.md
       - Parity audit:
           - Overview and backlog: conformance/parity/index.md
+          - dcm4che and dcm4chee-arc: conformance/parity/dcm4che.md
           - DICOM vs pydicom: conformance/parity/dicom.md
           - DIMSE vs pynetdicom: conformance/parity/dimse.md
           - HL7 v2 vs python-hl7: conformance/parity/hl7v2.md
