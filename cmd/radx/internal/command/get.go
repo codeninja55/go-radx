@@ -142,16 +142,9 @@ func getPresentationContexts(values []string) ([]dimse.PresentationContext, erro
 		return base, nil
 	}
 
-	var syntaxes []dicom.TransferSyntax
-	for _, value := range values {
-		ts, ok := resolveTransferSyntax(value)
-		if !ok || !ts.IsRecognised() || !ts.IsEncapsulated() {
-			return nil, &exitcode.UsageErr{Message: fmt.Sprintf(
-				"--transfer-syntax %q must be a recognised encapsulated transfer syntax UID or keyword", value)}
-		}
-		if !slices.Contains(syntaxes, ts) {
-			syntaxes = append(syntaxes, ts)
-		}
+	syntaxes, err := parseCompressedSyntaxes(values)
+	if err != nil {
+		return nil, err
 	}
 
 	const maxContexts = 128

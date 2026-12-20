@@ -3,11 +3,28 @@ package command
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 
 	"github.com/codeninja55/go-radx/cmd/radx/internal/exitcode"
+	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/dimse"
 )
+
+func parseCompressedSyntaxes(values []string) ([]dicom.TransferSyntax, error) {
+	var syntaxes []dicom.TransferSyntax
+	for _, value := range values {
+		ts, ok := resolveTransferSyntax(value)
+		if !ok || !ts.IsRecognised() || !ts.IsEncapsulated() {
+			return nil, &exitcode.UsageErr{Message: fmt.Sprintf(
+				"--transfer-syntax %q must be a recognised encapsulated transfer syntax UID or keyword", value)}
+		}
+		if !slices.Contains(syntaxes, ts) {
+			syntaxes = append(syntaxes, ts)
+		}
+	}
+	return syntaxes, nil
+}
 
 // parseAETitles validates a calling/called AE-title pair before any dial. An over-long or
 // otherwise malformed title is a usage-class fault (exit 2), the same class echo raises, so the

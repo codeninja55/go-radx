@@ -2,15 +2,156 @@ package command
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/zap"
 
+	"github.com/codeninja55/go-radx/cmd/radx/internal/cli"
+	"github.com/codeninja55/go-radx/cmd/radx/internal/exitcode"
 	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/dimse"
 )
+
+func TestSCPPresentationContexts(t *testing.T) {
+	compressed := []dicom.TransferSyntax{
+		dicom.RLELossless, dicom.JPEGBaseline8Bit, dicom.JPEGExtended12Bit,
+		dicom.JPEGLossless, dicom.JPEGLosslessSV1, dicom.JPEGLSLossless, dicom.JPEGLSNearLossless,
+		dicom.JPEG2000Lossless, dicom.JPEG2000, dicom.HTJ2KLossless, dicom.HTJ2KLosslessRPCL, dicom.HTJ2K,
+	}
+	slices.Sort(compressed)
+	for _, tt := range []struct {
+		name   string
+		values []string
+		want   []dicom.TransferSyntax
+	}{
+		{"default", nil, compressed},
+		{"disabled", []string{"none"}, nil},
+		{"ordered subset", []string{"JPEG2000Lossless", string(dicom.JPEGLSLossless), string(dicom.JPEG2000Lossless), "RLELossless"},
+			[]dicom.TransferSyntax{dicom.JPEG2000Lossless, dicom.JPEGLSLossless, dicom.RLELossless}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := scpPresentationContexts(tt.values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := dimse.StorageContexts()
+			for i := range want {
+				want[i].TransferSyntaxes = append(want[i].TransferSyntaxes, tt.want...)
+			}
+			want = append(want, dimse.VerificationContexts()...)
+			if len(got) != len(want) {
+				t.Fatalf("got %d contexts, want %d", len(got), len(want))
+			}
+			for i := range want {
+				if !reflect.DeepEqual(got[i], want[i]) {
+					t.Fatalf("context %d = %v, want %v", i, got[i], want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestSCPInvalidTransferSyntaxBeforeBind(t *testing.T) {
+	for _, values := range [][]string{
+		{""}, {"JPEG2000Lossless,JPEGLSLossless"}, {"bogus"}, {"1..2"}, {"1.2.3.4"},
+		{"ExplicitVRLittleEndian"}, {string(dicom.DeflatedExplicitVRLittleEndian)},
+		{"none", "JPEG2000Lossless"}, {"RLELossless", "none"},
+	} {
+		t.Run(strings.Join(values, "+"), func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "received")
+			// An invalid port prevents a regression from starting a long-lived listener.
+			args := []string{"scp", "--port", "65536", "--output-dir", outDir}
+			for _, value := range values {
+				args = append(args, "--transfer-syntax="+value)
+			}
+			_, stderr, code := runRadx(t, args...)
+			if code != exitcode.UsageError || !strings.Contains(stderr, "--transfer-syntax") {
+				t.Errorf("scp exit = %d, stderr = %q, want transfer syntax usage error", code, stderr)
+			}
+			if _, err := os.Stat(outDir); !errors.Is(err, os.ErrNotExist) {
+				t.Error("invalid request created the output directory")
+			}
+		})
+	}
+}
+
+func startSCP(t *testing.T, syntaxes ...string) scpStartedResult {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	reader, writer := io.Pipe()
+	cmd := ScpCmd{
+		Bind: "127.0.0.1", AET: "RADX-SCP", OutputDir: t.TempDir(), AcceptEcho: true,
+		MaxPDU: 16382, MaxConns: 10, TransferSyntaxes: syntaxes,
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := cmd.Run(&RunContext{Ctx: ctx, Out: &cli.Output{Machine: writer, Format: cli.FormatJSON}})
+		_ = writer.CloseWithError(err)
+		done <- err
+	}()
+	t.Cleanup(func() {
+		cancel()
+		_ = reader.Close()
+		if err := <-done; err != nil {
+			t.Errorf("scp: %v", err)
+		}
+	})
+	var started scpStartedResult
+	if err := json.NewDecoder(reader).Decode(&started); err != nil {
+		t.Fatal(err)
+	}
+	return started
+}
+
+func TestSCPPreservesCompressedFiles(t *testing.T) {
+	scp := startSCP(t)
+	jp2kPath, jp2k := readStoreCLIFixture(t, "MR_small_jp2klossless.dcm", dicom.JPEG2000Lossless)
+	jlsPath, jls := readStoreCLIFixture(t, "MR_small_jpeg_ls_lossless.dcm", dicom.JPEGLSLossless)
+	stdout, stderr, code := runRadx(t, "store", "--host", scp.Bind, "--port", strconv.Itoa(scp.Port),
+		"--called-ae", scp.AET, "--format", "json", "--workers", "1", jp2kPath, jlsPath)
+	assertStoreCLIResult(t, stdout, stderr, code, exitcode.Success, "success", "success")
+	checkReceivedFiles(t, scp.Output, []*dicom.File{jp2k, jls})
+}
+
+func TestSCPNegotiatesStoragePreference(t *testing.T) {
+	scp := startSCP(t, "JPEG2000Lossless", "JPEGLSLossless")
+	scu, err := dimse.NewAE("RADX-SCU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	class := dimse.StorageContexts()[0].AbstractSyntax
+	proposed := []dimse.PresentationContext{
+		dimse.NewPresentationContext(1, class, dicom.JPEGLSLossless, dicom.JPEG2000Lossless),
+		dimse.NewPresentationContext(3, class, dicom.JPEG2000Lossless, dicom.ExplicitVRLittleEndian),
+		dimse.NewPresentationContext(5, class, dicom.RLELossless),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	assoc, err := scu.Associate(ctx, hostPort(scp.Bind, scp.Port), dimse.AETitle(scp.AET), proposed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = assoc.Release(ctx) }()
+	want := []dimse.PresentationContext{
+		dimse.NewPresentationContext(1, class, dicom.JPEG2000Lossless),
+		dimse.NewPresentationContext(3, class, dicom.ExplicitVRLittleEndian),
+	}
+	got := assoc.AcceptedContexts()
+	if len(got) != len(proposed) || !reflect.DeepEqual(got[:2], want) ||
+		got[2].ID != 5 || got[2].Result != dimse.ContextTransferSyntaxesNotSupported {
+		t.Errorf("negotiated contexts = %v, want %v and RLE refused", got, want)
+	}
+}
 
 // TestSCPHandlerStoresObject confirms the SCP handler writes a received object to disk in the
 // Study/Series/SOP layout and reports a store-success status, and that a write actually lands (the

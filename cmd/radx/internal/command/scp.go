@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os/signal"
+	"slices"
 	"sync/atomic"
 	"syscall"
 
@@ -28,6 +29,8 @@ type ScpCmd struct {
 	AcceptEcho bool   `name:"accept-echo" default:"true" negatable:"" help:"Accept C-ECHO."`
 	MaxPDU     uint32 `name:"max-pdu" default:"${default_max_pdu}" env:"RADX_MAX_PDU" help:"Maximum PDU length in bytes."`
 	MaxConns   int    `name:"max-conns" default:"10" help:"Maximum concurrent associations."`
+
+	TransferSyntaxes []string `name:"transfer-syntax" sep:"none" placeholder:"SYNTAX" help:"Accept all recognised encapsulated Storage syntaxes by default. Repeat with UIDs or keywords to limit them in preference order, or use 'none' to disable them. The four default syntaxes take precedence."`
 
 	TLSCert string `name:"tls-cert" help:"PEM server certificate; with --tls-key, the listener terminates TLS (1.2+)."`
 	TLSKey  string `name:"tls-key" help:"PEM private key for --tls-cert."`
@@ -95,6 +98,10 @@ func (c *ScpCmd) Run(rc *RunContext) error {
 	if err != nil {
 		return &exitcode.UsageErr{Message: fmt.Sprintf("invalid --aet: %v", err)}
 	}
+	contexts, err := scpPresentationContexts(c.TransferSyntaxes)
+	if err != nil {
+		return err
+	}
 	if err := ensureDir(c.OutputDir); err != nil {
 		return err
 	}
@@ -126,7 +133,6 @@ func (c *ScpCmd) Run(rc *RunContext) error {
 	}
 
 	handler := &scpHandler{root: c.OutputDir, acceptEcho: c.AcceptEcho, log: log}
-	contexts := append(dimse.StorageContexts(), dimse.VerificationContexts()...)
 	srv := dimse.NewServer(ae, contexts, handler, dimse.WithMaxAssociations(c.MaxConns))
 
 	// Serve until an OS interrupt; the signal context drives a graceful drain.
@@ -163,6 +169,42 @@ func (c *ScpCmd) Run(rc *RunContext) error {
 	}
 	log.Info("scp: stopped", zap.Int64("received", handler.received.Load()))
 	return nil
+}
+
+func scpPresentationContexts(values []string) ([]dimse.PresentationContext, error) {
+	compressed, err := scpCompressedSyntaxes(values)
+	if err != nil {
+		return nil, err
+	}
+
+	// The acceptor uses the first context for each class and prefers its
+	// first common syntax. Keep the preset first for mixed offers.
+	storage := dimse.StorageContexts()
+	for i := range storage {
+		storage[i].TransferSyntaxes = append(storage[i].TransferSyntaxes, compressed...)
+	}
+	return append(storage, dimse.VerificationContexts()...), nil
+}
+
+func scpCompressedSyntaxes(values []string) ([]dicom.TransferSyntax, error) {
+	if slices.Contains(values, "none") {
+		if len(values) != 1 {
+			return nil, &exitcode.UsageErr{Message: "--transfer-syntax none must be used alone"}
+		}
+		return nil, nil
+	}
+	if len(values) > 0 {
+		return parseCompressedSyntaxes(values)
+	}
+
+	var syntaxes []dicom.TransferSyntax
+	for _, ts := range transferSyntaxKeywords {
+		if ts.IsRecognised() && ts.IsEncapsulated() {
+			syntaxes = append(syntaxes, ts)
+		}
+	}
+	slices.Sort(syntaxes)
+	return slices.Compact(syntaxes), nil
 }
 
 // emit renders the listening result in the resolved format.
