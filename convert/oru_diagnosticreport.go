@@ -58,7 +58,10 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 		)
 	}
 
-	group := groups[0]
+	return mapDiagnosticReportR5(msg, groups[0], cfg, report, 0)
+}
+
+func mapDiagnosticReportR5(msg *hl7v2.Message, group hl7v2.ResultGroup, cfg config, report *Report, number int) (*r5.DiagnosticReport, []*r5.Observation, *Report, error) {
 	dr := &r5.DiagnosticReport{}
 
 	// DiagnosticReport.code is required by the R5 model; OBR-4 is its only source.
@@ -71,7 +74,14 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 	}
 	dr.Code = code
 
-	status := diagnosticReportStatus(msg, report)
+	var status r5.DiagnosticReportStatus
+	if number > 0 {
+		status = r5.DiagnosticReportStatus(resultStatus(getField(msg, "OBR-25"), "DiagnosticReport.status", report))
+		dr.Identifier = groupIdentifiersR5(msg)
+		dr.Encounter = encounterReferenceR5(msg)
+	} else {
+		status = diagnosticReportStatus(msg, report)
+	}
 	dr.Status = &status
 
 	if when := hl7DateTimeToFHIR(group.Order.ObservationDateTime, report, "DiagnosticReport.effectiveDateTime"); when != "" {
@@ -88,6 +98,9 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 	}
 
 	var observations []*r5.Observation
+	if number > 0 {
+		controlID = fmt.Sprintf("%s/OBR/%d", controlID, number)
+	}
 	for i := range group.Observations {
 		o, obxReport, ok := obxToObservationR5(decodeOBXText(group.Observations[i], msg.UnescapeText, report), report)
 		if !ok {
@@ -101,6 +114,12 @@ func ORUToDiagnosticReportR5(msg *hl7v2.Message, opts ...Option) (*r5.Diagnostic
 			continue
 		}
 		_ = obxReport
+		if number > 0 {
+			observationStatus := r5.ObservationStatus(resultStatus(group.Observations[i].ResultStatus, "Observation.status", report))
+			o.Status = &observationStatus
+			o.Subject = dr.Subject
+			o.Encounter = dr.Encounter
+		}
 		id := deterministicObservationUUID(controlID, len(observations))
 		o.ID = &id
 		observations = append(observations, o)

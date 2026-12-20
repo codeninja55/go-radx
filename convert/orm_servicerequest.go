@@ -50,13 +50,27 @@ func ORMToServiceRequestR5(msg *hl7v2.Message, opts ...Option) (*r5.ServiceReque
 			ErrUnsupportedSource, len(groups))
 	}
 
-	group := groups[0]
+	return mapServiceRequestR5(msg, groups[0], cfg, report, false)
+}
+
+func mapServiceRequestR5(msg *hl7v2.Message, group hl7v2.OrderGroup, cfg config, report *Report, plural bool) (*r5.ServiceRequest, *Report, error) {
 	sr := &r5.ServiceRequest{}
 
-	appendIdentifier(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
-	appendIdentifier(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
+	if plural {
+		sr.Identifier = groupIdentifiersR5(msg)
+	} else {
+		appendIdentifier(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
+		appendIdentifier(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
+	}
 
 	status := orderStatus(group.Common)
+	if status == r5.RequestStatusUnknown {
+		if plural {
+			report.defaulted("ServiceRequest.status", "unknown", "missing or unmapped ORC-1 and ORC-5")
+		} else {
+			status = r5.RequestStatusActive
+		}
+	}
 	sr.Status = &status
 
 	// intent is required by FHIR and has no HL7 source; default it and record the
@@ -102,7 +116,7 @@ func ORMToServiceRequestR5(msg *hl7v2.Message, opts ...Option) (*r5.ServiceReque
 
 	sr.Reason = append(sr.Reason, reasonForStudy(msg)...)
 
-	if occ := orderOccurrence(msg, report); occ != "" {
+	if occ := orderOccurrence(msg, report, plural); occ != "" {
 		sr.SetOccurrenceDateTime(r5.FHIRDateTime(occ))
 	}
 
@@ -135,7 +149,7 @@ func collectOrderGroups(orm hl7v2.ORM) []hl7v2.OrderGroup {
 
 // orderStatus maps ORC-1 Order Control / ORC-5 Order Status to a FHIR
 // ServiceRequest.status. ORC-1 is the authoritative control code; ORC-5 is a
-// secondary signal. An unrecognised pair defaults to "active".
+// secondary signal. The single-result API defaults an unknown pair to active.
 func orderStatus(orc hl7v2.ORC) r5.RequestStatus {
 	switch orc.OrderControl {
 	case "NW", "XO":
@@ -151,7 +165,18 @@ func orderStatus(orc hl7v2.ORC) r5.RequestStatus {
 	case "CA":
 		return r5.RequestStatusRevoked
 	}
-	return r5.RequestStatusActive
+	return r5.RequestStatusUnknown
+}
+
+func groupIdentifiersR5(msg *hl7v2.Message) []r5.Identifier {
+	var ids []r5.Identifier
+	for _, id := range orderIDs(msg) {
+		appendIdentifier(&ids, id.value, id.role)
+		if id.system != "" {
+			ids[len(ids)-1].System = &id.system
+		}
+	}
+	return ids
 }
 
 // serviceCode maps an OBR-4 CWE to a FHIR CodeableConcept, or nil when the code
@@ -316,13 +341,16 @@ func reasonForStudy(msg *hl7v2.Message) []r5.CodeableReference {
 // OBR-27 component 4) to a FHIR dateTime for ServiceRequest.occurrenceDateTime,
 // preserving source precision and dropping a timezone-less time per
 // hl7DateTimeToFHIR. "" when no requested date/time is present or parseable.
-func orderOccurrence(msg *hl7v2.Message, report *Report) string {
+func orderOccurrence(msg *hl7v2.Message, report *Report, plural bool) string {
 	raw := firstNonEmpty(getField(msg, "OBR-6"), getField(msg, "OBR-27-1-4"))
 	if raw == "" {
 		return ""
 	}
 	dtm, err := hl7v2.ParseDTM(raw)
 	if err != nil {
+		if plural {
+			report.dropped("OBR-6 / OBR-27.4", "invalid requested date/time")
+		}
 		return ""
 	}
 	return hl7DateTimeToFHIR(dtm, report, "ServiceRequest.occurrenceDateTime")

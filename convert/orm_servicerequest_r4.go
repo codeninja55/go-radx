@@ -48,13 +48,27 @@ func ORMToServiceRequestR4(msg *hl7v2.Message, opts ...Option) (*r4.ServiceReque
 			ErrUnsupportedSource, len(groups))
 	}
 
-	group := groups[0]
+	return mapServiceRequestR4(msg, groups[0], cfg, report, false)
+}
+
+func mapServiceRequestR4(msg *hl7v2.Message, group hl7v2.OrderGroup, cfg config, report *Report, plural bool) (*r4.ServiceRequest, *Report, error) {
 	sr := &r4.ServiceRequest{}
 
-	appendIdentifierR4(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
-	appendIdentifierR4(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
+	if plural {
+		sr.Identifier = groupIdentifiersR4(msg)
+	} else {
+		appendIdentifierR4(&sr.Identifier, group.Common.PlacerOrderNumber, "PLAC")
+		appendIdentifierR4(&sr.Identifier, group.Common.FillerOrderNumber, "FILL")
+	}
 
 	status := orderStatusR4(group.Common)
+	if status == r4.RequestStatusUnknown {
+		if plural {
+			report.defaulted("ServiceRequest.status", "unknown", "missing or unmapped ORC-1 and ORC-5")
+		} else {
+			status = r4.RequestStatusActive
+		}
+	}
 	sr.Status = &status
 
 	intent := r4.RequestIntentOrder
@@ -96,7 +110,7 @@ func ORMToServiceRequestR4(msg *hl7v2.Message, opts ...Option) (*r4.ServiceReque
 
 	sr.ReasonCode = append(sr.ReasonCode, reasonForStudyR4(msg)...)
 
-	if occ := orderOccurrence(msg, report); occ != "" {
+	if occ := orderOccurrence(msg, report, plural); occ != "" {
 		sr.SetOccurrenceDateTime(r4.FHIRDateTime(occ))
 	}
 
@@ -122,7 +136,18 @@ func orderStatusR4(orc hl7v2.ORC) r4.RequestStatus {
 	case "CA":
 		return r4.RequestStatusRevoked
 	}
-	return r4.RequestStatusActive
+	return r4.RequestStatusUnknown
+}
+
+func groupIdentifiersR4(msg *hl7v2.Message) []r4.Identifier {
+	var ids []r4.Identifier
+	for _, id := range orderIDs(msg) {
+		appendIdentifierR4(&ids, id.value, id.role)
+		if id.system != "" {
+			ids[len(ids)-1].System = &id.system
+		}
+	}
+	return ids
 }
 
 // serviceCodeR4 maps an OBR-4 CWE to an R4 CodeableConcept, the R4 twin of
