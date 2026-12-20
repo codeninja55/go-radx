@@ -597,10 +597,17 @@ type StorageSyntax struct {
 	TransferSyntax dicom.TransferSyntax
 }
 
+func StorageSyntaxForFile(file *dicom.File) (StorageSyntax, error)
 func AddDedicatedContexts(base []PresentationContext, pairs ...StorageSyntax) ([]PresentationContext, error)
 ```
 
-The function copies the base contexts in order and keeps their identifiers without checking them.
+For a Part 10 file, use `StorageSyntaxForFile` to build the pair.
+It reads the SOP Class UID from the data set (0008,0016), the same element that `Store` uses.
+It reads the Transfer Syntax UID from File Meta Information (0002,0010).
+You can use `dicom.WithStopAtPixelData()` to collect pairs before you read the complete files for sending.
+The helper returns a `*ValidationError` if the file lacks a valid SOP Class UID or a recognised transfer syntax.
+
+`AddDedicatedContexts` copies the base contexts in order and keeps their identifiers without checking them.
 It appends contexts in input order and uses the lowest free odd identifier for each added context.
 
 A pair with a recognised non-encapsulated syntax adds no context. This includes uncompressed syntaxes and Deflated.
@@ -717,17 +724,23 @@ func (a *Association) Echo(ctx context.Context) (Status, error)
 
 ```go
 func (a *Association) Store(ctx context.Context, ds *dicom.DataSet, opts ...StoreOption) (Status, error)
+func (a *Association) StoreFile(ctx context.Context, file *dicom.File, opts ...StoreOption) (Status, error)
 
 type StoreOption func(*storeConfig)
 
 func WithStorePriority(p Priority) StoreOption
 func WithStoreTransferSyntax(ts dicom.TransferSyntax) StoreOption
+func WithStoreSentTransferSyntax(sent *dicom.TransferSyntax) StoreOption
 // For sub-operation stores (e.g. inside a C-MOVE/C-GET origin) the move originator can be propagated.
 func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption
 ```
 
-Use `WithStoreTransferSyntax` to supply the declared transfer syntax. For a DICOM file, use
-`file.Meta.TransferSyntaxUID`.
+Use `StoreFile` to send a complete Part 10 file on an established association.
+It passes the data set and the transfer syntax from File Meta Information to `Store`.
+The file's syntax takes precedence over `WithStoreTransferSyntax`.
+Missing File Meta Information or an empty Transfer Syntax UID produces a `*ValidationError`.
+
+For a data set, use `Store` with `WithStoreTransferSyntax` to supply the declared transfer syntax.
 If you omit the option or pass an empty syntax, the data set has no declared transfer syntax.
 
 `Store` considers accepted contexts for the data set's SOP Class UID in proposal order.
@@ -753,10 +766,7 @@ Use `WithStoreSentTransferSyntax` to learn the transfer syntax of the presentati
 
 ```go
 var sent dicom.TransferSyntax
-status, err := assoc.Store(ctx, file.DataSet,
-	dimse.WithStoreTransferSyntax(file.Meta.TransferSyntaxUID),
-	dimse.WithStoreSentTransferSyntax(&sent),
-)
+status, err := assoc.StoreFile(ctx, file, dimse.WithStoreSentTransferSyntax(&sent))
 ```
 
 Decompression needs a decoder for the declared transfer syntax. RLE Lossless is always available. The JPEG, JPEG-LS
@@ -1222,7 +1232,7 @@ fmt.Println("verification succeeded")
 You need a compressed DICOM file named `CT-compressed.dcm` in your working directory. Use a peer that accepts
 the file's SOP Class and transfer syntax. Set the address and called Application Entity (AE) title to match your peer.
 
-Build the pair from the data set's SOP Class UID (0008,0016) because `Store` uses it to select the context.
+`StorageSyntaxForFile` gives you the pair to propose before you connect. Then `StoreFile` sends the file.
 
 ```go
 package main
@@ -1242,16 +1252,12 @@ func main() {
 		log.Print(err)
 		return
 	}
-	sopClass, ok := file.DataSet.GetString(dicom.TagSOPClassUID)
-	if !ok || sopClass == "" {
-		log.Print("data set has no SOP Class UID (0008,0016)")
+	pair, err := dimse.StorageSyntaxForFile(file)
+	if err != nil {
+		log.Print(err)
 		return
 	}
-	syntax := file.Meta.TransferSyntaxUID
-	contexts, err := dimse.AddDedicatedContexts(dimse.StorageContexts(), dimse.StorageSyntax{
-		SOPClass:       dicom.SOPClassUID(sopClass),
-		TransferSyntax: syntax,
-	})
+	contexts, err := dimse.AddDedicatedContexts(dimse.StorageContexts(), pair)
 	if err != nil {
 		log.Print(err)
 		return
@@ -1275,7 +1281,7 @@ func main() {
 		}
 	}()
 
-	status, err := assoc.Store(ctx, file.DataSet, dimse.WithStoreTransferSyntax(syntax))
+	status, err := assoc.StoreFile(ctx, file)
 	if err != nil {
 		log.Print(err)
 		return

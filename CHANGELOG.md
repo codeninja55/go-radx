@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dimse.StorageSyntaxForFile` pairs the data set's SOP Class with the File Meta transfer syntax for negotiation. `Association.StoreFile` sends the Part 10 file through `Store` using that declared syntax. ([#196](https://github.com/codeninja55/go-radx/pull/196))
 - `radx scp` accepts compressed instances by default. Repeat `--transfer-syntax` to select encodings or use
   `--transfer-syntax none` to disable compressed reception. ([#195](https://github.com/codeninja55/go-radx/pull/195))
 - `radx get` accepts repeated `--transfer-syntax` flags to request compressed instances over C-GET.

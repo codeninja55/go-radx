@@ -133,6 +133,25 @@ type StorageSyntax struct {
 	TransferSyntax dicom.TransferSyntax
 }
 
+// StorageSyntaxForFile returns the pair to pass to AddDedicatedContexts before
+// opening an association. It reads the SOP Class UID from the data set (0008,0016),
+// as Store does, and the transfer syntax from File Meta Information (0002,0010).
+// A header read with dicom.WithStopAtPixelData is sufficient.
+func StorageSyntaxForFile(file *dicom.File) (StorageSyntax, error) {
+	if file == nil || file.DataSet == nil {
+		return StorageSyntax{}, &ValidationError{Detail: "storage requires a file with a data set"}
+	}
+	sop, _ := file.DataSet.GetString(tagSOPClassUID)
+	if !dicom.UID(sop).IsValid() {
+		return StorageSyntax{}, &ValidationError{Detail: "data set has no valid SOP Class UID (0008,0016)"}
+	}
+	ts := fileTransferSyntax(file)
+	if !ts.IsRecognised() {
+		return StorageSyntax{}, &ValidationError{Detail: "file meta has no recognised Transfer Syntax UID (0002,0010)"}
+	}
+	return StorageSyntax{SOPClass: dicom.SOPClassUID(sop), TransferSyntax: ts}, nil
+}
+
 // AddDedicatedContexts copies base and keeps its identifiers without checking them.
 // It appends one dedicated presentation context per distinct pair with an encapsulated
 // transfer syntax, in input order. Each added context proposes only that syntax.
