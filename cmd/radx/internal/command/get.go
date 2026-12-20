@@ -163,25 +163,33 @@ func getPresentationContexts(values []string) ([]dimse.PresentationContext, erro
 			required, maxContexts, (maxContexts-len(base))/len(storage))}
 	}
 
-	// PS3.5 10.2 requires SV1 wherever lossless JPEG is offered. Include it in
-	// the base Storage context unless it already has a dedicated context.
+	// PS3.5 10.2 requires SV1 for lossless JPEG. A peer selects only one
+	// syntax per context, so keep SV1 separate from native syntaxes when it fits.
 	if slices.Contains(syntaxes, dicom.JPEGLossless) && !slices.Contains(syntaxes, dicom.JPEGLosslessSV1) {
-		for i, pc := range base {
-			if slices.ContainsFunc(storage, func(s dimse.PresentationContext) bool {
-				return s.AbstractSyntax == pc.AbstractSyntax
-			}) {
-				base[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEGLosslessSV1)
-			}
+		if required+len(storage) <= maxContexts {
+			syntaxes = append(syntaxes, dicom.JPEGLosslessSV1)
+		} else {
+			offerSharedSV1(base, storage)
 		}
 	}
 
-	pairs := make([]dimse.StorageSyntax, 0, required-len(base))
+	pairs := make([]dimse.StorageSyntax, 0, len(syntaxes)*len(storage))
 	for _, ts := range syntaxes {
 		for _, pc := range storage {
 			pairs = append(pairs, dimse.StorageSyntax{SOPClass: pc.AbstractSyntax, TransferSyntax: ts})
 		}
 	}
 	return dimse.AddDedicatedContexts(base, pairs...)
+}
+
+func offerSharedSV1(base, storage []dimse.PresentationContext) {
+	for i, pc := range base {
+		if slices.ContainsFunc(storage, func(s dimse.PresentationContext) bool {
+			return s.AbstractSyntax == pc.AbstractSyntax
+		}) {
+			base[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEGLosslessSV1)
+		}
+	}
 }
 
 // storageSCPRoles proposes the Storage SCP role for every Storage SOP Class in the validated

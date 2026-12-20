@@ -152,6 +152,8 @@ func TestGetTransferSyntaxProposals(t *testing.T) {
 	}{
 		{"single UID", []string{string(dicom.JPEGLSLossless)}, []dicom.TransferSyntax{dicom.JPEGLSLossless}},
 		{"duplicate", []string{"JPEG2000Lossless", "JPEG2000Lossless"}, []dicom.TransferSyntax{dicom.JPEG2000Lossless}},
+		{"implicit lossless JPEG default", []string{"JPEGLossless", string(dicom.JPEGLossless)},
+			[]dicom.TransferSyntax{dicom.JPEGLossless, dicom.JPEGLosslessSV1}},
 		{"explicit lossless JPEG default", []string{"JPEGLossless", "JPEGLosslessSV1"},
 			[]dicom.TransferSyntax{dicom.JPEGLossless, dicom.JPEGLosslessSV1}},
 		{"at capacity with alias", []string{"JPEGLSLossless", "JPEG2000Lossless", string(dicom.JPEGLSLossless)},
@@ -172,7 +174,7 @@ func TestGetTransferSyntaxProposals(t *testing.T) {
 	}
 }
 
-func TestGetLosslessJPEGDefault(t *testing.T) {
+func TestGetLosslessJPEGDefaultAtCapacity(t *testing.T) {
 	peer := startGetServer(t, dimse.QueryRetrieveWithStorageContexts(), &gettingHandler{})
 	_, stderr, code := runRadx(t, "get", "--host", "127.0.0.1", "--port", strconv.Itoa(peer.port),
 		"--called-ae", "RADX-SCP", "--output-dir", t.TempDir(),
@@ -198,6 +200,7 @@ func TestGetInvalidTransferSyntaxBeforeDial(t *testing.T) {
 		want   string
 	}{
 		{"empty", []string{""}, "encapsulated"},
+		{"comma separated", []string{"JPEG2000Lossless,JPEGLSLossless"}, "encapsulated"},
 		{"unknown keyword", []string{"JPEG2000Lossless", "bogus"}, "bogus"},
 		{"malformed UID", []string{"1..2"}, "1..2"},
 		{"unknown UID", []string{"1.2.3.4"}, "1.2.3.4"},
@@ -245,11 +248,49 @@ func TestGetPreservesCompressedFiles(t *testing.T) {
 			supported[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEG2000Lossless, dicom.JPEGLSLossless)
 		}
 	}
+	checkGetFiles(t, supported, files, "JPEG2000Lossless", "JPEGLSLossless")
+}
+
+func TestGetLosslessJPEGAndNative(t *testing.T) {
+	_, sv1 := readStoreCLIFixture(t, "JPGLosslessP14SV1_1s_1f_8b.dcm", dicom.JPEGLosslessSV1)
+	native, err := dicom.ReadFile(writeUncompressedPixelDICOM(t, t.TempDir(), "1.2.3.4.5.3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both instances must compete for the same Storage SOP Class.
+	native.Meta.MediaStorageSOPClassUID = sv1.Meta.MediaStorageSOPClassUID
+	native.DataSet.SetString(dicom.TagSOPClassUID, string(sv1.Meta.MediaStorageSOPClassUID))
+	native.DataSet.SetString(dicom.TagModality, "US")
+
+	for _, tt := range []struct {
+		name      string
+		preferred []dicom.TransferSyntax
+	}{
+		{"SV1 first", []dicom.TransferSyntax{dicom.JPEGLosslessSV1, dicom.ExplicitVRLittleEndian}},
+		{"native first", []dicom.TransferSyntax{dicom.ExplicitVRLittleEndian, dicom.JPEGLosslessSV1}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			supported := dimse.QueryRetrieveWithStorageContexts()
+			for i, pc := range supported {
+				if pc.AbstractSyntax == sv1.Meta.MediaStorageSOPClassUID {
+					supported[i].TransferSyntaxes = append(tt.preferred, dicom.ImplicitVRLittleEndian)
+				}
+			}
+			checkGetFiles(t, supported, getFiles{native, sv1}, "JPEGLossless")
+		})
+	}
+}
+
+func checkGetFiles(t *testing.T, supported []dimse.PresentationContext, files getFiles, syntaxes ...string) {
+	t.Helper()
 	peer := startGetServer(t, supported, files)
 	outDir := t.TempDir()
-	stdout, stderr, code := runRadx(t, "get", "--host", "127.0.0.1", "--port", strconv.Itoa(peer.port),
-		"--called-ae", "RADX-SCP", "--format", "json", "--output-dir", outDir,
-		"--transfer-syntax", "JPEG2000Lossless", "--transfer-syntax", "JPEGLSLossless")
+	args := []string{"get", "--host", "127.0.0.1", "--port", strconv.Itoa(peer.port),
+		"--called-ae", "RADX-SCP", "--format", "json", "--output-dir", outDir}
+	for _, syntax := range syntaxes {
+		args = append(args, "--transfer-syntax", syntax)
+	}
+	stdout, stderr, code := runRadx(t, args...)
 	if code != exitcode.Success {
 		t.Fatalf("get exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -257,14 +298,15 @@ func TestGetPreservesCompressedFiles(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != "success" || result.Completed != 2 || result.Stored != 2 || result.Failed != 0 || result.Warning != 0 {
-		t.Fatalf("expected two successful retrievals, got %+v", result)
+	if result.Status != "success" || int(result.Completed) != len(files) || result.Stored != len(files) || result.Failed != 0 || result.Warning != 0 {
+		t.Fatalf("expected %d successful retrievals, got %+v", len(files), result)
 	}
 	for _, file := range files {
 		study, _ := file.DataSet.GetString(dicom.TagStudyInstanceUID)
 		series, _ := file.DataSet.GetString(dicom.TagSeriesInstanceUID)
 		instance, _ := file.DataSet.GetString(dicom.TagSOPInstanceUID)
-		got, err := dicom.ReadFile(filepath.Join(outDir, study, series, instance+".dcm"))
+		path := filepath.Join(outDir, study, series, instance+".dcm")
+		got, err := dicom.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +316,11 @@ func TestGetPreservesCompressedFiles(t *testing.T) {
 		if got.Meta.TransferSyntaxUID != file.Meta.TransferSyntaxUID {
 			t.Fatalf("saved syntax = %s, want %s", got.Meta.TransferSyntaxUID, file.Meta.TransferSyntaxUID)
 		}
-		if !bytes.Equal(getFragmentItems(t, got), getFragmentItems(t, file)) {
+		if !file.Meta.TransferSyntaxUID.IsEncapsulated() {
+			if !bytes.Equal(decodedPixels(t, path), transcodeFixturePixels()) {
+				t.Error("native pixel bytes changed")
+			}
+		} else if !bytes.Equal(getFragmentItems(t, got), getFragmentItems(t, file)) {
 			t.Errorf("%s fragment boundaries or pixel bytes changed", file.Meta.TransferSyntaxUID)
 		}
 	}
