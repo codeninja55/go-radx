@@ -12,6 +12,9 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- `dimse.StorageSyntaxForFile` pairs the data set's SOP Class with the File Meta transfer syntax for negotiation.
+  `Association.StoreFile` sends the Part 10 file through `Store` using that declared syntax.
+  ([#196](https://github.com/codeninja55/go-radx/pull/196))
 - `radx get` accepts repeated `--transfer-syntax` flags to request compressed instances over C-GET.
   ([#194](https://github.com/codeninja55/go-radx/pull/194))
 - DIMSE interop tests verify JPEG 2000 and JPEG-LS lossless C-STORE and C-GET round trips with Orthanc and dcm4chee, including byte-for-byte pixel fragment checks. ([#193](https://github.com/codeninja55/go-radx/pull/193))
