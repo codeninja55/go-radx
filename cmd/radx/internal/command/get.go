@@ -163,6 +163,18 @@ func getPresentationContexts(values []string) ([]dimse.PresentationContext, erro
 			required, maxContexts, (maxContexts-len(base))/len(storage))}
 	}
 
+	// PS3.5 10.2 requires SV1 wherever lossless JPEG is offered. Include it in
+	// the base Storage context unless it already has a dedicated context.
+	if slices.Contains(syntaxes, dicom.JPEGLossless) && !slices.Contains(syntaxes, dicom.JPEGLosslessSV1) {
+		for i, pc := range base {
+			if slices.ContainsFunc(storage, func(s dimse.PresentationContext) bool {
+				return s.AbstractSyntax == pc.AbstractSyntax
+			}) {
+				base[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEGLosslessSV1)
+			}
+		}
+	}
+
 	pairs := make([]dimse.StorageSyntax, 0, required-len(base))
 	for _, ts := range syntaxes {
 		for _, pc := range storage {

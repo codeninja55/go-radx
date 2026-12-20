@@ -115,7 +115,7 @@ func TestGetRetrievesToDir(t *testing.T) {
 	if got.Stored != 2 {
 		t.Errorf("stored = %d, want 2", got.Stored)
 	}
-	assertGetProposal(t, peer)
+	assertGetProposal(t, peer, dimse.QueryRetrieveWithStorageContexts())
 
 	// The two instances must be on disk in the Study/Series/SOP layout.
 	for _, uid := range []string{"1.2.3.4.300.10", "1.2.3.4.300.11"} {
@@ -126,9 +126,8 @@ func TestGetRetrievesToDir(t *testing.T) {
 	}
 }
 
-func assertGetProposal(t *testing.T, peer *associationRelay, syntaxes ...dicom.TransferSyntax) {
+func assertGetProposal(t *testing.T, peer *associationRelay, want []dimse.PresentationContext, syntaxes ...dicom.TransferSyntax) {
 	t.Helper()
-	want := dimse.QueryRetrieveWithStorageContexts()
 	classes := storageRolesFromContexts()
 	for _, syntax := range syntaxes {
 		for _, class := range classes {
@@ -153,6 +152,8 @@ func TestGetTransferSyntaxProposals(t *testing.T) {
 	}{
 		{"single UID", []string{string(dicom.JPEGLSLossless)}, []dicom.TransferSyntax{dicom.JPEGLSLossless}},
 		{"duplicate", []string{"JPEG2000Lossless", "JPEG2000Lossless"}, []dicom.TransferSyntax{dicom.JPEG2000Lossless}},
+		{"explicit lossless JPEG default", []string{"JPEGLossless", "JPEGLosslessSV1"},
+			[]dicom.TransferSyntax{dicom.JPEGLossless, dicom.JPEGLosslessSV1}},
 		{"at capacity with alias", []string{"JPEGLSLossless", "JPEG2000Lossless", string(dicom.JPEGLSLossless)},
 			[]dicom.TransferSyntax{dicom.JPEGLSLossless, dicom.JPEG2000Lossless}},
 	} {
@@ -166,9 +167,27 @@ func TestGetTransferSyntaxProposals(t *testing.T) {
 			if _, stderr, code := runRadx(t, args...); code != exitcode.Success {
 				t.Fatalf("get exit = %d, stderr = %q", code, stderr)
 			}
-			assertGetProposal(t, peer, tt.want...)
+			assertGetProposal(t, peer, dimse.QueryRetrieveWithStorageContexts(), tt.want...)
 		})
 	}
+}
+
+func TestGetLosslessJPEGDefault(t *testing.T) {
+	peer := startGetServer(t, dimse.QueryRetrieveWithStorageContexts(), &gettingHandler{})
+	_, stderr, code := runRadx(t, "get", "--host", "127.0.0.1", "--port", strconv.Itoa(peer.port),
+		"--called-ae", "RADX-SCP", "--output-dir", t.TempDir(),
+		"--transfer-syntax", "JPEGLossless", "--transfer-syntax", "JPEGLSLossless")
+	if code != exitcode.Success {
+		t.Fatalf("get exit = %d, stderr = %q", code, stderr)
+	}
+	want := dimse.QueryRetrieveWithStorageContexts()
+	classes := storageRolesFromContexts()
+	for i, pc := range want {
+		if slices.Contains(classes, pc.AbstractSyntax) {
+			want[i].TransferSyntaxes = append(pc.TransferSyntaxes, dicom.JPEGLosslessSV1)
+		}
+	}
+	assertGetProposal(t, peer, want, dicom.JPEGLossless, dicom.JPEGLSLossless)
 }
 
 func TestGetInvalidTransferSyntaxBeforeDial(t *testing.T) {
