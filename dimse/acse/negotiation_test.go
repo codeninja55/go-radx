@@ -3,6 +3,8 @@ package acse
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -76,6 +78,46 @@ func negotiateRaw(ctx context.Context, conn *dul.Conn, rq *pdu.AssociateRQ) (pdu
 	}
 	resp, _, err := dul.DriveInbound(ctx, conn, m)
 	return resp, m, err
+}
+
+func TestHandshakePreservesMixedPresentationContexts(t *testing.T) {
+	req := echoRequest()
+	req.MaxPDULength = 0
+	req.Contexts = []pdu.PresentationContextRQ{
+		{ID: 5, AbstractSyntax: verificationUID, TransferSyntaxes: []string{implicitVRLE, explicitVRLE}},
+		{ID: 1, AbstractSyntax: ctImageUID, TransferSyntaxes: []string{explicitVRLE}},
+		{ID: 9, AbstractSyntax: verificationUID, TransferSyntaxes: []string{deflatedVRLE}},
+		{ID: 3, AbstractSyntax: verificationUID, TransferSyntaxes: []string{implicitVRLE}},
+	}
+	params := acceptParams()
+	requestor, acceptor := negotiateHandshake(t, req, params)
+	if got := acceptor.RequestedContexts(); !reflect.DeepEqual(got, req.Contexts) {
+		t.Errorf("received proposals = %+v, want %+v", got, req.Contexts)
+	}
+	if requestor.PeerMaxPDULength() != params.MaxPDULength || acceptor.PeerMaxPDULength() != req.MaxPDULength {
+		t.Errorf("peer maxima = %d, %d, want %d, %d", requestor.PeerMaxPDULength(), acceptor.PeerMaxPDULength(), params.MaxPDULength, req.MaxPDULength)
+	}
+	got := requestor.AcceptedContexts()
+	if !slices.Equal(got, acceptor.AcceptedContexts()) {
+		t.Fatalf("context decisions differ: requestor %+v, acceptor %+v", got, acceptor.AcceptedContexts())
+	}
+	want := []pdu.PresentationContextAC{
+		{ID: 5, Result: pdu.PresentationContextAcceptance, TransferSyntax: explicitVRLE},
+		{ID: 1, Result: pdu.PresentationContextAbstractSyntaxNotSupported},
+		{ID: 9, Result: pdu.PresentationContextTransferSyntaxesNotSupported},
+		{ID: 3, Result: pdu.PresentationContextAcceptance, TransferSyntax: implicitVRLE},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("received %d decisions, want %d", len(got), len(want))
+	}
+	for i, decision := range want {
+		if got[i].ID != decision.ID || got[i].Result != decision.Result {
+			t.Errorf("decision %d = %+v, want ID %d result %d", i, got[i], decision.ID, decision.Result)
+		}
+		if decision.Result == pdu.PresentationContextAcceptance && got[i].TransferSyntax != decision.TransferSyntax {
+			t.Errorf("context %d syntax = %q, want %q", decision.ID, got[i].TransferSyntax, decision.TransferSyntax)
+		}
+	}
 }
 
 // TestAcceptEchoesAsyncOpsWindow verifies the acceptor echoes a synchronous (1,1) async-ops window

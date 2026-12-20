@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -39,6 +41,58 @@ func TestConnWriteReadPDURoundTrip(t *testing.T) {
 	}
 	if got.Type() != pdu.PDUTypeAssociateRQ {
 		t.Errorf("read PDU type = %v, want A-ASSOCIATE-RQ", got.Type())
+	}
+}
+
+func TestDriveInboundDataThenRelease(t *testing.T) {
+	data := &pdu.DataTF{Items: []pdu.PresentationDataValue{
+		{PresentationContextID: 3, MessageControlHeader: pdu.MakeControlHeader(true, true), Data: []byte{1, 2}},
+		{PresentationContextID: 3, MessageControlHeader: pdu.MakeControlHeader(false, true), Data: []byte{3, 4}},
+	}}
+	var wire bytes.Buffer
+	if err := pdu.WritePDU(&wire, data); err != nil {
+		t.Fatal(err)
+	}
+	if err := pdu.WritePDU(&wire, &pdu.ReleaseRQ{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		chunk int
+	}{
+		{"single write", wire.Len()},
+		{"split headers and bodies", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			t.Cleanup(func() { client.Close(); server.Close() })
+			conn := NewConn(server, 0)
+			machine := NewStateMachine()
+			machine.forceState(Sta6)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				for chunk := range slices.Chunk(wire.Bytes(), tc.chunk) {
+					if _, err := client.Write(chunk); err != nil {
+						done <- err
+						return
+					}
+				}
+				done <- nil
+			}()
+			got, action, err := DriveInbound(ctx, conn, machine)
+			if err != nil || action != DT2 || machine.CurrentState() != Sta6 || !reflect.DeepEqual(got, data) {
+				t.Fatalf("data: got %+v, %v, %v, state %v", got, action, err, machine.CurrentState())
+			}
+			got, action, err = DriveInbound(ctx, conn, machine)
+			if _, ok := got.(*pdu.ReleaseRQ); !ok || err != nil || action != AR2 || machine.CurrentState() != Sta8 {
+				t.Fatalf("release: got %T, %v, %v, state %v", got, action, err, machine.CurrentState())
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
