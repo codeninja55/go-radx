@@ -431,11 +431,11 @@ syntax or a combination of `none` and another value causes exit code `2` before 
 
 Two safe defaults are non-negotiable. The SCP **binds to loopback** (`127.0.0.1`) by default; a non-loopback bind
 (`--bind 0.0.0.0`) is an explicit, logged opt-in (the prototype always bound all interfaces, RADX-017; PRD §9.1).
-Output paths are derived from received UIDs only after validating each UID against DICOM UID syntax and rejecting path
-separators, and objects are written with exclusive-create semantics under a documented duplicate-instance policy, so a
-malformed sender-controlled identifier cannot escape the output directory or silently overwrite a stored instance
-(RADX-016). The SCP shuts down gracefully on `SIGINT`/`SIGTERM`, draining in-flight associations; an interrupted
-shutdown is reported, not masked.
+The SCP validates each UID and rejects path separators before it derives the output path (RADX-016).
+It uses a hard link to publish each complete file, so the output filesystem must support hard links.
+If the Study, Series and SOP Instance UIDs match an existing file, the SCP keeps the original.
+It returns `0x0111` (Duplicate SOP Instance) even if the sender uses a different transfer syntax.
+On `SIGINT` or `SIGTERM`, the SCP drains active associations and reports any interruption during shutdown.
 
 ### dump — inspect file contents
 
