@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- DIMSE interop tests verify JPEG 2000 and JPEG-LS lossless C-STORE and C-GET round trips with Orthanc and dcm4chee, including byte-for-byte pixel fragment checks. ([#193](https://github.com/codeninja55/go-radx/pull/193))
 - `convert.DiagnosticReportToMDMR4` and `convert.DiagnosticReportToMDMR5` build HL7 v2 MDM^T02 messages from inline report attachments. ([#192](https://github.com/codeninja55/go-radx/pull/192))
 - `convert.DiagnosticReportToORUR4` and `convert.DiagnosticReportToORUR5` build HL7 v2 ORU^R01 messages from FHIR reports and related resources. ([#190](https://github.com/codeninja55/go-radx/pull/190))
 - `radx --version` lists registered pixel codecs and shows decode and encode support by transfer syntax. ([#189])

@@ -87,18 +87,15 @@ func seedStudyForGet(ctx context.Context, t *testing.T, orth *orthanc.Container,
 	return studyUID, sopUID
 }
 
-// requireStorageSCPRoleGranted fails the test unless the acceptor (Orthanc) granted the requestor the
-// Storage SCP role for the C-GET sub-operation SOP Class; without it the same-association C-GET cannot
-// deliver instances. The fixture is MR Image Storage.
-func requireStorageSCPRoleGranted(t *testing.T, assoc *dimse.Association) {
+// A same-association C-GET needs the Storage SCP role for the retrieved SOP Class.
+func requireStorageSCPRoleGranted(t *testing.T, assoc *dimse.Association, sopClass dicom.SOPClassUID) {
 	t.Helper()
-	const mrImageStorage = dicom.SOPClassUID("1.2.840.10008.5.1.4.1.1.4")
 	for _, r := range assoc.NegotiatedRoles() {
-		if r.SOPClassUID == mrImageStorage && r.SCPRole {
+		if r.SOPClassUID == sopClass && r.SCPRole {
 			return
 		}
 	}
-	t.Fatalf("acceptor did not grant the Storage SCP role for %s; same-association C-GET cannot proceed", mrImageStorage)
+	t.Fatalf("acceptor did not grant the Storage SCP role for %s; same-association C-GET cannot proceed", sopClass)
 }
 
 // TestInteropOrthancCGet is the M3 C-GET interop gate against Orthanc, exercising go-radx as the C-GET
@@ -136,7 +133,7 @@ func TestInteropOrthancCGet(t *testing.T) {
 		t.Fatalf("associate for C-GET: %v", err)
 	}
 	defer func() { _ = getAssoc.Release(ctx) }()
-	requireStorageSCPRoleGranted(t, getAssoc)
+	requireStorageSCPRoleGranted(t, getAssoc, mrImageStorage)
 
 	sink := newCGetSink("")
 	query := dicom.NewDataSet()
@@ -200,7 +197,7 @@ func TestInteropOrthancCGetPartialFailure(t *testing.T) {
 		t.Fatalf("associate for C-GET: %v", err)
 	}
 	defer func() { _ = getAssoc.Release(ctx) }()
-	requireStorageSCPRoleGranted(t, getAssoc)
+	requireStorageSCPRoleGranted(t, getAssoc, mrImageStorage)
 
 	// The sink rejects the only instance the study contains, forcing a failed sub-operation.
 	sink := newCGetSink(sopInstanceUID)
