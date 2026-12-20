@@ -73,8 +73,11 @@ func testCompressedStoreGet(ctx context.Context, t *testing.T, addr, title strin
 			query.SetString(dicom.TagSeriesInstanceUID, fixtureUID(t, ds, dicom.TagSeriesInstanceUID))
 			query.SetString(dicom.TagSOPInstanceUID, instance)
 
-			contexts, err := dimse.AddDedicatedContexts(dimse.QueryRetrieveContexts(),
-				dimse.StorageSyntax{SOPClass: sopClass, TransferSyntax: tt.syntax})
+			pair, err := dimse.StorageSyntaxForFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			contexts, err := dimse.AddDedicatedContexts(dimse.QueryRetrieveContexts(), pair)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +90,7 @@ func testCompressedStoreGet(ctx context.Context, t *testing.T, addr, title strin
 			requireStorageSCPRoleGranted(t, assoc, sopClass)
 
 			var sent dicom.TransferSyntax
-			status, err := assoc.Store(ctx, ds, dimse.WithStoreTransferSyntax(tt.syntax), dimse.WithStoreSentTransferSyntax(&sent))
+			status, err := assoc.StoreFile(ctx, file, dimse.WithStoreSentTransferSyntax(&sent))
 			if err != nil || !status.IsSuccess() {
 				t.Fatalf("C-STORE status=%s err=%v, want success", status, err)
 			}

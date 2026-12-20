@@ -76,6 +76,19 @@ func WithMoveOriginator(aet AETitle, msgID uint16) StoreOption {
 	}
 }
 
+// StoreFile sends a Part 10 file through Store. The Transfer Syntax UID from
+// File Meta Information takes precedence over any WithStoreTransferSyntax option.
+// Store selects the presentation context and handles lossless fallback without
+// changing the file. Use StorageSyntaxForFile before opening the association
+// to propose the file's compressed transfer syntax.
+func (a *Association) StoreFile(ctx context.Context, file *dicom.File, opts ...StoreOption) (Status, error) {
+	if file == nil || fileTransferSyntax(file) == "" {
+		return Status{}, &ValidationError{Detail: "StoreFile requires a file with a Transfer Syntax UID (0002,0010)"}
+	}
+	opts = append(slices.Clip(opts), WithStoreTransferSyntax(file.Meta.TransferSyntaxUID))
+	return a.Store(ctx, file.DataSet, opts...)
+}
+
 // Store transmits one data set via C-STORE (PS3.4 B.2). WithStoreTransferSyntax declares its
 // transfer syntax. Encapsulated pixel data goes unchanged in an accepted context for the SOP Class
 // with that exact syntax. Without such a context, Store decompresses lossless pixel data and sends
