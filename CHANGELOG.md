@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- The R4 and R5 converters return one DiagnosticReport per ORU result group or one ServiceRequest per ORM order and request pair. Callers can inspect each group's conversion report and error in message order. ([#198](https://github.com/codeninja55/go-radx/pull/198))
 - `dimse.StorageSyntaxForFile` pairs the data set's SOP Class with the File Meta transfer syntax for negotiation. `Association.StoreFile` sends the Part 10 file through `Store` using that declared syntax. ([#196](https://github.com/codeninja55/go-radx/pull/196))
 - `radx scp` accepts compressed instances by default. Repeat `--transfer-syntax` to select encodings or use
   `--transfer-syntax none` to disable compressed reception. ([#195](https://github.com/codeninja55/go-radx/pull/195))
@@ -95,6 +96,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Fixed
 
+- The DICOM writer preserves a trailing space on an unchanged File Meta UID after a data set edit. Edited UIDs use standard padding. ([#198](https://github.com/codeninja55/go-radx/pull/198))
 - The DICOM reader preserves compressed pixel fragments in icon images inside sequences.
   `radx transcode` rejects syntax changes that would label those fragments with the wrong codec.
   ([#195](https://github.com/codeninja55/go-radx/pull/195))
