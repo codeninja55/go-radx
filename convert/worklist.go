@@ -1,6 +1,7 @@
 package convert
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,6 +17,12 @@ import (
 // confirmed local start time, including its UTC offset. An empty AccessionNumber
 // uses the ServiceRequest ACSN identifier when available.
 type WorklistStep struct {
+	PerformingPhysicianName  dicom.PersonName
+	StationName              string
+	Location                 string
+	Status                   string
+	ContrastAgent            string
+	PreMedication            string
 	AccessionNumber          string
 	StudyInstanceUID         dicom.UID
 	RequestedProcedureID     string
@@ -72,15 +79,42 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 	order := worklistOrder{
 		patientID: pid.PatientID.ID,
 		issuer:    assigningAuthoritySystem(pid.PatientID.AssigningAuthority),
-		name: dicom.PersonName{Alphabetic: dicom.NameComponents{
+		WorklistPatient: WorklistPatient{Name: dicom.PersonName{Alphabetic: dicom.NameComponents{
 			FamilyName: name.Family, GivenName: name.Given, MiddleName: name.Middle, Prefix: name.Prefix, Suffix: name.Suffix,
-		}},
+		}}},
 		ids:       orderIDs(msg),
 		procedure: request.UniversalServiceID,
 	}
-	pn := &order.name.Alphabetic
+	if date, precision, ok := pid.BirthDate.Time(); ok {
+		if precision >= hl7v2.PrecisionDay {
+			order.BirthDate = date.Format("20060102")
+		}
+		if precision != hl7v2.PrecisionDay {
+			report.dropped("PID-7", "PatientBirthDate requires day precision")
+		}
+	}
+	switch pid.Sex {
+	case "M", "F", "O":
+		order.Sex = pid.Sex
+	case "A", "N":
+		order.Sex = "O"
+	case "U", "":
+	default:
+		report.dropped("PID-8", "unmapped administrative sex")
+	}
+	visit, _ := msg.PV1()
+	order.location, order.admission = visit.AssignedLocation, visit.VisitNumber.ID
+	order.referring = worklistXCN(msg, "PV1-8")
+	order.requesting = worklistXCN(msg, "ORC-12")
+	if order.requesting.String() == "" {
+		order.requesting = worklistXCN(msg, "OBR-16")
+	}
+	priority, _ := orderPriority(msg, report)
+	order.priority = worklistPriority(string(priority))
+	order.reason = cmp.Or(getField(msg, "OBR-31-1-2"), getField(msg, "OBR-31-1-1"))
+	pn := &order.Name.Alphabetic
 	for _, field := range []*string{&order.patientID, &order.issuer, &pn.FamilyName, &pn.GivenName, &pn.MiddleName,
-		&pn.Prefix, &pn.Suffix, &order.procedure.Code, &order.procedure.Text, &order.procedure.CodingSystem} {
+		&pn.Prefix, &pn.Suffix, &order.admission, &order.location, &order.procedure.Code, &order.procedure.Text, &order.procedure.CodingSystem} {
 		decoded, ok := msg.UnescapeText(*field)
 		if !ok {
 			return nil, malformed("worklist text encoding")
@@ -103,12 +137,33 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 	return order.item(step, cfg, report)
 }
 
+func worklistXCN(msg *hl7v2.Message, field string) dicom.PersonName {
+	return dicom.PersonName{Alphabetic: dicom.NameComponents{
+		FamilyName: getField(msg, field+"-1-2-1"), GivenName: getField(msg, field+"-1-3"),
+		MiddleName: getField(msg, field+"-1-4"), Suffix: getField(msg, field+"-1-5"), Prefix: getField(msg, field+"-1-6"),
+	}}
+}
+
+func worklistPriority(value string) string {
+	switch value {
+	case "stat":
+		return "STAT"
+	case "urgent", "asap":
+		return "HIGH"
+	case "routine":
+		return "ROUTINE"
+	}
+	return ""
+}
+
 type worklistOrder struct {
 	patientID string
 	issuer    string
-	name      dicom.PersonName
-	ids       []orderID
-	procedure hl7v2.CWE
+	WorklistPatient
+	referring, requesting                 dicom.PersonName
+	admission, location, priority, reason string
+	ids                                   []orderID
+	procedure                             hl7v2.CWE
 }
 
 func (order worklistOrder) item(step WorklistStep, cfg config, report *Report) (*dicom.DataSet, error) {
@@ -118,11 +173,29 @@ func (order worklistOrder) item(step WorklistStep, cfg config, report *Report) (
 		return nil, fmt.Errorf("%w: worklist requires patient and order identifiers", ErrMissingIdentifier)
 	}
 	ds.SetString(dicom.TagPatientID, order.patientID)
-	name := order.name.String()
-	if parsed, err := dicom.ParsePersonName(name); err != nil || parsed != order.name {
+	if order.Name.String() == "" {
 		return nil, malformed("PatientName")
 	}
-	ds.SetString(dicom.TagPatientName, name)
+	if order.Sex != "" && order.Sex != "M" && order.Sex != "F" && order.Sex != "O" {
+		return nil, malformed("PatientSex")
+	}
+	if err := setWorklistName(ds, dicom.TagPatientName, order.Name); err != nil {
+		return nil, err
+	}
+	if err := setWorklistName(ds, dicom.TagReferringPhysicianName, order.referring); err != nil {
+		return nil, err
+	}
+	if err := setWorklistName(ds, dicom.TagRequestingPhysician, order.requesting); err != nil {
+		return nil, err
+	}
+	ds.SetString(dicom.TagPatientBirthDate, order.BirthDate)
+	ds.SetString(dicom.TagPatientSex, order.Sex)
+	ds.SetString(dicom.TagAdmissionID, order.admission)
+	ds.SetString(dicom.TagCurrentPatientLocation, order.location)
+	ds.SetString(dicom.TagRequestedProcedurePriority, order.priority)
+	if order.reason != "" {
+		ds.SetString(dicom.TagReasonForTheRequestedProcedure, order.reason)
+	}
 	if order.issuer != "" {
 		ds.SetString(dicom.TagIssuerOfPatientID, order.issuer)
 	}
@@ -184,6 +257,15 @@ func writeWorklistCode(ds *dicom.DataSet, procedure hl7v2.CWE, report *Report) {
 	ds.Set(dicom.Element{Tag: dicom.TagRequestedProcedureCodeSequence, VR: dicom.VRSQ, Value: dicom.NewSequenceValue(dicom.NewSequence(code))})
 }
 
+func setWorklistName(ds *dicom.DataSet, tag dicom.Tag, name dicom.PersonName) error {
+	value := name.String()
+	if parsed, err := dicom.ParsePersonName(value); err != nil || parsed != name {
+		return malformed(tag.String())
+	}
+	ds.SetString(tag, value)
+	return nil
+}
+
 func writeWorklistStep(ds *dicom.DataSet, step WorklistStep, description string) error {
 	if step.RequestedProcedureID == "" || step.ScheduledProcedureStepID == "" || step.StudyInstanceUID == "" {
 		return fmt.Errorf("%w: missing procedure, step or study identifier", ErrMissingIdentifier)
@@ -205,6 +287,20 @@ func writeWorklistStep(ds *dicom.DataSet, step WorklistStep, description string)
 	ds.SetString(dicom.TagRequestedProcedureID, step.RequestedProcedureID)
 	ds.SetString(dicom.TagTimezoneOffsetFromUTC, step.Start.Format("-0700"))
 	sps := dicom.NewDataSet()
+	if err := setWorklistName(sps, dicom.TagScheduledPerformingPhysicianName, step.PerformingPhysicianName); err != nil {
+		return err
+	}
+	sps.SetString(dicom.TagScheduledStationName, step.StationName)
+	sps.SetString(dicom.TagScheduledProcedureStepLocation, step.Location)
+	if step.Status != "" {
+		sps.SetString(dicom.TagScheduledProcedureStepStatus, step.Status)
+	}
+	if step.ContrastAgent != "" {
+		sps.SetString(dicom.TagRequestedContrastAgent, step.ContrastAgent)
+	}
+	if step.PreMedication != "" {
+		sps.SetString(dicom.TagPreMedication, step.PreMedication)
+	}
 	sps.SetString(dicom.TagScheduledProcedureStepID, step.ScheduledProcedureStepID)
 	sps.SetString(dicom.TagScheduledProcedureStepDescription, description)
 	sps.SetString(dicom.TagScheduledStationAETitle, step.StationAETitle)
@@ -229,11 +325,27 @@ func validateWorklistText(ds *dicom.DataSet) error {
 			continue
 		}
 		value, _ := ds.GetString(e.Tag)
-		if e.Tag == dicom.TagAccessionNumber && value == "" {
-			continue
+		if value == "" {
+			switch e.Tag {
+			case dicom.TagAccessionNumber, dicom.TagPatientBirthDate, dicom.TagPatientSex, dicom.TagAdmissionID,
+				dicom.TagCurrentPatientLocation, dicom.TagRequestedProcedurePriority, dicom.TagReferringPhysicianName,
+				dicom.TagRequestingPhysician, dicom.TagScheduledPerformingPhysicianName, dicom.TagScheduledStationName, dicom.TagScheduledProcedureStepLocation:
+				continue
+			}
 		}
 		limit := 64
 		switch e.VR {
+		case dicom.VRDA:
+			if _, err := dicom.ParseDA(value); err != nil {
+				return malformed(e.Tag.String())
+			}
+		case dicom.VRPN:
+			for group := range strings.SplitSeq(value, "=") {
+				if utf8.RuneCountInString(group) > 64 {
+					return malformed(e.Tag.String())
+				}
+			}
+			limit = 3*64 + 2 // Three component groups and two separators.
 		case dicom.VRSH, dicom.VRAE, dicom.VRCS:
 			limit = 16
 		}

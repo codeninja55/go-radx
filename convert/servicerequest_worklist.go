@@ -1,9 +1,11 @@
 package convert
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/codeninja55/go-radx/dicom"
 	"github.com/codeninja55/go-radx/fhir/r4"
@@ -12,25 +14,25 @@ import (
 )
 
 // ServiceRequestToWorklistR4 maps an active R4 order to a DICOM Modality
-// Worklist item. Supply the resolved patient name and confirmed schedule.
-func ServiceRequestToWorklistR4(request *r4.ServiceRequest, name dicom.PersonName, step WorklistStep, opts ...Option) (*dicom.DataSet, *Report, error) {
+// Worklist item. Supply the resolved patient demographics and confirmed schedule.
+func ServiceRequestToWorklistR4(request *r4.ServiceRequest, demographics WorklistPatient, step WorklistStep, opts ...Option) (*dicom.DataSet, *Report, error) {
 	if request == nil {
 		return nil, nil, malformed("ServiceRequest")
 	}
-	return serviceRequestToWorklist(request, name, step, newConfig(opts...))
+	return serviceRequestToWorklist(request, demographics, step, newConfig(opts...))
 }
 
 // ServiceRequestToWorklistR5 is the R5 counterpart of ServiceRequestToWorklistR4.
-func ServiceRequestToWorklistR5(request *r5.ServiceRequest, name dicom.PersonName, step WorklistStep, opts ...Option) (*dicom.DataSet, *Report, error) {
+func ServiceRequestToWorklistR5(request *r5.ServiceRequest, demographics WorklistPatient, step WorklistStep, opts ...Option) (*dicom.DataSet, *Report, error) {
 	if request == nil {
 		return nil, nil, malformed("ServiceRequest")
 	}
-	return serviceRequestToWorklist(request, name, step, newConfig(opts...))
+	return serviceRequestToWorklist(request, demographics, step, newConfig(opts...))
 }
 
 const noWorklistMapping = "no DICOM worklist mapping for this value"
 
-func serviceRequestToWorklist(request any, name dicom.PersonName, step WorklistStep, cfg config) (*dicom.DataSet, *Report, error) {
+func serviceRequestToWorklist(request any, demographics WorklistPatient, step WorklistStep, cfg config) (*dicom.DataSet, *Report, error) {
 	report := &Report{}
 	src := newORUSource(request, "ServiceRequest", report)
 	if src.fields == nil {
@@ -41,11 +43,11 @@ func serviceRequestToWorklist(request any, name dicom.PersonName, step WorklistS
 	}
 	src.remove("doNotPerform")
 	subject := src.object("subject")
-	if !worklistPatient(subject.take("type"), subject.text("reference")) {
+	if !worklistReference(subject.take("type"), subject.text("reference"), patientReferenceType) {
 		return nil, report, fmt.Errorf("%w: worklist requires a patient subject", ErrUnsupportedSource)
 	}
 	patient := subject.object("identifier")
-	order := worklistOrder{patientID: patient.take("value"), issuer: patient.take("system"), name: name}
+	order := worklistOrder{patientID: patient.take("value"), issuer: patient.take("system"), WorklistPatient: demographics}
 	patient.reportUnmapped(noWorklistMapping)
 	subject.reportUnmapped(noWorklistMapping)
 	for _, id := range src.items("identifier") {
@@ -58,27 +60,49 @@ func serviceRequestToWorklist(request any, name dicom.PersonName, step WorklistS
 		}
 	}
 	code := src.object("code")
-	if _, r5Request := request.(*r5.ServiceRequest); r5Request {
+	_, r5Request := request.(*r5.ServiceRequest)
+	if r5Request {
 		concept := code.object("concept")
 		code.reportUnmapped(noWorklistMapping)
 		code = concept
 	}
 	order.procedure = worklistProcedure(code)
+	order.priority = src.translate("priority", worklistPriority)
+	encounter := src.object("encounter")
+	if worklistReference(encounter.text("type"), encounter.text("reference"), encounterReferenceType) {
+		encounter.remove("type")
+		visit := encounter.object("identifier")
+		order.admission = visit.take("value")
+		visit.reportUnmapped(noWorklistMapping)
+	}
+	encounter.reportUnmapped(noWorklistMapping)
+	requester := src.object("requester")
+	if worklistReference(requester.text("type"), requester.text("reference"), requesterReferenceType) {
+		requester.remove("type")
+		display := requester.take("display")
+		parsed, err := dicom.ParsePersonName(display)
+		if err != nil || parsed.String() != display {
+			return nil, report, malformed("ServiceRequest.requester.display")
+		}
+		order.requesting = parsed
+	}
+	requester.reportUnmapped(noWorklistMapping)
+	order.reason = worklistReason(src, r5Request)
 	src.reportUnmapped(noWorklistMapping)
 	ds, err := order.item(step, cfg, report)
 	return ds, report, err
 }
 
-func worklistPatient(kind, reference string) bool {
-	if kind != "" && kind != patientReferenceType {
+func worklistReference(kind, reference, expected string) bool {
+	if kind != "" && kind != expected {
 		return false
 	}
-	// A literal FHIR reference can identify a non-patient even when type is absent.
+	// A literal FHIR reference can identify a different resource type even when type is absent.
 	resource, _, _ := strings.Cut(reference, "/_history/")
 	if !strings.Contains(resource, "/") {
-		return reference == "" || kind == patientReferenceType
+		return reference == "" || kind == expected
 	}
-	return path.Base(path.Dir(resource)) == patientReferenceType
+	return path.Base(path.Dir(resource)) == expected
 }
 
 func worklistIdentifier(id oruSource) (orderID, error) {
@@ -123,4 +147,117 @@ func worklistProcedure(concept oruSource) hl7v2.CWE {
 	}
 	concept.reportUnmapped(noWorklistMapping)
 	return procedure
+}
+
+func worklistReason(src oruSource, r5Request bool) string {
+	key := "reasonCode"
+	if r5Request {
+		key = "reason"
+	}
+	var reason string
+	for _, entry := range src.items(key) {
+		concept := entry
+		if r5Request {
+			concept = entry.object("concept")
+			entry.reportUnmapped(noWorklistMapping)
+		}
+		if reason == "" {
+			reason = concept.take("text")
+			for _, coding := range concept.items("coding") {
+				if reason == "" {
+					reason = cmp.Or(coding.text("display"), coding.text("code"))
+				}
+				if coding.text("display") == reason {
+					coding.remove("display")
+				}
+				if coding.text("code") == reason {
+					coding.remove("code")
+				}
+				coding.reportUnmapped(noWorklistMapping)
+			}
+		}
+		concept.reportUnmapped(noWorklistMapping)
+	}
+	return reason
+}
+
+// WorklistPatient supplies resolved demographics. BirthDate is YYYYMMDD and Sex
+// is M, F or O. Leave either empty when unknown.
+type WorklistPatient struct {
+	Name      dicom.PersonName
+	BirthDate string
+	Sex       string
+}
+
+// WorklistPatientFromR4 extracts the first name and demographics from a resolved Patient.
+func WorklistPatientFromR4(patient *r4.Patient, opts ...Option) (WorklistPatient, *Report, error) {
+	if patient == nil || len(patient.Name) == 0 {
+		return WorklistPatient{}, nil, malformed("Patient.name")
+	}
+	n := patient.Name[0]
+	return worklistDemographics(n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
+}
+
+// WorklistPatientFromR5 is the R5 counterpart of WorklistPatientFromR4.
+func WorklistPatientFromR5(patient *r5.Patient, opts ...Option) (WorklistPatient, *Report, error) {
+	if patient == nil || len(patient.Name) == 0 {
+		return WorklistPatient{}, nil, malformed("Patient.name")
+	}
+	n := patient.Name[0]
+	return worklistDemographics(n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
+}
+
+func worklistDemographics[G ~string](family, text *string, given, prefix, suffix []string, date *string, gender *G, cfg config) (WorklistPatient, *Report, error) {
+	report := &Report{}
+	var patient WorklistPatient
+	n := &patient.Name.Alphabetic
+	if family != nil {
+		n.FamilyName = *family
+	}
+	if len(given) > 0 {
+		n.GivenName = given[0]
+		n.MiddleName = strings.Join(given[1:], " ")
+	}
+	n.Prefix, n.Suffix = strings.Join(prefix, " "), strings.Join(suffix, " ")
+	if patient.Name.String() == "" && text != nil {
+		n.FamilyName = *text
+	}
+	if patient.Name.String() == "" {
+		return WorklistPatient{}, report, malformed("Patient.name")
+	}
+	if date != nil {
+		layout := "2006-01-02"
+		switch len(*date) {
+		case 4:
+			layout = "2006"
+		case 7:
+			layout = "2006-01"
+		}
+		parsed, err := time.Parse(layout, *date)
+		if err != nil || parsed.Year() == 0 {
+			return WorklistPatient{}, report, malformed("Patient.birthDate")
+		}
+		if len(*date) == 10 {
+			patient.BirthDate = parsed.Format("20060102")
+		} else {
+			report.dropped("Patient.birthDate", "PatientBirthDate requires day precision")
+		}
+	}
+	if gender != nil {
+		switch string(*gender) {
+		case "male":
+			patient.Sex = "M"
+		case "female":
+			patient.Sex = "F"
+		case "other":
+			patient.Sex = "O"
+		case "unknown", "":
+		default:
+			report.dropped("Patient.gender", noWorklistMapping)
+		}
+	}
+	if _, err := cfg.finalize(report); err != nil {
+		return WorklistPatient{}, report, err
+	}
+	return patient, report, nil
 }
