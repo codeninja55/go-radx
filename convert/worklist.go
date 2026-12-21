@@ -112,9 +112,12 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 	priority, _ := orderPriority(msg, report)
 	order.priority = worklistPriority(string(priority))
 	order.reason = cmp.Or(getField(msg, "OBR-31-1-2"), getField(msg, "OBR-31-1-1"))
-	pn := &order.Name.Alphabetic
-	for _, field := range []*string{&order.patientID, &order.issuer, &pn.FamilyName, &pn.GivenName, &pn.MiddleName,
-		&pn.Prefix, &pn.Suffix, &order.admission, &order.location, &order.procedure.Code, &order.procedure.Text, &order.procedure.CodingSystem} {
+	fields := []*string{&order.patientID, &order.issuer, &order.admission, &order.location, &order.reason,
+		&order.procedure.Code, &order.procedure.Text, &order.procedure.CodingSystem}
+	for _, pn := range []*dicom.NameComponents{&order.Name.Alphabetic, &order.referring.Alphabetic, &order.requesting.Alphabetic} {
+		fields = append(fields, &pn.FamilyName, &pn.GivenName, &pn.MiddleName, &pn.Prefix, &pn.Suffix)
+	}
+	for _, field := range fields {
 		decoded, ok := msg.UnescapeText(*field)
 		if !ok {
 			return nil, malformed("worklist text encoding")

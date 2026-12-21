@@ -41,8 +41,8 @@ func scheduledStep(suffix string) WorklistStep {
 func TestORMToWorklistCFind(t *testing.T) {
 	msg := groupMessage(t, "ORM^O01",
 		"PID|||PAT-1||Test^One||19800229|F\r"+
-			"PV1||I|Ward^3^A|||||^Refer^Doc|||||||||||V1\rORC|NW|COMMON|FILL-1||||^^^^^S|||||^Order^Doc\rOBR|1|PLAC-1||HEAD^Head CT"+strings.Repeat("|", 27)+"^Pain\r"+
-			"PID|||PAT-2||Test^Two||19910101|M\rORC|NW|PLAC-2|COMMON\rOBR|1||FILL-2|CHEST^Chest MR"+strings.Repeat("|", 12)+"^Fallback"+strings.Repeat("|", 11)+"^^^^^A\r")
+			"PV1||I|Ward^3^A|||||^Ref\\T\\T^Doc|||||||||||V1\rORC|NW|COMMON|FILL-1||||^^^^^S|||||^Ord\\F\\X^Doc\rOBR|1|PLAC-1||HEAD^Head CT"+strings.Repeat("|", 27)+"^Pain \\T\\ fever\r"+
+			"PID|||PAT-2||Test^Two||19910101|M\rORC|NW|PLAC-2|COMMON\rOBR|1||FILL-2|CHEST^Chest MR"+strings.Repeat("|", 12)+"^Fall\\T\\back"+strings.Repeat("|", 11)+"^^^^^A\r")
 	steps := []WorklistStep{scheduledStep("1"), scheduledStep("2")}
 	steps[0].PerformingPhysicianName.Alphabetic.FamilyName = "Perform"
 	steps[0].StationName, steps[0].Location, steps[0].Status = "North", "Room1", "ARRIVED"
@@ -86,13 +86,13 @@ func TestORMToWorklistCFind(t *testing.T) {
 		checkWorklistValue(t, ds, dicom.TagPatientID, "PAT-"+suffix)
 		checkWorklistValue(t, ds, dicom.TagPatientBirthDate, []string{"19800229", "19910101"}[matches])
 		checkWorklistValue(t, ds, dicom.TagPatientSex, []string{"F", "M"}[matches])
-		checkWorklistValue(t, ds, dicom.TagRequestingPhysician, []string{"Order^Doc", "Fallback"}[matches])
+		checkWorklistValue(t, ds, dicom.TagRequestingPhysician, []string{"Ord|X^Doc", "Fall&back"}[matches])
 		checkWorklistValue(t, ds, dicom.TagRequestedProcedurePriority, []string{"STAT", "HIGH"}[matches])
 		if matches == 0 {
-			checkWorklistValue(t, ds, dicom.TagReferringPhysicianName, "Refer^Doc")
+			checkWorklistValue(t, ds, dicom.TagReferringPhysicianName, "Ref&T^Doc")
 			checkWorklistValue(t, ds, dicom.TagAdmissionID, "V1")
 			checkWorklistValue(t, ds, dicom.TagCurrentPatientLocation, "Ward^3^A")
-			checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, "Pain")
+			checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, "Pain & fever")
 		} else {
 			checkEmptyKeys(t, ds, dicom.TagAdmissionID, dicom.TagCurrentPatientLocation, dicom.TagReferringPhysicianName)
 		}
@@ -183,10 +183,23 @@ func TestServiceRequestToWorklist(t *testing.T) {
 		}
 	}
 	invalid := patient
+	invalid.Sex = "X"
+	if ds, _, err := ServiceRequestToWorklistR5(sr5, invalid, step); ds != nil || !errors.Is(err, ErrMalformedSource) {
+		t.Fatal("invalid sex accepted")
+	}
+	invalid = patient
 	invalid.BirthDate = "20010229"
 	if ds, _, err := ServiceRequestToWorklistR4(sr4, invalid, step); ds != nil || !errors.Is(err, ErrMalformedSource) {
 		t.Fatal("invalid DA accepted")
 	}
+	other := *sr4
+	other.Requester = &r4.Reference{Type: new("Organization"), Display: new("Clinic")}
+	other.Encounter = &r4.Reference{Type: new("Location"), Identifier: &r4.Identifier{Value: new("Ward")}}
+	unmatched, losses, err := ServiceRequestToWorklistR4(&other, patient, step)
+	if err != nil || len(losses.Dropped) != 4 {
+		t.Fatalf("incorrect reference losses: %v %v", losses, err)
+	}
+	checkEmptyKeys(t, unmatched, dicom.TagRequestingPhysician, dicom.TagAdmissionID)
 	sr4.Requester.Display = new("PRIVATE^A^B^C^D^E")
 	if ds, _, err := ServiceRequestToWorklistR4(sr4, patient, step); ds != nil || !errors.Is(err, ErrMalformedSource) || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatal("expected redacted PN error")
@@ -350,12 +363,69 @@ func TestWorklistPatient(t *testing.T) {
 	if err != nil || a != b || a.Name.String() != "Test^One^Two" || a.BirthDate != "20000229" || a.Sex != "M" {
 		t.Fatalf("incorrect demographics: %v", err)
 	}
+	p4.Name = append(p4.Name, r4.HumanName{Text: new("Alias")})
+	_, _, err = WorklistPatientFromR4(p4, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok {
+		t.Error("extra name not reported")
+	}
+	p4.Name = p4.Name[:1]
 	p4.BirthDate = new("2000-02")
-	if _, _, err := WorklistPatientFromR4(p4, WithStrictLoss()); err == nil {
+	_, _, err = WorklistPatientFromR4(p4, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok {
 		t.Fatal("partial date accepted")
 	}
 	p5.BirthDate = new("2001-02-29")
 	if _, _, err := WorklistPatientFromR5(p5); !errors.Is(err, ErrMalformedSource) {
 		t.Fatal("invalid date accepted")
+	}
+}
+
+func TestWorklistReasonLoss(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||P1||Test^One\rORC|NW|PLAC|FILL\rOBR|1|||36643-5^Chest^LN\r")
+	sr, _, err := ORMToServiceRequestR4(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patient := WorklistPatient{}
+	patient.Name.Alphabetic.FamilyName = "Test"
+	for _, tc := range []struct {
+		coding r4.Coding
+		want   string
+	}{{r4.Coding{Display: new("Pain")}, "Pain"}, {r4.Coding{Code: new("ABC")}, "ABC"}} {
+		sr.ReasonCode = []r4.CodeableConcept{{Coding: []r4.Coding{tc.coding}}, {Text: new("Second")}}
+		ds, report, err := ServiceRequestToWorklistR4(sr, patient, scheduledStep("1"))
+		if err != nil || len(report.Dropped) != 1 {
+			t.Fatalf("reason loss: %v %v", err, report)
+		}
+		checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, tc.want)
+	}
+	sr.ReasonCode = []r4.CodeableConcept{{Coding: []r4.Coding{{Display: new("")}}}}
+	_, _, err = ServiceRequestToWorklistR4(sr, patient, scheduledStep("1"), WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok {
+		t.Errorf("empty coding not reported: %v", err)
+	}
+}
+
+func TestWorklistPatientFallback(t *testing.T) {
+	for _, p := range []*r5.Patient{nil, {}, {Name: []r5.HumanName{{}}}} {
+		if _, _, err := WorklistPatientFromR5(p); !errors.Is(err, ErrMalformedSource) {
+			t.Error("missing name accepted")
+		}
+	}
+	for _, tc := range []struct {
+		gender r5.AdministrativeGender
+		sex    string
+		losses int
+	}{{"female", "F", 0}, {"other", "O", 0}, {"unknown", "", 0}, {"unmapped", "", 1}} {
+		p := &r5.Patient{Name: []r5.HumanName{{Text: new("Test")}}, Gender: &tc.gender}
+		got, report, err := WorklistPatientFromR5(p)
+		if err != nil || got.Name.String() != "Test" || got.Sex != tc.sex || len(report.Dropped) != tc.losses {
+			t.Errorf("unexpected demographics for %s: %v", tc.gender, err)
+		}
+		p.Name = append(p.Name, r5.HumanName{Text: new("Alias")})
+		_, _, err = WorklistPatientFromR5(p, WithStrictLoss())
+		if _, ok := errors.AsType[*LossError](err); !ok {
+			t.Error("expected strict loss")
+		}
 	}
 }

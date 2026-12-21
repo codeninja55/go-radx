@@ -167,10 +167,10 @@ func worklistReason(src oruSource, r5Request bool) string {
 				if reason == "" {
 					reason = cmp.Or(coding.text("display"), coding.text("code"))
 				}
-				if coding.text("display") == reason {
+				if reason != "" && coding.text("display") == reason {
 					coding.remove("display")
 				}
-				if coding.text("code") == reason {
+				if reason != "" && coding.text("code") == reason {
 					coding.remove("code")
 				}
 				coding.reportUnmapped(noWorklistMapping)
@@ -195,7 +195,7 @@ func WorklistPatientFromR4(patient *r4.Patient, opts ...Option) (WorklistPatient
 		return WorklistPatient{}, nil, malformed("Patient.name")
 	}
 	n := patient.Name[0]
-	return worklistDemographics(n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
+	return worklistDemographics(len(patient.Name), n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
 }
 
 // WorklistPatientFromR5 is the R5 counterpart of WorklistPatientFromR4.
@@ -204,11 +204,14 @@ func WorklistPatientFromR5(patient *r5.Patient, opts ...Option) (WorklistPatient
 		return WorklistPatient{}, nil, malformed("Patient.name")
 	}
 	n := patient.Name[0]
-	return worklistDemographics(n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
+	return worklistDemographics(len(patient.Name), n.Family, n.Text, n.Given, n.Prefix, n.Suffix, patient.BirthDate, patient.Gender, newConfig(opts...))
 }
 
-func worklistDemographics[G ~string](family, text *string, given, prefix, suffix []string, date *string, gender *G, cfg config) (WorklistPatient, *Report, error) {
+func worklistDemographics[G ~string](nameCount int, family, text *string, given, prefix, suffix []string, date *string, gender *G, cfg config) (WorklistPatient, *Report, error) {
 	report := &Report{}
+	if nameCount > 1 {
+		report.dropped("Patient.name", "only the first patient name maps to PatientName")
+	}
 	var patient WorklistPatient
 	n := &patient.Name.Alphabetic
 	if family != nil {
