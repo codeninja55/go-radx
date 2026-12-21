@@ -217,17 +217,40 @@ func serviceRequests[S any](msg *hl7v2.Message, cfg config, hasSubject bool,
 
 type orderID struct{ value, system, role string }
 
+func orderIDs(msg *hl7v2.Message) []orderID {
+	ids := rawOrderIDs(msg)
+	for i := range ids {
+		ids[i].value, _ = hl7v2.Unescape(ids[i].value, msg.Enc)
+		ids[i].system, _ = hl7v2.Unescape(ids[i].system, msg.Enc)
+	}
+	return ids
+}
+
+// Read the first repetition and subcomponent before charset-aware unescaping.
+func rawOrderComponent(msg *hl7v2.Message, segment string, field, component int) string {
+	seg, ok := msg.Segment(segment)
+	if !ok || field >= len(seg.Fields) || len(seg.Fields[field].Repetitions) == 0 {
+		return ""
+	}
+	parts := seg.Fields[field].Repetitions[0].Components
+	if component > len(parts) || len(parts[component-1].Subcomponents) == 0 {
+		return ""
+	}
+	return parts[component-1].Subcomponents[0]
+}
+
 // Prefer the OBR's pair-specific EI. Fall back to the common order only
 // when the OBR lacks a value, never mixing EI components.
-func orderIDs(msg *hl7v2.Message) []orderID {
+func rawOrderIDs(msg *hl7v2.Message) []orderID {
 	var ids []orderID
 	for i, role := range []string{"PLAC", "FILL"} {
-		field := fmt.Sprintf("OBR-%d", i+2)
-		if getField(msg, field) == "" {
-			field = fmt.Sprintf("ORC-%d", i+2)
+		segment := "OBR"
+		field := i + 2
+		if rawOrderComponent(msg, segment, field, 1) == "" {
+			segment = "ORC"
 		}
-		if value := getField(msg, field+"-1-1"); value != "" {
-			system := firstNonEmpty(getField(msg, field+"-1-3"), getField(msg, field+"-1-2"))
+		if value := rawOrderComponent(msg, segment, field, 1); value != "" {
+			system := firstNonEmpty(rawOrderComponent(msg, segment, field, 3), rawOrderComponent(msg, segment, field, 2))
 			ids = append(ids, orderID{value, system, role})
 		}
 	}

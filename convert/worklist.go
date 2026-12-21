@@ -82,7 +82,7 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 		WorklistPatient: WorklistPatient{Name: dicom.PersonName{Alphabetic: dicom.NameComponents{
 			FamilyName: name.Family, GivenName: name.Given, MiddleName: name.Middle, Prefix: name.Prefix, Suffix: name.Suffix,
 		}}},
-		ids:       orderIDs(msg),
+		ids:       rawOrderIDs(msg),
 		procedure: request.UniversalServiceID,
 	}
 	if date, precision, ok := pid.BirthDate.Time(); ok {
@@ -104,14 +104,14 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 	}
 	visit, _ := msg.PV1()
 	order.location, order.admission = visit.AssignedLocation, visit.VisitNumber.ID
-	order.referring = worklistXCN(msg, "PV1-8")
-	order.requesting = worklistXCN(msg, "ORC-12")
+	order.referring = worklistXCN(msg, "PV1", 8)
+	order.requesting = worklistXCN(msg, "ORC", 12)
 	if order.requesting.String() == "" {
-		order.requesting = worklistXCN(msg, "OBR-16")
+		order.requesting = worklistXCN(msg, "OBR", 16)
 	}
 	priority, _ := orderPriority(msg, report)
 	order.priority = worklistPriority(string(priority))
-	order.reason = cmp.Or(getField(msg, "OBR-31-1-2"), getField(msg, "OBR-31-1-1"))
+	order.reason = cmp.Or(rawOrderComponent(msg, "OBR", 31, 2), rawOrderComponent(msg, "OBR", 31, 1))
 	fields := []*string{&order.patientID, &order.issuer, &order.admission, &order.location, &order.reason,
 		&order.procedure.Code, &order.procedure.Text, &order.procedure.CodingSystem}
 	for _, pn := range []*dicom.NameComponents{&order.Name.Alphabetic, &order.referring.Alphabetic, &order.requesting.Alphabetic} {
@@ -140,10 +140,10 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 	return order.item(step, cfg, report)
 }
 
-func worklistXCN(msg *hl7v2.Message, field string) dicom.PersonName {
+func worklistXCN(msg *hl7v2.Message, segment string, field int) dicom.PersonName {
+	part := func(n int) string { return rawOrderComponent(msg, segment, field, n) }
 	return dicom.PersonName{Alphabetic: dicom.NameComponents{
-		FamilyName: getField(msg, field+"-1-2-1"), GivenName: getField(msg, field+"-1-3"),
-		MiddleName: getField(msg, field+"-1-4"), Suffix: getField(msg, field+"-1-5"), Prefix: getField(msg, field+"-1-6"),
+		FamilyName: part(2), GivenName: part(3), MiddleName: part(4), Suffix: part(5), Prefix: part(6),
 	}}
 }
 

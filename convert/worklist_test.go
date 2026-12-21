@@ -12,6 +12,7 @@ import (
 	"github.com/codeninja55/go-radx/dimse"
 	"github.com/codeninja55/go-radx/fhir/r4"
 	"github.com/codeninja55/go-radx/fhir/r5"
+	"github.com/codeninja55/go-radx/hl7v2"
 )
 
 type worklistSCP []*dicom.DataSet
@@ -427,5 +428,26 @@ func TestWorklistPatientFallback(t *testing.T) {
 		if _, ok := errors.AsType[*LossError](err); !ok {
 			t.Error("expected strict loss")
 		}
+	}
+}
+
+func TestWorklistEscapedText(t *testing.T) {
+	const header = "MSH|^~\\&|LAB|TEST|RAD|TEST|20261001||ORM^O01|ID|P|2.5||||||8859/1\rPID|||PAT||Test\r"
+	msg, err := hl7v2.Parse([]byte(header + "ORC|NW|COMMON|F\\XE9\\|||||||||^Dr\\XE9\\\rOBR|1|P\\XE9\\||CT" + strings.Repeat("|", 27) + "^Caf\\XE9\\\r"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := ORMToWorklistItems(msg, []WorklistStep{scheduledStep("1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := items[0].Item
+	checkWorklistValue(t, ds, dicom.TagPlacerOrderNumberImagingServiceRequest, "Pé")
+	checkWorklistValue(t, ds, dicom.TagFillerOrderNumberImagingServiceRequest, "Fé")
+	checkWorklistValue(t, ds, dicom.TagRequestingPhysician, "Dré")
+	checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, "Café")
+	msg = groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|P\\E\\F\\E\\\rOBR|1|||CT\r")
+	if _, err = ORMToWorklistItems(msg, []WorklistStep{scheduledStep("1")}); !errors.Is(err, ErrMalformedSource) {
+		t.Fatal("literal backslashes must not become a different order number")
 	}
 }
