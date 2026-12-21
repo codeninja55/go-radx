@@ -201,6 +201,12 @@ func TestServiceRequestToWorklist(t *testing.T) {
 		t.Fatalf("incorrect reference losses: %v %v", losses, err)
 	}
 	checkEmptyKeys(t, unmatched, dicom.TagRequestingPhysician, dicom.TagAdmissionID)
+	sr4.Requester.Display = new("Order^Doc^^^")
+	normalized, _, err := ServiceRequestToWorklistR4(sr4, patient, step, WithStrictLoss())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, normalized, dicom.TagRequestingPhysician, "Order^Doc")
 	sr4.Requester.Display = new("PRIVATE^A^B^C^D^E")
 	if ds, _, err := ServiceRequestToWorklistR4(sr4, patient, step); ds != nil || !errors.Is(err, ErrMalformedSource) || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatal("expected redacted PN error")

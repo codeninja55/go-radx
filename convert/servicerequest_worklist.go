@@ -82,7 +82,7 @@ func serviceRequestToWorklist(request any, demographics WorklistPatient, step Wo
 		requester.remove("type")
 		display := requester.take("display")
 		parsed, err := dicom.ParsePersonName(display)
-		if err != nil || parsed.String() != display {
+		if err != nil {
 			return nil, report, malformed("ServiceRequest.requester.display")
 		}
 		order.requesting = parsed
