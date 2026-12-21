@@ -3,6 +3,7 @@ package dicom
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxPNComponent is the per-component PS3.5 character cap for PN.
@@ -41,7 +42,7 @@ func ParsePersonName(s string) (PersonName, error) {
 			return PersonName{}, &ValueError{VR: VRPN, Msg: fmt.Sprintf("PN group %d has %d components, max 5", i+1, len(comps))}
 		}
 		for _, c := range comps {
-			if len(strings.TrimRight(c, " ")) > maxPNComponent {
+			if utf8.RuneCountInString(strings.TrimRight(c, " ")) > maxPNComponent {
 				return PersonName{}, &ValueError{VR: VRPN, Msg: fmt.Sprintf("PN group %d component exceeds 64 characters", i+1)}
 			}
 		}

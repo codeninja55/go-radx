@@ -609,6 +609,10 @@ func (s oruSource) remove(keys ...string) {
 }
 
 func (s oruSource) reportRemaining() {
+	s.reportUnmapped("no HL7 mapping for this value")
+}
+
+func (s oruSource) reportUnmapped(reason string) {
 	keys := make([]string, 0, len(s.fields))
 	for key := range s.fields {
 		keys = append(keys, key)
@@ -620,11 +624,11 @@ func (s oruSource) reportRemaining() {
 		if err := json.Unmarshal(s.fields[key], &values); err == nil && values != nil {
 			for i, value := range values {
 				if string(value) != "null" {
-					s.report.dropped(fmt.Sprintf("%s[%d]", path, i), "no HL7 mapping for this value")
+					s.report.dropped(fmt.Sprintf("%s[%d]", path, i), reason)
 				}
 			}
 			continue
 		}
-		s.report.dropped(path, "no HL7 mapping for this value")
+		s.report.dropped(path, reason)
 	}
 }

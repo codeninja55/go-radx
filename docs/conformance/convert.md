@@ -30,11 +30,14 @@ conversions that close the PRD §5.1 workflow loop, all shipped, are:
 
 - `DICOMToImagingStudy` — DICOM study/series/instance grouping to FHIR `ImagingStudy`.
 - `ORMToServiceRequest` — HL7 v2 `ORM`/`OMG` imaging order to FHIR `ServiceRequest`.
+- `ServiceRequestToWorklist` maps an imaging order and its schedule to a DICOM Modality Worklist item.
 - `SRToDiagnosticReport` / `DiagnosticReportToSR` — DICOM Structured Report to and from FHIR `DiagnosticReport`.
 - `ORUToDiagnosticReport` — HL7 v2 `ORU` result to FHIR `DiagnosticReport`.
 - `ADTToPatient` / `ADTToEncounter` — HL7 v2 `ADT` demographics and visit context to FHIR `Patient` / `Encounter`.
 
-Each ships with an `R4` and an `R5` twin. The forward set (`DICOMToImagingStudyR4`/`R5`,
+Each FHIR conversion ships with an `R4` and an `R5` twin. `ORMToWorklistItems` also maps HL7 orders directly to DICOM.
+
+The forward set (`DICOMToImagingStudyR4`/`R5`,
 `ORMToServiceRequestR4`/`R5`, `SRToDiagnosticReportR4`/`R5`, `ORUToDiagnosticReportR4`/`R5`, `ADTToPatientR4`/`R5`,
 `ADTToEncounterR4`/`R5`) and the SR/OBX reverse set (`DiagnosticReportToSR` / `DiagnosticReportToSRR4`,
 `ObservationToContentItem` / `ObservationToContentItemR4`, `ObservationToOBX` / `ObservationToOBXR4`) are present for
@@ -106,6 +109,66 @@ message to a FHIR R5 `ServiceRequest`. A message carrying multiple order groups 
 through the ordered procedure code (OBR-4), not a discrete field. go-radx does not translate between code systems; a
 `CWE` coding system is carried verbatim. The identity rule holds throughout: every patient, encounter, and requester
 link is a logical `Reference.identifier` (with an optional non-resolving `display`), never a `Reference.reference` URL.
+
+### Order to Modality Worklist
+
+Each item represents one scheduled procedure step for one patient. Supply these values in a `WorklistStep`.
+
+- Study UID, requested procedure ID and step ID
+- Station AE title and modality
+- Confirmed local start time with its UTC offset and at most microsecond precision
+
+For HL7, pass one step per ORC/OBR pair to `ORMToWorklistItems` in message order.
+
+- Use `ORM^O01` or `OMG^O19` with order control `NW` or `XO` and an empty or scheduled (`SC`) order status.
+- Each OBR under the same ORC occupies a separate position. A missing OBR occupies a failed position.
+- A step count mismatch rejects the message.
+- Check each `WorklistResult.Err` before serving its `Item` through a `dimse.FindHandler`.
+
+For FHIR, use `ServiceRequestToWorklistR4` or `ServiceRequestToWorklistR5`.
+
+- Pass an active `ServiceRequest` with intent `order` and a patient identifier.
+- Supply a `WorklistPatient` for that subject. The request remains the source of the patient identifier.
+- The converter rejects `doNotPerform=true`.
+
+| DICOM attribute | Source |
+| --- | --- |
+| Patient ID and issuer | First PID-3 or `subject.identifier` value and system |
+| Patient name | PID-5 or `WorklistPatient.Name`. The R4 and R5 helpers use the first patient name. |
+| Birth date and sex | PID-7 and PID-8 or `WorklistPatient.BirthDate` (`YYYYMMDD`) and `Sex` (`M`, `F`, `O` or empty) |
+| Referring physician | PV1-8 |
+| Requesting physician | ORC-12, then OBR-16, or `requester.display` in DICOM person name format when the type or reference identifies a Practitioner. A display alone is reported as a loss. |
+| Admission ID | PV1-19.1 or `encounter.identifier.value` |
+| Current patient location | PV1-3 |
+| Requested procedure priority | ORC-7.6, then OBR-27.6, or `priority` |
+| Reason for the requested procedure | OBR-31 text or code, or the first concept text, display or code from R4 `reasonCode` or R5 `reason` |
+| Placer and filler order numbers | OBR-2 and OBR-3 with individual ORC-2 and ORC-3 fallbacks, or `PLAC` and `FILL` |
+| Accession number | The supplied accession or `ACSN`. Both must agree when present. |
+| Requested procedure and step descriptions | OBR-4 or the first procedure display, concept text or code |
+| Requested procedure code sequence | A complete code, known DICOM scheme designator and meaning |
+| Scheduled procedure step sequence | One item with station, modality, local date and time, description and step ID |
+
+The step sequence also accepts `PerformingPhysicianName`, `StationName`, `Location`, `Status`, `ContrastAgent` and `PreMedication` from `WorklistStep`. Supply contrast and premedication when applicable. The converter omits these conditional attributes and status when absent.
+
+The converter writes zero-length elements for missing [Type 2 return keys](https://dicom.nema.org/medical/dicom/current/output/chtml/part04/sect_K.6.html) in this mapping. These include accession, birth date, sex, physician names, admission ID, current location, priority, station name and step location.
+
+- The converter reports partial birth dates and leaves the date empty. It reports discarded PID-7 time precision and keeps the local day. Invalid dates fail conversion.
+- PID-8 `M`, `F` and `O` map directly. `A` and `N` map to `O`. The FHIR helpers map `male`, `female` and `other` to `M`, `F` and `O`. `U`, `unknown` and missing values leave sex empty.
+- Priority maps `S` or `stat` to `STAT`, `A`, `asap` or `urgent` to `HIGH`, and `R`, `P` or `routine` to `ROUTINE`.
+- Unrecognized sex and priority codes leave empty values and appear in the report. The report also lists unused FHIR identifiers and reason coding details.
+- Each person name group allows 64 characters. Station name, step location and status allow 16 characters each. Contrast, premedication and reason allow 64 each. Longer reasons are omitted and reported as losses, not truncated. Status uses uppercase DICOM code string characters.
+
+Use HL7 v2-0203 identifier types for `PLAC`, `FILL` and `ACSN`. The source must supply at least one order identifier.
+
+- The converter rejects conflicting roles and duplicate order numbers for the same role.
+- The report lists unmapped FHIR fields and incomplete procedure codings.
+- `WithStrictLoss` rejects an affected item and preserves the other groups.
+
+#### SIU decision for v1
+
+Defer SIU notifications and their FHIR Appointment mapping beyond v1. Callers supply a confirmed schedule.
+
+SIU needs separate rules to correlate appointments, reschedules and cancellations across messages.
 
 ### SR to DiagnosticReport (`SRToDiagnosticReportR5`)
 

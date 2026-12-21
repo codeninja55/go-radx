@@ -241,7 +241,7 @@ func orderPriority(msg *hl7v2.Message, report *Report) (r5.RequestPriority, bool
 		return r5.RequestPriorityRoutine, true
 	default:
 		report.dropped("ORC-7 / OBR-27 priority",
-			"the Quantity/Timing priority code is not in HL7 Table 0027; ServiceRequest.priority needs a bound code, so it was dropped")
+			"no mapping for this Quantity/Timing priority code")
 		return "", false
 	}
 }

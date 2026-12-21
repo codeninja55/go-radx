@@ -217,21 +217,52 @@ func serviceRequests[S any](msg *hl7v2.Message, cfg config, hasSubject bool,
 
 type orderID struct{ value, system, role string }
 
+// Read the first repetition and subcomponent before charset-aware unescaping.
+func rawOrderComponent(msg *hl7v2.Message, segment string, field, component int) string {
+	seg, ok := msg.Segment(segment)
+	if !ok || field >= len(seg.Fields) || len(seg.Fields[field].Repetitions) == 0 {
+		return ""
+	}
+	parts := seg.Fields[field].Repetitions[0].Components
+	if component > len(parts) || len(parts[component-1].Subcomponents) == 0 {
+		return ""
+	}
+	return parts[component-1].Subcomponents[0]
+}
+
+func orderIDs(msg *hl7v2.Message) []orderID {
+	// Match Message.Get's permissive escape handling for FHIR conversions.
+	ids, _ := decodedOrderIDs(msg, func(raw string) (string, bool) {
+		value, _ := hl7v2.Unescape(raw, msg.Enc)
+		return value, true
+	})
+	return ids
+}
+
 // Prefer the OBR's pair-specific EI. Fall back to the common order only
 // when the OBR lacks a value, never mixing EI components.
-func orderIDs(msg *hl7v2.Message) []orderID {
+func decodedOrderIDs(msg *hl7v2.Message, decode func(string) (string, bool)) ([]orderID, error) {
 	var ids []orderID
 	for i, role := range []string{"PLAC", "FILL"} {
-		field := fmt.Sprintf("OBR-%d", i+2)
-		if getField(msg, field) == "" {
-			field = fmt.Sprintf("ORC-%d", i+2)
-		}
-		if value := getField(msg, field+"-1-1"); value != "" {
-			system := firstNonEmpty(getField(msg, field+"-1-3"), getField(msg, field+"-1-2"))
+		for _, segment := range []string{"OBR", "ORC"} {
+			value, ok := decode(rawOrderComponent(msg, segment, i+2, 1))
+			if !ok {
+				return nil, malformed("order identifier encoding")
+			}
+			if value == "" {
+				continue
+			}
+			// Only FHIR emits the authority. MWL uses its presence to report loss.
+			authority := func(n int) string {
+				text, _ := hl7v2.Unescape(rawOrderComponent(msg, segment, i+2, n), msg.Enc)
+				return text
+			}
+			system := firstNonEmpty(authority(3), authority(2))
 			ids = append(ids, orderID{value, system, role})
+			break
 		}
 	}
-	return ids
+	return ids, nil
 }
 
 func resultStatus(code, target string, report *Report) string {
