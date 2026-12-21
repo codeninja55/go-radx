@@ -40,10 +40,17 @@ sub-package type; the table lists the `…R5` form, with the `…R4` form differ
 | `DiagnosticReportToMDMR5` | `*r5.DiagnosticReport` and patient | `*hl7v2.Message` |
 | `DiagnosticReportToORUR5` | `*r5.DiagnosticReport` + observations, patient and service request | `*hl7v2.Message` |
 | `ORMToServiceRequestR5` | `*hl7v2.Message` (`ORM^O01` / `OMG^O19`) | `*r5.ServiceRequest` |
+| `ServiceRequestToWorklistR5` | `*r5.ServiceRequest`, `dicom.PersonName`, `WorklistStep` | `*dicom.DataSet` |
 | `ADTToPatientR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Patient` |
 | `ADTToEncounterR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Encounter` |
 | `OBXToObservationR5` / `ObservationToOBXR5` | `hl7v2.OBX` ↔ `*r5.Observation` | element-level helpers |
 | `ContentItemToObservationR5` / `ObservationToContentItemR5` | `dicom.ContentItem` ↔ `*r5.Observation` | element-level helpers |
+
+`ORMToWorklistItems` accepts an HL7 message and one `WorklistStep` per order group.
+
+It returns a slice of `WorklistResult` in source order and a combined error for failed groups.
+
+See the [worklist mapping](../conformance/convert.md#order-to-modality-worklist) for required inputs.
 
 Out of scope for v1 (deferred, see PRD §3.2): FHIR-to-DICOM `ImagingStudy` reconstruction (the worklist/storage path
 produces DICOM directly, not via conversion), FHIR `MessageHeader`/Bundle-message round-trips of HL7, US Core profile
