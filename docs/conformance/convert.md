@@ -137,7 +137,7 @@ For FHIR, use `ServiceRequestToWorklistR4` or `ServiceRequestToWorklistR5`.
 | Patient name | PID-5 or `WorklistPatient.Name`. The R4 and R5 helpers use the first patient name. |
 | Birth date and sex | PID-7 and PID-8 or `WorklistPatient.BirthDate` (`YYYYMMDD`) and `Sex` (`M`, `F`, `O` or empty) |
 | Referring physician | PV1-8 |
-| Requesting physician | ORC-12, then OBR-16, or a practitioner `requester.display` in DICOM person name format |
+| Requesting physician | ORC-12, then OBR-16, or `requester.display` in DICOM person name format when the type or reference identifies a Practitioner. A display alone is reported as a loss. |
 | Admission ID | PV1-19.1 or `encounter.identifier.value` |
 | Current patient location | PV1-3 |
 | Requested procedure priority | ORC-7.6, then OBR-27.6, or `priority` |
@@ -156,7 +156,7 @@ The converter writes zero-length elements for missing [Type 2 return keys](https
 - PID-8 `M`, `F` and `O` map directly. `A` and `N` map to `O`. The FHIR helpers map `male`, `female` and `other` to `M`, `F` and `O`. `U`, `unknown` and missing values leave sex empty.
 - Priority maps `S` or `stat` to `STAT`, `A`, `asap` or `urgent` to `HIGH`, and `R`, `P` or `routine` to `ROUTINE`.
 - Unrecognized sex and priority codes leave empty values and appear in the report. The report also lists unused FHIR identifiers and reason coding details.
-- Each person name group allows 64 characters. Station name, step location and status allow 16 characters each. Contrast, premedication and reason allow 64 each. Status uses uppercase DICOM code string characters.
+- Each person name group allows 64 characters. Station name, step location and status allow 16 characters each. Contrast, premedication and reason allow 64 each. Longer reasons are omitted and reported as losses, not truncated. Status uses uppercase DICOM code string characters.
 
 Use HL7 v2-0203 identifier types for `PLAC`, `FILL` and `ACSN`. The source must supply at least one order identifier.
 
