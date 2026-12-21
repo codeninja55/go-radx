@@ -158,6 +158,24 @@ func TestNestedLenientBundle(t *testing.T) {
 	}
 }
 
+func TestDecodeModeRegistry(t *testing.T) {
+	data := []byte(`{"resourceType":"Patient","gender":"female"}`)
+	for _, mode := range []fhir.DecodeMode{fhir.DecodeStrict, fhir.DecodeLenient} {
+		if p, err := r4.UnmarshalWithMode[*r5.Patient](data, mode); err == nil || p != nil {
+			t.Errorf("R4 accepted an R5 target in mode %v", mode)
+		}
+		if p, err := r5.UnmarshalWithMode[*r4.Patient](data, mode); err == nil || p != nil {
+			t.Errorf("R5 accepted an R4 target in mode %v", mode)
+		}
+		if p, err := fhir.UnmarshalWithMode[*r5.Patient](nil, data, mode); err == nil || p != nil {
+			t.Errorf("accepted a nil registry in mode %v", mode)
+		}
+		if p, err := r5.UnmarshalWithMode[*r5.Patient](data, mode); err != nil || p == nil {
+			t.Errorf("R5 rejected an R5 target in mode %v: %v", mode, err)
+		}
+	}
+}
+
 func TestCheckedDecodeMode(t *testing.T) {
 	data := []byte(`{"resourceType":"Patient","gender":"","identifier":[{"use":"USUAL"}]}`)
 	p4, err := r4.UnmarshalWithMode[*r4.Patient](data, fhir.DecodeLenient)

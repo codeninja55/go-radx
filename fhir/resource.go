@@ -62,10 +62,13 @@ func Unmarshal[T Resource](data []byte) (T, error) {
 	return UnmarshalWithMode[T](defaultRegistry, data, DecodeStrict)
 }
 
-// UnmarshalWithMode performs checked decoding using reg for nested resource dispatch
-// in lenient mode. Use the release package's wrapper to select the matching registry.
+// UnmarshalWithMode checks the payload and the target's release in both modes.
+// Use the release package's wrapper to supply the registry that owns T.
 func UnmarshalWithMode[T Resource](reg *Registry, data []byte, mode DecodeMode) (T, error) {
 	var zero T
+	if reg == nil {
+		return zero, errors.New("fhir: decode requires a registry")
+	}
 
 	payloadType, err := peekResourceType(data)
 	if err != nil {
@@ -89,6 +92,11 @@ func UnmarshalWithMode[T Resource](reg *Registry, data []byte, mode DecodeMode) 
 			ErrResourceTypeMismatch, wantType)
 	}
 
+	// The release-agnostic Unmarshal accepts unregistered static types.
+	// An explicit registry must own the target, even for strict decoding.
+	if reg != defaultRegistry && !reg.Contains(target) {
+		return zero, fmt.Errorf("fhir: %w: target %T is not registered in this release", ErrUnknownResourceType, target)
+	}
 	if err := reg.decodeResource(data, target, mode); err != nil {
 		return zero, fmt.Errorf("fhir: decode %s: %w", wantType, mapDecodeError(err))
 	}
