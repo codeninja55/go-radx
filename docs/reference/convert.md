@@ -40,7 +40,8 @@ sub-package type; the table lists the `…R5` form, with the `…R4` form differ
 | `DiagnosticReportToMDMR5` | `*r5.DiagnosticReport` and patient | `*hl7v2.Message` |
 | `DiagnosticReportToORUR5` | `*r5.DiagnosticReport` + observations, patient and service request | `*hl7v2.Message` |
 | `ORMToServiceRequestR5` | `*hl7v2.Message` (`ORM^O01` / `OMG^O19`) | `*r5.ServiceRequest` |
-| `ServiceRequestToWorklistR5` | `*r5.ServiceRequest`, `dicom.PersonName`, `WorklistStep` | `*dicom.DataSet` |
+| `WorklistPatientFromR5` | `*r5.Patient` | `WorklistPatient` |
+| `ServiceRequestToWorklistR5` | `*r5.ServiceRequest`, `WorklistPatient`, `WorklistStep` | `*dicom.DataSet` |
 | `ADTToPatientR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Patient` |
 | `ADTToEncounterR5` | `*hl7v2.Message` (`ADT^Axx`) | `*r5.Encounter` |
 | `OBXToObservationR5` / `ObservationToOBXR5` | `hl7v2.OBX` ↔ `*r5.Observation` | element-level helpers |
@@ -49,6 +50,8 @@ sub-package type; the table lists the `…R5` form, with the `…R4` form differ
 `ORMToWorklistItems` accepts an HL7 message and one `WorklistStep` per order group.
 
 It returns a slice of `WorklistResult` in source order and a combined error for failed groups.
+
+For R4 or R5, resolve the patient that matches `ServiceRequest.subject` before conversion. Pass `WorklistPatient{Name: name, BirthDate: "19800229", Sex: "F"}` or use `WorklistPatientFromR4` or `WorklistPatientFromR5`. Each helper returns demographics, a report and an error. Apply `WithStrictLoss()` to both calls to reject dropped values at either stage.
 
 See the [worklist mapping](../conformance/convert.md#order-to-modality-worklist) for required inputs.
 

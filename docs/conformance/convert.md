@@ -128,18 +128,35 @@ For HL7, pass one step per ORC/OBR pair to `ORMToWorklistItems` in message order
 For FHIR, use `ServiceRequestToWorklistR4` or `ServiceRequestToWorklistR5`.
 
 - Pass an active `ServiceRequest` with intent `order` and a patient identifier.
-- Supply the resolved patient name as a `dicom.PersonName`.
+- Supply a `WorklistPatient` for that subject. The request remains the source of the patient identifier.
 - The converter rejects `doNotPerform=true`.
 
 | DICOM attribute | Source |
 | --- | --- |
 | Patient ID and issuer | First PID-3 or `subject.identifier` value and system |
-| Patient name | PID-5 or the supplied DICOM name |
+| Patient name | PID-5 or `WorklistPatient.Name`. The R4 and R5 helpers use the first patient name. |
+| Birth date and sex | PID-7 and PID-8 or `WorklistPatient.BirthDate` (`YYYYMMDD`) and `Sex` (`M`, `F`, `O` or empty) |
+| Referring physician | PV1-8 |
+| Requesting physician | ORC-12, then OBR-16, or a practitioner `requester.display` in DICOM person name format |
+| Admission ID | PV1-19.1 or `encounter.identifier.value` |
+| Current patient location | PV1-3 |
+| Requested procedure priority | ORC-7.6, then OBR-27.6, or `priority` |
+| Reason for the requested procedure | OBR-31 text or code, or the first concept text, display or code from R4 `reasonCode` or R5 `reason` |
 | Placer and filler order numbers | OBR-2 and OBR-3 with individual ORC-2 and ORC-3 fallbacks, or `PLAC` and `FILL` |
 | Accession number | The supplied accession or `ACSN`. Both must agree when present. |
 | Requested procedure and step descriptions | OBR-4 or the first procedure display, concept text or code |
 | Requested procedure code sequence | A complete code, known DICOM scheme designator and meaning |
 | Scheduled procedure step sequence | One item with station, modality, local date and time, description and step ID |
+
+The step sequence also accepts `PerformingPhysicianName`, `StationName`, `Location`, `Status`, `ContrastAgent` and `PreMedication` from `WorklistStep`. Supply contrast and premedication when applicable. The converter omits these conditional attributes and status when absent.
+
+The converter writes zero-length elements for missing [Type 2 return keys](https://dicom.nema.org/medical/dicom/current/output/chtml/part04/sect_K.6.html) in this mapping. These include accession, birth date, sex, physician names, admission ID, current location, priority, station name and step location.
+
+- The converter reports partial birth dates and leaves the date empty. It reports discarded PID-7 time precision and keeps the local day. Invalid dates fail conversion.
+- PID-8 `M`, `F` and `O` map directly. `A` and `N` map to `O`. The FHIR helpers map `male`, `female` and `other` to `M`, `F` and `O`. `U`, `unknown` and missing values leave sex empty.
+- Priority maps `S` or `stat` to `STAT`, `A`, `asap` or `urgent` to `HIGH`, and `R`, `P` or `routine` to `ROUTINE`.
+- Unrecognized sex and priority codes leave empty values and appear in the report. The report also lists unused FHIR identifiers and reason coding details.
+- Each person name group allows 64 characters. Station name, step location and status allow 16 characters each. Contrast, premedication and reason allow 64 each. Status uses uppercase DICOM code string characters.
 
 Use HL7 v2-0203 identifier types for `PLAC`, `FILL` and `ACSN`. The source must supply at least one order identifier.
 
