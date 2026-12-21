@@ -3,6 +3,7 @@ package convert
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -97,12 +98,29 @@ func worklistReference(kind, reference, expected string) bool {
 	if kind != "" && kind != expected {
 		return false
 	}
-	// A literal FHIR reference can identify a different resource type even when type is absent.
-	resource, _, _ := strings.Cut(reference, "/_history/")
-	if !strings.Contains(resource, "/") {
-		return reference == "" || kind == expected
+	if reference == "" {
+		return true
 	}
-	return path.Base(path.Dir(resource)) == expected
+	link, err := url.Parse(reference)
+	if err != nil {
+		return false
+	}
+	resource, _, _ := strings.Cut(link.Path, "/_history/")
+	if !strings.Contains(resource, "/") {
+		return kind == expected
+	}
+	target := path.Base(path.Dir(resource))
+	if target == expected {
+		return true
+	}
+	// An absolute non-REST link may rely on Reference.type, but never
+	// override a contradictory resource type in a FHIR REST path.
+	if kind != expected || !link.IsAbs() {
+		return false
+	}
+	_, err4 := r4.ParseResourceType(target)
+	_, err5 := r5.ParseResourceType(target)
+	return err4 != nil && err5 != nil
 }
 
 func worklistIdentifier(id oruSource) (orderID, error) {

@@ -270,6 +270,21 @@ func TestWorklistIdentifiers(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkWorklistValue(t, ds, dicom.TagPatientID, "PAT")
+	request.Subject.Type = new("Patient")
+	for _, link := range []string{"https://example.org/people/123", "https://example.org/id", "urn:uuid:7ab02240-d13c-4b42-bb7f-425685b26834"} {
+		request.Subject.Reference = &link
+		ds, _, err = ServiceRequestToWorklistR5(request, patient, step)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkWorklistValue(t, ds, dicom.TagPatientID, "PAT")
+	}
+	for _, link := range []string{"Group/123", "https://example.org/fhir/Group/123/_history/2", "https://example.org/Group/123?x=1"} {
+		request.Subject.Reference = &link
+		if _, _, err := ServiceRequestToWorklistR5(request, patient, step); !errors.Is(err, ErrUnsupportedSource) {
+			t.Error("conflicting group accepted")
+		}
+	}
 	request.Subject = &r5.Reference{Reference: new("Patient/123")}
 	if ds, _, err := ServiceRequestToWorklistR5(request, patient, step); ds != nil || !errors.Is(err, ErrMissingIdentifier) {
 		t.Fatalf("a reference URL cannot supply a PatientID: %v", err)
