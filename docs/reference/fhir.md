@@ -371,8 +371,7 @@ const (
 )
 
 // ParseAdministrativeGender validates s against the required binding. An
-// out-of-set code returns ErrUnknownCode wrapped with the binding name and the
-// offending value, with no PHI.
+// out-of-set code returns ErrUnknownCode with the binding name only.
 func ParseAdministrativeGender(s string) (AdministrativeGender, error)
 ```
 
@@ -384,12 +383,33 @@ enforcement boundary is therefore JSON decode and explicit `Parse`, where the po
 - **Required binding, strict decode (the default).** An unknown code on decode is an error. `UnmarshalJSON` for the
   enum type rejects out-of-set values with `ErrUnknownCode`, so a non-conformant payload does not silently populate the
   field.
-- **Required binding, lenient decode (opt-in).** With the lenient decode option set, an unknown required code is
-  retained verbatim and surfaced as an `OperationOutcome` issue from `Validate`, so a consumer ingesting
-  partially-conformant data from the wild can choose to inspect rather than reject. This is opt-in precisely because
-  fail-closed is the safe default (PRD §9.2).
+- **Required binding, lenient decode (opt-in).** The field retains the exact string, including an empty string.
 - **Extensible, preferred, example bindings.** The field is `string`; any value is accepted. The generator emits the
   const set as documentation-only constants where useful, but no `Parse` rejects out-of-set codes.
+
+Use either release's **per-call** entry points. For example, to accept a nonstandard gender in R5:
+
+```go
+patient, err := r5.UnmarshalWithMode[*r5.Patient](data, fhir.DecodeLenient)
+if err != nil {
+    return err
+}
+outcome := r5.Validate(patient)
+```
+
+For R4, use `r4.UnmarshalWithMode[*r4.Patient]` and `r4.Validate`.
+When the concrete type is unknown, use `r4.UnmarshalResourceWithMode` or `r5.UnmarshalResourceWithMode`.
+Pass the bytes and `fhir.DecodeLenient` to either function.
+`fhir.DecodeStrict`, ordinary unmarshal calls and direct `json.Unmarshal` enforce closed bindings.
+
+The mode applies inside datatypes, backbone elements, `Bundle.entry.resource` and known contained resources.
+`Validate` checks current values and reports indexed paths such as `Patient.identifier[0].use`.
+
+Only `contained` accepts an object with an absent or unregistered `resourceType` in lenient mode.
+Use `fhir.As[*fhir.RawResource](patient.Contained[i])` to identify that entry.
+`RawJSON()` returns a copy of its original bytes. Normal JSON marshaling preserves its content and may change spacing or escaping.
+`Validate` reports a structural issue at `Patient.contained[i]`. Treat the object's contents as unvalidated input.
+Malformed JSON, mismatched target types and unknown top-level or Bundle entry types still fail.
 
 `ParseXxx` always applies the strict rule regardless of decode options, so application code that wants a guaranteed-
 valid value calls the parser explicitly:
@@ -413,12 +433,11 @@ system allows, and the rest is checked by `Validate`:
 - **0..\*** / **1..\*** repeating: a slice. A required repeating element must be non-empty.
 
 ```go
-// Validate checks structural conformance for one resource: required-element
-// presence (presence, never IsZero on the value), choice-group cardinality,
-// required-binding codes, and fixed/pattern constraints expressible from the
-// StructureDefinition. It returns an *OperationOutcome whose issues enumerate
-// every problem, or nil when the resource is conformant.
-func Validate(r Resource) *OperationOutcome
+// Check the outcome for errors, including retained codes and opaque objects.
+outcome := r5.Validate(resource)
+if outcome.HasErrors() {
+    // Inspect outcome.Issue for the diagnostics and field paths.
+}
 ```
 
 `Validate` reports every issue it finds rather than stopping at the first, and reports presence by tracking whether the
@@ -578,8 +597,7 @@ var (
 )
 ```
 
-All three are designed for `errors.Is`. Wrapped instances add the binding name, the target type, or the offending
-token, but never PHI.
+Use `errors.Is` with all three errors. Diagnostics omit rejected codes and unknown resource types.
 
 ## Summary mode
 
