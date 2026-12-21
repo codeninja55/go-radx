@@ -106,7 +106,11 @@ func worklistReference(kind, reference, expected string) bool {
 	if err != nil {
 		return false
 	}
-	resource, _, _ := strings.Cut(link.Path, "/_history/")
+	resource := strings.TrimSuffix(link.Path, "/")
+	// Only a terminal /_history/{version} qualifies the resource.
+	if parent := path.Dir(resource); path.Base(parent) == "_history" {
+		resource = path.Dir(parent)
+	}
 	if !strings.Contains(resource, "/") {
 		return kind == expected
 	}

@@ -301,7 +301,7 @@ func TestWorklistIdentifiers(t *testing.T) {
 		}
 		checkWorklistValue(t, ds, dicom.TagPatientID, "PAT")
 	}
-	for _, link := range []string{"Group/123", "https://example.org/fhir/Group/123/_history/2", "https://example.org/Group/123?x=1"} {
+	for _, link := range []string{"Group/123", "https://example.org/fhir/Group/123/_history/2", "https://example.org/Group/123?x=1", "https://example.org/_history/base/Group/123", "https://example.org/_history/base/Group/123/_history/2"} {
 		request.Subject.Reference = &link
 		if _, _, err := ServiceRequestToWorklistR5(request, patient, step); !errors.Is(err, ErrUnsupportedSource) {
 			t.Error("conflicting group accepted")
