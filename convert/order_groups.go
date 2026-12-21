@@ -245,21 +245,19 @@ func decodedOrderIDs(msg *hl7v2.Message, decode func(string) (string, bool)) ([]
 	var ids []orderID
 	for i, role := range []string{"PLAC", "FILL"} {
 		for _, segment := range []string{"OBR", "ORC"} {
-			part := func(n int) (string, bool) { return decode(rawOrderComponent(msg, segment, i+2, n)) }
-			value, ok := part(1)
+			value, ok := decode(rawOrderComponent(msg, segment, i+2, 1))
 			if !ok {
 				return nil, malformed("order identifier encoding")
 			}
 			if value == "" {
 				continue
 			}
-			system, ok := part(3)
-			if ok && system == "" {
-				system, ok = part(2)
+			// Only FHIR emits the authority. MWL uses its presence to report loss.
+			authority := func(n int) string {
+				text, _ := hl7v2.Unescape(rawOrderComponent(msg, segment, i+2, n), msg.Enc)
+				return text
 			}
-			if !ok {
-				return nil, malformed("order authority encoding")
-			}
+			system := firstNonEmpty(authority(3), authority(2))
 			ids = append(ids, orderID{value, system, role})
 			break
 		}

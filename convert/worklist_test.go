@@ -555,3 +555,17 @@ func TestWorklistEmptyOrderNumber(t *testing.T) {
 	}
 	checkWorklistValue(t, items[0].Item, dicom.TagPlacerOrderNumberImagingServiceRequest, "COMMON")
 }
+
+func TestWorklistUnreadableAuthority(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|PLAC^\\XFF\\\rOBR|1|||CT\r")
+	steps := []WorklistStep{scheduledStep("1")}
+	items, err := ORMToWorklistItems(msg, steps)
+	if err != nil || len(items[0].Report.Dropped) != 1 {
+		t.Fatalf("expected only an authority loss: %v", err)
+	}
+	checkWorklistValue(t, items[0].Item, dicom.TagPlacerOrderNumberImagingServiceRequest, "PLAC")
+	items, err = ORMToWorklistItems(msg, steps, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok || items[0].Item != nil {
+		t.Fatalf("expected strict authority loss: %v", err)
+	}
+}
