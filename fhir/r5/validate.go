@@ -56,7 +56,7 @@ func checkBundleInvariants(b *Bundle, outcome *fhir.OperationOutcome) {
 	if b.Total != nil && bundleType != BundleTypeSearchset && bundleType != BundleTypeHistory {
 		fhir.AddIssue(outcome, fhir.SeverityError, fhir.IssueTypeInvalid,
 			"Bundle.total",
-			fmt.Sprintf("Bundle.total is only allowed on a searchset or history bundle, not %s (bdl-1)", bundleType))
+			"Bundle.total is only allowed on a searchset or history bundle (bdl-1)")
 	}
 
 	checkFirstEntryType(b, bundleType, outcome)
@@ -68,7 +68,7 @@ func checkBundleInvariants(b *Bundle, outcome *fhir.OperationOutcome) {
 		if entry.Search != nil && bundleType != BundleTypeSearchset {
 			fhir.AddIssue(outcome, fhir.SeverityError, fhir.IssueTypeInvalid,
 				path+".search",
-				fmt.Sprintf("entry.search is only allowed in a searchset bundle, not %s (bdl-2)", bundleType))
+				"entry.search is only allowed in a searchset bundle (bdl-2)")
 		}
 		checkEntryRequestResponse(entry, path, bundleType, outcome)
 	}

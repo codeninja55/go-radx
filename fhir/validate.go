@@ -16,13 +16,9 @@ package fhir
 // OperationOutcome with an issue, never a crash. It never leaks PHI: every issue names
 // an element, a path, a resource type, or a code, never a patient value (PRD §9.1).
 //
-// Validation is data-driven by a per-resource descriptor the generator emits and each
-// release package registers at init time, so there is no per-call StructureDefinition
-// lookup and no metadata reflection on the validation path: the descriptor carries the
-// required paths, the choice groups, and the required bindings as typed closures over
-// the concrete resource. A resource whose type has no registered descriptor (a
-// hand-written type not yet covered) is reported as a single unvalidated-type issue
-// rather than silently passing, so the gap is visible instead of a false "valid".
+// Each release registers generated descriptors and indexes nested fields at
+// init time. Validate runs the descriptor, then walks the indexed fields for
+// nested bindings and opaque resources. A missing descriptor yields a warning.
 func (reg *Registry) Validate(r Resource) *OperationOutcome {
 	outcome := &OperationOutcome{}
 	if r == nil || isNilResource(r) {
@@ -34,6 +30,10 @@ func (reg *Registry) Validate(r Resource) *OperationOutcome {
 		return outcome
 	}
 
+	if _, raw := r.(*RawResource); raw {
+		AddIssue(outcome, SeverityError, IssueTypeStructure, "resourceType", unknownContained)
+		return outcome
+	}
 	resourceType := r.ResourceType()
 	if resourceType == "" {
 		outcome.add(OutcomeIssue{
@@ -56,6 +56,7 @@ func (reg *Registry) Validate(r Resource) *OperationOutcome {
 	}
 
 	descriptor.validate(r, resourceType, outcome)
+	reg.validateNested(r, resourceType, outcome)
 	return outcome
 }
 
@@ -69,15 +70,8 @@ func Validate(r Resource) *OperationOutcome {
 
 // ValidationDescriptor is the generated, per-resource validation metadata the engine
 // consumes. Each release package emits one descriptor per concrete resource and
-// registers it at init time, keyed by the resource's resourceType. Every check is a
-// typed closure over the concrete resource rather than a reflective field walk, so the
-// validation path takes no metadata reflection and no spec lookup: the generator has
-// already resolved which elements are required, which form a choice group, and which
-// carry a required binding, and emits a closure that reads exactly those fields.
-//
-// A closure is handed the resource as the Resource interface and asserts it to the
-// concrete type once; the engine never inspects field shapes itself. The closures are
-// generated, so they always match the resource they are registered for.
+// registers it at init time, keyed by the resource's resourceType. Its typed
+// closures check the concrete resource without a runtime spec lookup.
 type ValidationDescriptor struct {
 	// Required reports the required elements that are absent on the resource. Each
 	// returned path names a missing required element (for example "Patient.name");
@@ -119,9 +113,7 @@ type ValidationDescriptor struct {
 }
 
 // BindingIssue is one required-binding violation reported by a descriptor's Bindings
-// closure: the element path and the diagnostic naming the binding and the offending
-// code. The diagnostic is built from the binding name and the code token, both of
-// which are coded values, not patient data, so it carries no PHI.
+// closure. The diagnostic names the binding and never includes the rejected value.
 type BindingIssue struct {
 	// Expression is the element path of the offending code field.
 	Expression string

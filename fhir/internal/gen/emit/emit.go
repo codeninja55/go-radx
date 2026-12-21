@@ -210,7 +210,7 @@ func EmitEnums(e Enums) ([]byte, error) {
 func enumImports(enums []plan.PlannedEnum) []string {
 	for _, e := range enums {
 		if !e.NotInlined {
-			return []string{"github.com/codeninja55/go-radx/fhir"}
+			return []string{"github.com/codeninja55/go-radx/fhir", "reflect"}
 		}
 	}
 	return nil
@@ -270,6 +270,11 @@ func (d Descriptors) NeedsStrconv() bool {
 func descriptorNeedsStrconv(vd plan.ValidationDescriptor) bool {
 	if callsNeedStrconv(vd.RequiredCalls) || callsNeedStrconv(vd.LexicalCalls) || checksNeedStrconv(vd.Primitives) {
 		return true
+	}
+	for _, binding := range vd.Bindings {
+		if binding.Repeats {
+			return true
+		}
 	}
 	for _, h := range vd.Helpers {
 		if callsNeedStrconv(h.RequiredCalls) || callsNeedStrconv(h.LexicalCalls) || checksNeedStrconv(h.Primitives) {

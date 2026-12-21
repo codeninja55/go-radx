@@ -8,6 +8,18 @@ import (
 {{- end }}
 )
 {{ end }}
+{{- if .Imports }}
+// requiredBindings associates closed code types with their release's membership checks.
+func requiredBindings() map[reflect.Type]func(string) bool {
+	return map[reflect.Type]func(string) bool{
+{{- range .Enums }}
+{{- if not .NotInlined }}
+		reflect.TypeFor[{{ .GoName }}](): valid{{ .GoName }},
+{{- end }}
+{{- end }}
+	}
+}
+{{ end }}
 {{- range .Enums }}
 {{- if .NotInlined }}
 // {{ .GoName }} is the FHIR required binding {{ printf "%q" .FHIRName }}

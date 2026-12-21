@@ -258,7 +258,7 @@ func init() {
 			for i := range v.Category {
 				if !validAllergyIntoleranceCategory(string(v.Category[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "AllergyIntolerance.category",
+						Expression:  "AllergyIntolerance.category[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required AllergyIntoleranceCategory value set",
 					})
 				}
@@ -1941,7 +1941,7 @@ func init() {
 			for i := range v.Purpose {
 				if !validEligibilityRequestPurpose(string(v.Purpose[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "CoverageEligibilityRequest.purpose",
+						Expression:  "CoverageEligibilityRequest.purpose[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required EligibilityRequestPurpose value set",
 					})
 				}
@@ -2033,7 +2033,7 @@ func init() {
 			for i := range v.Purpose {
 				if !validEligibilityResponsePurpose(string(v.Purpose[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "CoverageEligibilityResponse.purpose",
+						Expression:  "CoverageEligibilityResponse.purpose[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required EligibilityResponsePurpose value set",
 					})
 				}
@@ -3913,7 +3913,7 @@ func init() {
 			for i := range v.FhirVersion {
 				if !validFHIRVersion(string(v.FhirVersion[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "ImplementationGuide.fhirVersion",
+						Expression:  "ImplementationGuide.fhirVersion[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required FHIRVersion value set",
 					})
 				}
@@ -5357,7 +5357,7 @@ func init() {
 			for i := range v.PermittedDataType {
 				if !validObservationDataType(string(v.PermittedDataType[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "ObservationDefinition.permittedDataType",
+						Expression:  "ObservationDefinition.permittedDataType[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required ObservationDataType value set",
 					})
 				}
@@ -5421,7 +5421,7 @@ func init() {
 			for i := range v.Resource {
 				if !validResourceType(string(v.Resource[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "OperationDefinition.resource",
+						Expression:  "OperationDefinition.resource[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required ResourceType value set",
 					})
 				}
@@ -6046,7 +6046,7 @@ func init() {
 			for i := range v.SubjectType {
 				if !validResourceType(string(v.SubjectType[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "Questionnaire.subjectType",
+						Expression:  "Questionnaire.subjectType[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required ResourceType value set",
 					})
 				}
@@ -6648,7 +6648,7 @@ func init() {
 			for i := range v.Base {
 				if !validResourceType(string(v.Base[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "SearchParameter.base",
+						Expression:  "SearchParameter.base[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required ResourceType value set",
 					})
 				}
@@ -6668,7 +6668,7 @@ func init() {
 			for i := range v.Target {
 				if !validResourceType(string(v.Target[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "SearchParameter.target",
+						Expression:  "SearchParameter.target[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required ResourceType value set",
 					})
 				}
@@ -6676,7 +6676,7 @@ func init() {
 			for i := range v.Comparator {
 				if !validSearchComparator(string(v.Comparator[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "SearchParameter.comparator",
+						Expression:  "SearchParameter.comparator[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required SearchComparator value set",
 					})
 				}
@@ -6684,7 +6684,7 @@ func init() {
 			for i := range v.Modifier {
 				if !validSearchModifierCode(string(v.Modifier[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "SearchParameter.modifier",
+						Expression:  "SearchParameter.modifier[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required SearchModifierCode value set",
 					})
 				}

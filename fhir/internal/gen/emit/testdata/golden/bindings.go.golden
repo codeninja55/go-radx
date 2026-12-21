@@ -4,7 +4,15 @@ package r5
 
 import (
 	"github.com/codeninja55/go-radx/fhir"
+	"reflect"
 )
+
+// requiredBindings associates closed code types with their release's membership checks.
+func requiredBindings() map[reflect.Type]func(string) bool {
+	return map[reflect.Type]func(string) bool{
+		reflect.TypeFor[AdministrativeGender](): validAdministrativeGender,
+	}
+}
 
 // AdministrativeGender is the closed Go enum for the FHIR required binding "AdministrativeGender"
 // (http://hl7.org/fhir/ValueSet/administrative-gender). Only the codes in the bound value set are valid; strict decode

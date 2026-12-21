@@ -84,7 +84,7 @@ func init() {
 			for i := range v.{{ .GoName }} {
 				if !{{ .Validator }}(string(v.{{ .GoName }}[i])) {
 					issues = append(issues, fhir.BindingIssue{
-						Expression:  "{{ .Path }}",
+						Expression:  "{{ .Path }}[" + strconv.Itoa(i) + "]",
 						Diagnostics: "code is not in the required {{ .EnumName }} value set",
 					})
 				}

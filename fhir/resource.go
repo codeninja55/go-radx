@@ -20,6 +20,7 @@
 package fhir
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -55,12 +56,19 @@ var (
 // checked-decode contract the prototype lacked: its UnmarshalResource[T] decoded
 // the bytes into T without ever comparing the discriminator (Codex FHIR-003).
 //
-// A payload whose "resourceType" is absent or empty also fails, with
-// ErrResourceTypeMismatch, because a resource with no discriminator cannot be
-// asserted to be a T. The error names both discriminators (the payload's and T's),
-// never any patient value.
+// An absent or empty "resourceType" returns ErrUnknownResourceType. A mismatch
+// names only the expected discriminator to avoid exposing untrusted input.
 func Unmarshal[T Resource](data []byte) (T, error) {
+	return UnmarshalWithMode[T](defaultRegistry, data, DecodeStrict)
+}
+
+// UnmarshalWithMode checks the payload and the target's release in both modes.
+// Use the release package's wrapper to supply the registry that owns T.
+func UnmarshalWithMode[T Resource](reg *Registry, data []byte, mode DecodeMode) (T, error) {
 	var zero T
+	if reg == nil {
+		return zero, errors.New("fhir: decode requires a registry")
+	}
 
 	payloadType, err := peekResourceType(data)
 	if err != nil {
@@ -84,7 +92,12 @@ func Unmarshal[T Resource](data []byte) (T, error) {
 			ErrResourceTypeMismatch, wantType)
 	}
 
-	if err := json.Unmarshal(data, target); err != nil {
+	// The release-agnostic Unmarshal accepts unregistered static types.
+	// An explicit registry must own the target, even for strict decoding.
+	if reg != defaultRegistry && !reg.Contains(target) {
+		return zero, fmt.Errorf("fhir: %w: target %T is not registered in this release", ErrUnknownResourceType, target)
+	}
+	if err := reg.decodeResource(data, target, mode); err != nil {
 		return zero, fmt.Errorf("fhir: decode %s: %w", wantType, mapDecodeError(err))
 	}
 	return target, nil
@@ -115,18 +128,33 @@ func As[T Resource](r Resource) (T, bool) {
 // guessing a type. Because the registry is release-scoped, the returned dynamic type
 // is always of the release that owns this Registry.
 func (reg *Registry) UnmarshalResource(data []byte) (Resource, error) {
+	return reg.UnmarshalResourceWithMode(data, DecodeStrict)
+}
+
+// UnmarshalResourceWithMode applies a per-call policy to a registered resource.
+func (reg *Registry) UnmarshalResourceWithMode(data []byte, mode DecodeMode) (Resource, error) {
+	return reg.unmarshalResource(data, mode, false)
+}
+
+func (reg *Registry) unmarshalResource(data []byte, mode DecodeMode, contained bool) (Resource, error) {
 	resourceType, err := peekResourceType(data)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrUnknownResourceType) {
 		return nil, err
 	}
 
 	factory, ok := reg.lookupFactory(resourceType)
 	if !ok {
+		if contained && mode == DecodeLenient && bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) {
+			return &RawResource{raw: bytes.Clone(data), resourceType: resourceType}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 		return nil, fmt.Errorf("fhir: %w", ErrUnknownResourceType)
 	}
 
 	r := factory()
-	if err := json.Unmarshal(data, r); err != nil {
+	if err := reg.decodeResource(data, r, mode); err != nil {
 		return nil, fmt.Errorf("fhir: decode %s: %w", resourceType, mapDecodeError(err))
 	}
 	return r, nil

@@ -97,8 +97,8 @@ func (d *DomainResource) ResolveContained(id string) (fhir.Resource, error) {
 		}
 		cid, ok := resourceID(c)
 		if !ok {
-			malformed = append(malformed, fmt.Errorf("%w: contained[%d] (%s) has no addressable id",
-				ErrContained, i, c.ResourceType()))
+			malformed = append(malformed, fmt.Errorf("%w: contained[%d] has no addressable id",
+				ErrContained, i))
 			continue
 		}
 		if cid == id && match == nil {
@@ -283,7 +283,7 @@ func containedIndex(r fhir.Resource) (map[string]struct{}, []error) {
 		}
 		id, ok := resourceID(c)
 		if !ok {
-			malformed = append(malformed, fmt.Errorf("contained[%d] (%s) has no addressable id", i, c.ResourceType()))
+			malformed = append(malformed, fmt.Errorf("contained[%d] has no addressable id", i))
 			continue
 		}
 		ids[id] = struct{}{}

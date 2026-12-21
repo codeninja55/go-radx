@@ -2,6 +2,7 @@ package fhir
 
 import (
 	"errors"
+	"maps"
 	"reflect"
 	"sync"
 )
@@ -42,6 +43,8 @@ type Factory func() Resource
 type Registry struct {
 	factoryMu sync.RWMutex
 	factory   map[string]Factory
+	bindings  map[reflect.Type]func(string) bool
+	objects   map[reflect.Type]*objectPlan
 
 	validationMu sync.RWMutex
 	validation   map[string]ValidationDescriptor
@@ -60,6 +63,14 @@ func NewRegistry() *Registry {
 		validation: map[string]ValidationDescriptor{},
 		summary:    map[string]SummaryDescriptor{},
 	}
+}
+
+// NewRegistryWithBindings creates a release registry with generated closed-code validators.
+func NewRegistryWithBindings(bindings map[reflect.Type]func(string) bool) *Registry {
+	reg := NewRegistry()
+	reg.bindings = maps.Clone(bindings)
+	reg.objects = make(map[reflect.Type]*objectPlan)
+	return reg
 }
 
 // RegisterFactory records the constructor for a resourceType. It exists for the
@@ -83,6 +94,12 @@ func (reg *Registry) RegisterFactory(resourceType string, f Factory) {
 	defer reg.factoryMu.Unlock()
 	if _, exists := reg.factory[resourceType]; exists {
 		panic("fhir: RegisterFactory: duplicate factory for resourceType " + resourceType)
+	}
+	if reg.objects != nil {
+		t := reflect.TypeOf(f())
+		if t != nil && t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct {
+			reg.planObject(t.Elem())
+		}
 	}
 	reg.factory[resourceType] = f
 }

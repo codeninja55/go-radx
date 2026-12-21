@@ -336,16 +336,19 @@ const (
 func ParseAdministrativeGender(s string) (AdministrativeGender, error)
 ```
 
-The unknown-code policy is explicit and uniform. On **unmarshal**, the generated enum's `UnmarshalJSON` applies the
-strict rule by default: an out-of-set code is rejected with `ErrUnknownCode`, wrapped with the binding name and the
-offending code token (never a patient value), so a non-conformant payload fails closed rather than silently populating a
-required field. `ParseXxx` always applies the same strict rule regardless of any decode mode. Lenient retention is the
-opt-in alternative, threaded explicitly as `fhir.DecodeLenient` through the boundary helper `fhir.DecodeCode`: under
-lenient decode an out-of-set code is retained verbatim for `Validate` to surface as an `OperationOutcome` issue, so a
-consumer ingesting partially-conformant data from the wild can inspect rather than reject. The mode is a value, not a
-process-wide toggle, so two concurrent decodes never race on a shared policy. This is binding safety at the JSON
-boundary, which is where Go can enforce it — not at every literal assignment, which Go's type system cannot enforce
-(PRD §6.3).
+Both releases default to strict decoding. Generated enum decoders and `ParseXxx` reject out-of-set codes with `fhir.ErrUnknownCode`.
+Errors identify the binding and omit the rejected token.
+
+Pass `fhir.DecodeLenient` to the release's `UnmarshalWithMode[T]` or `UnmarshalResourceWithMode` for one call.
+Closed codes retain the supplied string, including an empty string, through a JSON round-trip.
+This applies to datatypes, backbone elements, Bundle entry resources and registered contained resources.
+`Validate` reports each invalid code at its indexed field path without disclosing its value.
+
+Only a contained object with an absent, empty or unregistered discriminator becomes a `*fhir.RawResource`.
+Its `RawJSON()` method returns the original object bytes. Normal JSON marshaling can change whitespace and escaping.
+Validation flags the contained entry as a structural error and treats its contents as opaque.
+Top-level and Bundle entry resources still require a registered discriminator.
+A decode error in a known resource propagates to the caller.
 
 ### Terminology loading and scope boundary
 
@@ -389,7 +392,7 @@ them: it emits the faithful generated supersets (every field of the R5 `Structur
 sealed setters, required-binding `code` fields as closed enums, and the base members embedded), the hand-written files
 and the generator exclusion are gone, and the converter and the walking-skeleton end-to-end test read the generated
 shapes. The required-binding code fields (`status`, `intent`) are now typed `*RequestStatus` / `*RequestIntent` /
-`*DiagnosticReportStatus` / `*ImagingStudyStatus`, so an out-of-set code is rejected at the JSON boundary, completing
+`*DiagnosticReportStatus` / `*ImagingStudyStatus`, so strict decoding rejects an out-of-set code, completing
 FHIR-013 enforcement on these types. The hand-written `Bundle` builders and the reference-resolution / integrity helpers
 remain the single documented hand-written exception (the `bdl-*` prose invariants the `StructureDefinition` does not
 express); they extend the generated types and live in clearly-named files (`bundle_builders.go`,
@@ -648,12 +651,9 @@ A field typed as the abstract `Resource` interface — `Bundle.entry.resource`, 
 `Bundle.entry.response.outcome`, `Parameters.parameter.resource`, and `DomainResource.contained` — cannot be decoded
 by the standard codec, which has no concrete type to unmarshal a resource object into. The generated `UnmarshalJSON`
 lifts each such key out of the raw object (the same `SplitRawObject`/`TakeRawField` mechanism) and routes its bytes
-through
-`fhir.UnmarshalResource` (peek `resourceType`, dispatch via the factory registry), so the value behind the interface is
-the correct concrete type — recoverable with `fhir.As[T]` or a type switch — and a multi-resource-type `searchset`
-Bundle round-trips. A repeating resource field (`contained`) routes through `fhir.UnmarshalResourceSlice`, which fails
-the whole decode (it never returns a partial slice) if any element's `resourceType` is absent, empty, or unregistered;
-an absent or unknown discriminator on any such field is an `ErrUnknownResourceType`, never a panic.
+through the release's registry. Use `fhir.As[T]` or a type switch to recover the concrete resource.
+By default, an absent, empty or unregistered discriminator fails the whole decode with `fhir.ErrUnknownResourceType`.
+With `fhir.DecodeLenient`, only `contained` accepts such objects as `*fhir.RawResource`.
 
 ### Summary modes
 
@@ -693,9 +693,7 @@ supported" error rather than producing non-conformant output (PRD §9.2 fail-clo
 go-radx validation is **structural and binding-level**, not full Implementation-Guide profile validation. It checks what
 can be checked from the base `StructureDefinition` for a release; it does not assert US Core or any other IG. Phases:
 
-1. **`resourceType` integrity.** On unmarshal and on polymorphic dispatch (`contained`, `Bundle.entry.resource`), the
-   discriminator is verified against the target type; mismatch and unknown types are errors, not silent successes
-   (Codex FHIR-003, FHIR-004, FHIR-011).
+1. **`resourceType` integrity.** Strict decoding checks every discriminator. Lenient decoding allows opaque contained objects.
 2. **Cardinality and required presence.** Required (`min >= 1`) **non-choice** elements must be *present* — at the top
    level and inside backbone elements at every depth (`Bundle.entry[i].request.method`, `ImagingStudy.series[i].uid`),
    including the recursive `Extension.url` requirement — where presence is tracked separately from value. A required
@@ -726,13 +724,10 @@ an error or an issue, not a crash.
 
 ### The validation engine and its descriptor
 
-`fhir.Validate(r Resource) *fhir.OperationOutcome` is release-agnostic: it validates any release's resource through the
-root `Resource` interface and returns a root-package `OperationOutcome` (a lightweight in-process result, distinct from
-the on-the-wire `r5.OperationOutcome` resource). It reports **every** issue it finds in one pass rather than stopping at
-the first, so a caller sees the full set, and it folds issues from all phases into one outcome.
+Use `r4.Validate` or `r5.Validate` with a resource from the same release.
+Both return a `*fhir.OperationOutcome` that collects the findings from all checks.
 
-The engine is **data-driven by a generated per-resource validation descriptor**, not by call-time reflection over the
-resource. The generator emits one descriptor per resource into `fhir/r5/validation_descriptors.go`; each release package
+The generator emits one descriptor per resource. Each release package
 registers its descriptors with the root engine at package-init time, keyed by `resourceType`, exactly as the
 `resourceType`→factory registry is populated. A descriptor carries the resource's required elements (top-level and
 inside backbone elements, walked through generated per-backbone helper functions that name the exact occurrence, for
@@ -744,9 +739,12 @@ The lexical checks call hand-written per-release validators (`fhir/r5/primitive_
 rules the regexes alone do not carry: a `dateTime` with hours and minutes SHALL carry a timezone offset, and dates
 SHALL be valid calendar dates. A lexical issue names the element path and the primitive type, never the offending
 value — a date can itself be PHI. The required walk also enforces `Extension.url` (1..1) recursively over a
-resource's `extension` and `modifierExtension` arrays, the same requirement fhir.resources enforces upstream. There is
-no metadata reflection on the validation path: which elements are required, which form a choice group, and which carry a
-required binding are all resolved at generate time. The descriptor file regenerates byte-for-byte like the rest of the
+resource's `extension` and `modifierExtension` arrays, the same requirement fhir.resources enforces upstream.
+
+The generator associates each closed code type with its membership check.
+At registration, each release uses reflection to index the fields that lead to codes or nested resources.
+Lenient decoding and nested validation use those field indexes to traverse values without reading definitions at runtime.
+The descriptor file regenerates byte-for-byte like the rest of the
 tree (`TestRegenerationByteForByte`, `gen:verify`). A resource whose type has no registered descriptor is reported as a
 single `warning`-severity issue rather than silently passing, so a coverage gap is visible, not a false "valid".
 
@@ -772,11 +770,9 @@ elements for two check families: required presence (a backbone's own `min >= 1` 
 every depth, with the recursive `Extension.url` requirement over `extension`/`modifierExtension`) and primitive lexical
 validity (`date`/`dateTime`/`time`/`instant` per the official release regexes, calendar-day and offset-with-time prose
 rules included, Codex FHIR-008) — `decimal` already preserves lexical precision through `fhir.Decimal` (FHIR-009), and
-required-binding codes are validated against their closed enum. Still deferred: **required choice (`[x]`) presence at
-any level** (a `1..1` choice element with no branch set is not reported missing — top-level or nested; only choice
-*mutual exclusion* is checked, and only at the top level), choice mutual exclusion and required-binding checks
-**inside** backbones, and everything **inside complex datatypes** — a required `Narrative.status` or `Signature.when`,
-a `Period.start` or `Timing.event` date value, and extensions attached below the resource's own arrays are not walked.
+required-binding codes are checked at every modelled depth.
+Choice presence at any depth and nested choice mutual exclusion remain outside the fast checks.
+Complex datatypes still have gaps in required presence, lexical validation and extension checks.
 The HL7 FHIR validator (the conformance gate) covers that remaining depth; `Validate` is the fast in-process structural
 gate. The workflow resources (`ServiceRequest`, `DiagnosticReport`,
 `ImagingStudy`) carry generated descriptors like every other generated resource, so their required elements — down to
@@ -883,7 +879,7 @@ patient.Gender = &g
 
 // An unknown code is rejected at the boundary, not coerced to a default.
 if _, err := r5.ParseAdministrativeGender("M"); err != nil {
-    // err: `"M" is not a valid AdministrativeGender (required binding: male|female|other|unknown)`
+    // errors.Is(err, fhir.ErrUnknownCode) is true.
 }
 ```
 

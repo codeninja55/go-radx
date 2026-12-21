@@ -74,6 +74,14 @@ func BenchmarkMarshalSearchSetBundle(b *testing.B) {
 // at scale. The encoded bytes are produced once outside the timed loop; SetBytes reports the
 // throughput and ReportAllocs the decode allocation profile.
 func BenchmarkUnmarshalSearchSetBundle(b *testing.B) {
+	benchmarkUnmarshalSearchSet(b, fhir.DecodeStrict)
+}
+
+func BenchmarkUnmarshalSearchSetBundleLenient(b *testing.B) {
+	benchmarkUnmarshalSearchSet(b, fhir.DecodeLenient)
+}
+
+func benchmarkUnmarshalSearchSet(b *testing.B, mode fhir.DecodeMode) {
 	bundle := largeSearchSet(b)
 	encoded, err := r5.MarshalSummary(bundle, fhir.SummaryFull)
 	if err != nil {
@@ -82,7 +90,7 @@ func BenchmarkUnmarshalSearchSetBundle(b *testing.B) {
 	b.SetBytes(int64(len(encoded)))
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := r5.UnmarshalResource(encoded); err != nil {
+		if _, err := r5.UnmarshalResourceWithMode(encoded, mode); err != nil {
 			b.Fatalf("unmarshal: %v", err)
 		}
 	}
