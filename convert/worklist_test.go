@@ -1,0 +1,258 @@
+package convert
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codeninja55/go-radx/dicom"
+	"github.com/codeninja55/go-radx/dimse"
+	"github.com/codeninja55/go-radx/fhir/r5"
+)
+
+type worklistSCP []*dicom.DataSet
+
+func (items worklistSCP) Find(ctx context.Context, _ *dicom.DataSet, _ dimse.QueryLevel, _ dimse.OpInfo) iter.Seq2[dimse.Status, *dicom.DataSet] {
+	return func(yield func(dimse.Status, *dicom.DataSet) bool) {
+		for _, item := range items {
+			if ctx.Err() != nil || !yield(dimse.StatusWorklistPending, item) {
+				return
+			}
+		}
+	}
+}
+
+func scheduledStep(suffix string) WorklistStep {
+	return WorklistStep{
+		AccessionNumber:          "ACC-" + suffix,
+		StudyInstanceUID:         dicom.UID("2.25.12345" + suffix),
+		RequestedProcedureID:     "RP-" + suffix,
+		ScheduledProcedureStepID: "SPS-" + suffix,
+		StationAETitle:           "SCANNER" + suffix,
+		Modality:                 "CT",
+		Start:                    time.Date(2026, 12, 1, 9, 30, 0, 0, time.FixedZone("AEST", 10*3600)),
+	}
+}
+
+func TestORMToWorklistCFind(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01",
+		"PID|||PAT-1||Test^One\rORC|NW|COMMON|FILL-1\rOBR|1|PLAC-1||HEAD^Head CT\r"+
+			"PID|||PAT-2||Test^Two\rORC|NW|PLAC-2|COMMON\rOBR|1||FILL-2|CHEST^Chest MR\r")
+	steps := []WorklistStep{scheduledStep("1"), scheduledStep("2")}
+	steps[1].Modality = "MR"
+	results, err := ORMToWorklistItems(msg, steps)
+	if err != nil || len(results) != 2 {
+		t.Fatalf("got %d groups, want two: %v", len(results), err)
+	}
+	var items worklistSCP
+	for i, result := range results {
+		if result.Group != i+1 || result.Item == nil || result.Report == nil || result.Err != nil {
+			t.Fatalf("unexpected result for group %d: %v", i+1, result.Err)
+		}
+		items = append(items, result.Item)
+	}
+	contexts := dimse.BasicWorklistContexts()
+	addr := startDIMSESCP(t, contexts, items)
+	scu, err := dimse.NewAE("MWL-SCU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	assoc, err := scu.Associate(ctx, addr, "SKEL-SCP", contexts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assoc.Release(ctx)
+
+	var matches, successes int
+	for status, ds := range assoc.FindWorklist(ctx, dimse.NewWorklistQuery()) {
+		if status.IsSuccess() && ds == nil {
+			successes++
+			continue
+		}
+		if !status.IsPending() || ds == nil || matches >= len(steps) {
+			t.Fatalf("unexpected worklist response: %s", status)
+		}
+		suffix := []string{"1", "2"}[matches]
+		checkWorklistValue(t, ds, dicom.TagPatientID, "PAT-"+suffix)
+		checkWorklistValue(t, ds, dicom.TagPatientName, []string{"Test^One", "Test^Two"}[matches])
+		checkWorklistValue(t, ds, dicom.TagPlacerOrderNumberImagingServiceRequest, "PLAC-"+suffix)
+		checkWorklistValue(t, ds, dicom.TagFillerOrderNumberImagingServiceRequest, "FILL-"+suffix)
+		checkWorklistValue(t, ds, dicom.TagAccessionNumber, "ACC-"+suffix)
+		checkWorklistValue(t, ds, dicom.TagRequestedProcedureID, "RP-"+suffix)
+		checkWorklistValue(t, ds, dicom.TagStudyInstanceUID, string(steps[matches].StudyInstanceUID))
+		checkWorklistValue(t, ds, dicom.TagRequestedProcedureDescription, []string{"Head CT", "Chest MR"}[matches])
+		checkWorklistValue(t, ds, dicom.TagTimezoneOffsetFromUTC, "+1000")
+		seq, ok := ds.GetSequence(dicom.TagScheduledProcedureStepSequence)
+		if !ok || seq.Len() != 1 {
+			t.Fatal("expected one scheduled procedure step")
+		}
+		for step := range seq.Items() {
+			checkWorklistValue(t, step.DataSet, dicom.TagScheduledProcedureStepID, "SPS-"+suffix)
+			checkWorklistValue(t, step.DataSet, dicom.TagScheduledStationAETitle, "SCANNER"+suffix)
+			checkWorklistValue(t, step.DataSet, dicom.TagModality, steps[matches].Modality)
+			checkWorklistValue(t, step.DataSet, dicom.TagScheduledProcedureStepStartDate, "20261201")
+			checkWorklistValue(t, step.DataSet, dicom.TagScheduledProcedureStepStartTime, "093000")
+		}
+		matches++
+	}
+	if err := assoc.LastError(); err != nil || matches != 2 || successes != 1 {
+		t.Fatalf("got %d matches, %d successes: %v", matches, successes, err)
+	}
+}
+
+func checkWorklistValue(t *testing.T, ds *dicom.DataSet, tag dicom.Tag, want string) {
+	t.Helper()
+	if values, ok := ds.GetStrings(tag); !ok || len(values) != 1 || values[0] != want {
+		t.Errorf("%s = %q, want only %q", tag, values, want)
+	}
+}
+
+func TestServiceRequestToWorklist(t *testing.T) {
+	msg := groupMessage(t, "OMG^O19", "PID|||P1^^^HOSP||Test^One\rORC|NW|PLAC|FILL\rOBR|1|||36643-5^Chest XR^LN\r")
+	sr4, _, err := ORMToServiceRequestR4(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr5, _, err := ORMToServiceRequestR5(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := dicom.PersonName{Alphabetic: dicom.NameComponents{FamilyName: "Test", GivenName: "One"}}
+	step := scheduledStep("1")
+	ds4, _, err := ServiceRequestToWorklistR4(sr4, name, step, WithStrictLoss())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sr5.Identifier[0], sr5.Identifier[1] = sr5.Identifier[1], sr5.Identifier[0]
+	ds5, _, err := ServiceRequestToWorklistR5(sr5, name, step, WithStrictLoss())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ds := range []*dicom.DataSet{ds4, ds5} {
+		checkWorklistValue(t, ds, dicom.TagPatientID, "P1")
+		checkWorklistValue(t, ds, dicom.TagIssuerOfPatientID, "HOSP")
+		checkWorklistValue(t, ds, dicom.TagPlacerOrderNumberImagingServiceRequest, "PLAC")
+		checkWorklistValue(t, ds, dicom.TagFillerOrderNumberImagingServiceRequest, "FILL")
+		seq, ok := ds.GetSequence(dicom.TagRequestedProcedureCodeSequence)
+		if !ok || seq.Len() != 1 {
+			t.Fatal("missing requested procedure code")
+		}
+		for item := range seq.Items() {
+			checkWorklistValue(t, item.DataSet, dicom.TagCodeValue, "36643-5")
+			checkWorklistValue(t, item.DataSet, dicom.TagCodingSchemeDesignator, "LN")
+			checkWorklistValue(t, item.DataSet, dicom.TagCodeMeaning, "Chest XR")
+		}
+	}
+	sr5.Identifier = append(sr5.Identifier, r5.Identifier{Value: new("PRIVATE")})
+	ds, report, err := ServiceRequestToWorklistR5(sr5, name, step, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok || ds != nil || len(report.Dropped) == 0 || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatalf("expected a redacted loss error, got %v", err)
+	}
+	sr5.DoNotPerform = new(true)
+	if ds, _, err := ServiceRequestToWorklistR5(sr5, name, step); ds != nil || !errors.Is(err, ErrUnsupportedSource) {
+		t.Fatalf("expected a prohibited order to fail, got %v", err)
+	}
+}
+
+func TestWorklistGroupFailures(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Sample\rORC|NW|P1\rOBR|1|||CT\rORC|CA|P2\rOBR|2|||MR\rORC|NW|P3\rOBR|3|||US\r")
+	steps := []WorklistStep{scheduledStep("1"), scheduledStep("2"), scheduledStep("3")}
+	if items, err := ORMToWorklistItems(msg, steps[:2]); items != nil || !errors.Is(err, ErrMalformedSource) {
+		t.Fatalf("mismatched step count: %v", err)
+	}
+	steps[0].AccessionNumber = "PRIVATE\\OTHER"
+	items, err := ORMToWorklistItems(msg, steps)
+	if !errors.Is(err, ErrMalformedSource) || !errors.Is(err, ErrUnsupportedSource) || strings.Contains(err.Error(), "PRIVATE") || len(items) != 3 {
+		t.Fatalf("expected two redacted group failures: %v", err)
+	}
+	if items[0].Item != nil || items[1].Item != nil || items[2].Err != nil || items[2].Item == nil {
+		t.Fatal("failed orders must keep their own slots")
+	}
+	checkWorklistValue(t, items[2].Item, dicom.TagPlacerOrderNumberImagingServiceRequest, "P3")
+	checkWorklistValue(t, items[2].Item, dicom.TagRequestedProcedureID, "RP-3")
+}
+
+func TestWorklistIdentifiers(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|PLAC\rOBR|1|||XR^Chest XR^LN\r")
+	request, _, err := ORMToServiceRequestR5(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := dicom.PersonName{Alphabetic: dicom.NameComponents{FamilyName: "Test"}}
+	step := scheduledStep("1")
+	step.AccessionNumber = ""
+	appendIdentifier(&request.Identifier, "AC-123", "ACSN")
+	ds, _, err := ServiceRequestToWorklistR5(request, name, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, ds, dicom.TagAccessionNumber, "AC-123")
+	step.AccessionNumber = "OTHER"
+	if ds, _, err := ServiceRequestToWorklistR5(request, name, step); ds != nil || !errors.Is(err, ErrMalformedSource) {
+		t.Fatalf("conflicting accession numbers: %v", err)
+	}
+	step.AccessionNumber = ""
+	appendIdentifier(&request.Identifier, "OTHER", "PLAC")
+	if ds, _, err := ServiceRequestToWorklistR5(request, name, step); ds != nil || !errors.Is(err, ErrMalformedSource) {
+		t.Fatalf("ambiguous placer: %v", err)
+	}
+	request.Identifier = request.Identifier[:1]
+	request.Subject.Type = nil
+	request.Subject.Reference = new("Group/123")
+	if ds, _, err := ServiceRequestToWorklistR5(request, name, step); ds != nil || !errors.Is(err, ErrUnsupportedSource) {
+		t.Fatalf("a group identifier cannot supply a PatientID: %v", err)
+	}
+	request.Subject.Reference = new("https://example.org/fhir/Patient/123/_history/2")
+	ds, _, err = ServiceRequestToWorklistR5(request, name, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, ds, dicom.TagPatientID, "PAT")
+	request.Subject = &r5.Reference{Reference: new("Patient/123")}
+	if ds, _, err := ServiceRequestToWorklistR5(request, name, step); ds != nil || !errors.Is(err, ErrMissingIdentifier) {
+		t.Fatalf("a reference URL cannot supply a PatientID: %v", err)
+	}
+}
+
+func TestWorklistOrderPairs(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|COMMON\r"+
+		"OBR|1|PLAC1||CT^Head^LOCAL\rOBR|2|PLAC2||MR^Head\\F\\neck^DCM\r")
+	steps := []WorklistStep{scheduledStep("1"), scheduledStep("2")}
+	results, err := ORMToWorklistItems(msg, steps, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok || len(results) != 2 || results[0].Item != nil || results[1].Item == nil {
+		t.Fatalf("expected only the local coding to fail: %v", err)
+	}
+	checkWorklistValue(t, results[1].Item, dicom.TagPlacerOrderNumberImagingServiceRequest, "PLAC2")
+	checkWorklistValue(t, results[1].Item, dicom.TagRequestedProcedureDescription, "Head|neck")
+}
+
+func TestInvalidWorklistStep(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|PLAC\rOBR|1|||XR\r")
+	for _, tc := range []struct {
+		name   string
+		change func(*WorklistStep)
+		want   error
+	}{
+		{"missing ID", func(s *WorklistStep) { s.RequestedProcedureID = "" }, ErrMissingIdentifier},
+		{"invalid UID", func(s *WorklistStep) { s.StudyInstanceUID = "01.2" }, ErrMalformedSource},
+		{"missing time", func(s *WorklistStep) { s.Start = time.Time{} }, ErrMalformedSource},
+		{"submicrosecond time", func(s *WorklistStep) { s.Start = s.Start.Add(1) }, ErrMalformedSource},
+		{"station", func(s *WorklistStep) { s.StationAETitle = "ÉQUIPE" }, ErrMalformedSource},
+		{"modality", func(s *WorklistStep) { s.Modality = "ct" }, ErrMalformedSource},
+		{"oversized ID", func(s *WorklistStep) { s.ScheduledProcedureStepID = strings.Repeat("a", 17) }, ErrMalformedSource},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			step := scheduledStep("1")
+			tc.change(&step)
+			items, err := ORMToWorklistItems(msg, []WorklistStep{step})
+			if !errors.Is(err, tc.want) || len(items) != 1 || items[0].Item != nil {
+				t.Fatalf("expected a failed group: %v", err)
+			}
+		})
+	}
+}

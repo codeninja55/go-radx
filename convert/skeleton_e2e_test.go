@@ -68,12 +68,17 @@ func (m *memWebStore) RetrieveInstance(_ context.Context, p dicomweb.ResourcePat
 // address and the recording handler.
 func startDIMSEStoreSCP(t *testing.T) (string, *recordingStoreSCP) {
 	t.Helper()
+	h := &recordingStoreSCP{}
+	return startDIMSESCP(t, dimse.StorageContexts(), h), h
+}
+
+func startDIMSESCP(t *testing.T, contexts []dimse.PresentationContext, handler any) string {
+	t.Helper()
 	ae, err := dimse.NewAE(dimse.AETitle("SKEL-SCP"))
 	if err != nil {
 		t.Fatalf("NewAE: %v", err)
 	}
-	h := &recordingStoreSCP{}
-	srv := dimse.NewServer(ae, dimse.StorageContexts(), h)
+	srv := dimse.NewServer(ae, contexts, handler)
 
 	served := make(chan error, 1)
 	go func() { served <- srv.ListenAndServe(context.Background(), "127.0.0.1:0") }()
@@ -92,7 +97,7 @@ func startDIMSEStoreSCP(t *testing.T) (string, *recordingStoreSCP) {
 		_ = srv.Shutdown(ctx)
 		<-served
 	})
-	return srv.Addr().String(), h
+	return srv.Addr().String()
 }
 
 // TestSkeletonEndToEnd is the M2 acceptance proof: it drives all six skeleton
