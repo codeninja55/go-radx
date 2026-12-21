@@ -104,7 +104,10 @@ func (reg *Registry) decodeObject(data []byte, dst reflect.Value, plan *objectPl
 			return fmt.Errorf("%s: %w", field.name, err)
 		}
 	}
-	delete(obj, "resourceType")
+	// Backbones such as Subscription.filterBy use resourceType as data.
+	if _, resource := dst.Addr().Interface().(Resource); resource {
+		delete(obj, "resourceType")
+	}
 	if len(obj) == 0 {
 		return nil
 	}

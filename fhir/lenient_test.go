@@ -110,6 +110,16 @@ func checkRoundTrip(t *testing.T, resource fhir.Resource, input string) {
 	}
 }
 
+func TestLenientSubscriptionFilter(t *testing.T) {
+	const input = `{"resourceType":"Subscription","filterBy":[{"resourceType":"Observation","filterParameter":"status","value":"final","comparator":"private"}]}`
+	sub, err := r5.UnmarshalWithMode[*r5.Subscription]([]byte(input), fhir.DecodeLenient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkRoundTrip(t, sub, input)
+	checkIssue(t, r5.Validate(sub), "Subscription.filterBy[0].comparator", "private")
+}
+
 func TestNestedLenientBundle(t *testing.T) {
 	const opaque = `{ "resourceType": "VendorResource", "label": "<x>", "value": 1.2300 }`
 	const input = `{"resourceType":"Bundle","type":"collection","entry":[{"resource":{
