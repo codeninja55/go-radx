@@ -12,6 +12,7 @@ legacy codebase (`legacy-main`) and are not continued here.
 
 ### Added
 
+- FHIR R4 and R5 callers can opt into lenient decoding to retain unknown codes and opaque contained resources. `Validate` reports their field paths, and `RawResource.RawJSON()` returns the original contained object bytes. ([#200](https://github.com/codeninja55/go-radx/pull/200))
 - The R4 and R5 converters return one DiagnosticReport per ORU result group or one ServiceRequest per ORM order and request pair. Callers can inspect each group's conversion report and error in message order. ([#198](https://github.com/codeninja55/go-radx/pull/198))
 - `dimse.StorageSyntaxForFile` pairs the data set's SOP Class with the File Meta transfer syntax for negotiation. `Association.StoreFile` sends the Part 10 file through `Store` using that declared syntax. ([#196](https://github.com/codeninja55/go-radx/pull/196))
 - `radx scp` accepts compressed instances by default. Repeat `--transfer-syntax` to select encodings or use
