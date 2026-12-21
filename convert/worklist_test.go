@@ -451,3 +451,21 @@ func TestWorklistEscapedText(t *testing.T) {
 		t.Fatal("literal backslashes must not become a different order number")
 	}
 }
+
+func TestWorklistMultibyteName(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|PLAC\rOBR|1|||XR^Chest XR^LN\r")
+	request, _, err := ORMToServiceRequestR5(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := dicom.PersonName{Alphabetic: dicom.NameComponents{FamilyName: "Test"}, Ideographic: dicom.NameComponents{FamilyName: strings.Repeat("山", 64)}}
+	ds, _, err := ServiceRequestToWorklistR5(request, WorklistPatient{Name: name}, scheduledStep("1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, ds, dicom.TagPatientName, name.String())
+	name.Ideographic.GivenName = "A"
+	if _, _, err := ServiceRequestToWorklistR5(request, WorklistPatient{Name: name}, scheduledStep("1")); !errors.Is(err, ErrMalformedSource) {
+		t.Fatal("overlong name group accepted")
+	}
+}
