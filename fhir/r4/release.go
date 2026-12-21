@@ -21,7 +21,17 @@ import "github.com/codeninja55/go-radx/fhir"
 // is read-only in practice thereafter. It is exported so the generated registration
 // code in this package can reach it across files and so a consumer that wants an
 // explicit release-scoped handle can hold one.
-var Registry = fhir.NewRegistry()
+var Registry = fhir.NewRegistryWithBindings(requiredBindings())
+
+// UnmarshalResourceWithMode dispatches by resourceType with a per-call decode policy.
+func UnmarshalResourceWithMode(data []byte, mode fhir.DecodeMode) (fhir.Resource, error) {
+	return Registry.UnmarshalResourceWithMode(data, mode)
+}
+
+// UnmarshalWithMode checks the resource type and applies mode throughout the resource.
+func UnmarshalWithMode[T fhir.Resource](data []byte, mode fhir.DecodeMode) (T, error) {
+	return fhir.UnmarshalWithMode[T](Registry, data, mode)
+}
 
 // UnmarshalResource decodes FHIR JSON into the concrete R4 resource named by its
 // "resourceType". The returned Resource holds an R4 dynamic type (for example
