@@ -534,3 +534,24 @@ func TestWorklistLongReason(t *testing.T) {
 	}
 	checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, strings.Repeat("é", 64))
 }
+
+func TestWorklistEmptyOrderNumber(t *testing.T) {
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|COMMON^RIS\rOBR|1|\\H\\^BAD|\\N\\^OTHER|CT\r")
+	a, err := ORMToServiceRequestsR4(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ORMToServiceRequestsR5(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x, y := a[0].ServiceRequest.Identifier, b[0].ServiceRequest.Identifier
+	if len(x) != 1 || len(y) != 1 || *x[0].Value != "COMMON" || *y[0].Value != "COMMON" || *x[0].System != "RIS" || *y[0].System != "RIS" {
+		t.Fatal("expected only the common placer and its authority")
+	}
+	items, err := ORMToWorklistItems(msg, []WorklistStep{scheduledStep("1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, items[0].Item, dicom.TagPlacerOrderNumberImagingServiceRequest, "COMMON")
+}

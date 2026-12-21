@@ -217,15 +217,6 @@ func serviceRequests[S any](msg *hl7v2.Message, cfg config, hasSubject bool,
 
 type orderID struct{ value, system, role string }
 
-func orderIDs(msg *hl7v2.Message) []orderID {
-	ids := rawOrderIDs(msg)
-	for i := range ids {
-		ids[i].value, _ = hl7v2.Unescape(ids[i].value, msg.Enc)
-		ids[i].system, _ = hl7v2.Unescape(ids[i].system, msg.Enc)
-	}
-	return ids
-}
-
 // Read the first repetition and subcomponent before charset-aware unescaping.
 func rawOrderComponent(msg *hl7v2.Message, segment string, field, component int) string {
 	seg, ok := msg.Segment(segment)
@@ -239,22 +230,41 @@ func rawOrderComponent(msg *hl7v2.Message, segment string, field, component int)
 	return parts[component-1].Subcomponents[0]
 }
 
+func orderIDs(msg *hl7v2.Message) []orderID {
+	// Match Message.Get's permissive escape handling for FHIR conversions.
+	ids, _ := decodedOrderIDs(msg, func(raw string) (string, bool) {
+		value, _ := hl7v2.Unescape(raw, msg.Enc)
+		return value, true
+	})
+	return ids
+}
+
 // Prefer the OBR's pair-specific EI. Fall back to the common order only
 // when the OBR lacks a value, never mixing EI components.
-func rawOrderIDs(msg *hl7v2.Message) []orderID {
+func decodedOrderIDs(msg *hl7v2.Message, decode func(string) (string, bool)) ([]orderID, error) {
 	var ids []orderID
 	for i, role := range []string{"PLAC", "FILL"} {
-		segment := "OBR"
-		field := i + 2
-		if rawOrderComponent(msg, segment, field, 1) == "" {
-			segment = "ORC"
-		}
-		if value := rawOrderComponent(msg, segment, field, 1); value != "" {
-			system := firstNonEmpty(rawOrderComponent(msg, segment, field, 3), rawOrderComponent(msg, segment, field, 2))
+		for _, segment := range []string{"OBR", "ORC"} {
+			part := func(n int) (string, bool) { return decode(rawOrderComponent(msg, segment, i+2, n)) }
+			value, ok := part(1)
+			if !ok {
+				return nil, malformed("order identifier encoding")
+			}
+			if value == "" {
+				continue
+			}
+			system, ok := part(3)
+			if ok && system == "" {
+				system, ok = part(2)
+			}
+			if !ok {
+				return nil, malformed("order authority encoding")
+			}
 			ids = append(ids, orderID{value, system, role})
+			break
 		}
 	}
-	return ids
+	return ids, nil
 }
 
 func resultStatus(code, target string, report *Report) string {

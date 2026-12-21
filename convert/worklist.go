@@ -82,7 +82,7 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 		WorklistPatient: WorklistPatient{Name: dicom.PersonName{Alphabetic: dicom.NameComponents{
 			FamilyName: name.Family, GivenName: name.Given, MiddleName: name.Middle, Prefix: name.Prefix, Suffix: name.Suffix,
 		}}},
-		ids:       rawOrderIDs(msg),
+
 		procedure: request.UniversalServiceID,
 	}
 	if date, precision, ok := pid.BirthDate.Time(); ok {
@@ -124,12 +124,9 @@ func ormWorklistItem(msg *hl7v2.Message, step WorklistStep, cfg config, report *
 		}
 		*field = decoded
 	}
-	for i := range order.ids {
-		value, ok := msg.UnescapeText(order.ids[i].value)
-		if !ok {
-			return nil, malformed("order identifier encoding")
-		}
-		order.ids[i].value = value
+	order.ids, err = decodedOrderIDs(msg, msg.UnescapeText)
+	if err != nil {
+		return nil, err
 	}
 	if len(pid.AllPatientIDs) > 1 {
 		report.dropped("PID-3", "only the first patient identifier maps to PatientID")
