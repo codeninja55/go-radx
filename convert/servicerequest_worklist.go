@@ -78,7 +78,8 @@ func serviceRequestToWorklist(request any, demographics WorklistPatient, step Wo
 	}
 	encounter.reportUnmapped(noWorklistMapping)
 	requester := src.object("requester")
-	if worklistReference(requester.text("type"), requester.text("reference"), requesterReferenceType) {
+	kind, link := requester.text("type"), requester.text("reference")
+	if (kind != "" || link != "") && worklistReference(kind, link, requesterReferenceType) {
 		requester.remove("type")
 		display := requester.take("display")
 		parsed, err := dicom.ParsePersonName(display)

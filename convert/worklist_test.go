@@ -201,6 +201,22 @@ func TestServiceRequestToWorklist(t *testing.T) {
 		t.Fatalf("incorrect reference losses: %v %v", losses, err)
 	}
 	checkEmptyKeys(t, unmatched, dicom.TagRequestingPhysician, dicom.TagAdmissionID)
+	other.Encounter = sr4.Encounter
+	other.Requester = &r4.Reference{Display: new("Clinic")}
+	unmatched, losses, err = ServiceRequestToWorklistR4(&other, patient, step)
+	if err != nil || len(losses.Dropped) != 1 {
+		t.Fatalf("expected display loss: %v %v", losses, err)
+	}
+	checkEmptyKeys(t, unmatched, dicom.TagRequestingPhysician)
+	if _, _, err := ServiceRequestToWorklistR4(&other, patient, step, WithStrictLoss()); err == nil {
+		t.Fatal("expected strict requester loss")
+	}
+	other.Requester = &r4.Reference{Reference: new("Practitioner/1"), Display: new("Order^Doc")}
+	matched, _, err := ServiceRequestToWorklistR4(&other, patient, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, matched, dicom.TagRequestingPhysician, "Order^Doc")
 	sr4.Requester.Display = new("Order^Doc^^^")
 	normalized, _, err := ServiceRequestToWorklistR4(sr4, patient, step, WithStrictLoss())
 	if err != nil {
