@@ -484,3 +484,31 @@ func TestWorklistMultibyteName(t *testing.T) {
 		t.Fatal("overlong name group accepted")
 	}
 }
+
+func TestWorklistLongReason(t *testing.T) {
+	step := scheduledStep("1")
+	reason := strings.Repeat("é", 65)
+	msg := groupMessage(t, "ORM^O01", "PID|||PAT||Test\rORC|NW|PLAC\rOBR|1|||XR^Chest^LN"+strings.Repeat("|", 27)+"^"+reason+"\r")
+	items, err := ORMToWorklistItems(msg, []WorklistStep{step})
+	if err != nil || len(items[0].Report.Dropped) != 1 {
+		t.Fatalf("expected one omitted reason: %v", err)
+	}
+	if _, ok := items[0].Item.GetString(dicom.TagReasonForTheRequestedProcedure); ok {
+		t.Fatal("reason must not be truncated")
+	}
+	request, _, err := ORMToServiceRequestR4(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patient := WorklistPatient{Name: dicom.PersonName{Alphabetic: dicom.NameComponents{FamilyName: "Test"}}}
+	ds, _, err := ServiceRequestToWorklistR4(request, patient, step, WithStrictLoss())
+	if _, ok := errors.AsType[*LossError](err); !ok || ds != nil || strings.Contains(err.Error(), reason) {
+		t.Fatalf("expected redacted strict loss: %v", err)
+	}
+	request.ReasonCode = []r4.CodeableConcept{{Text: new(strings.Repeat("é", 64))}}
+	ds, _, err = ServiceRequestToWorklistR4(request, patient, step, WithStrictLoss())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWorklistValue(t, ds, dicom.TagReasonForTheRequestedProcedure, strings.Repeat("é", 64))
+}

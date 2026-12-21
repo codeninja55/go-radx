@@ -196,7 +196,9 @@ func (order worklistOrder) item(step WorklistStep, cfg config, report *Report) (
 	ds.SetString(dicom.TagAdmissionID, order.admission)
 	ds.SetString(dicom.TagCurrentPatientLocation, order.location)
 	ds.SetString(dicom.TagRequestedProcedurePriority, order.priority)
-	if order.reason != "" {
+	if utf8.RuneCountInString(order.reason) > 64 {
+		report.dropped("ReasonForTheRequestedProcedure", "reason exceeds the DICOM LO limit of 64 characters")
+	} else if order.reason != "" {
 		ds.SetString(dicom.TagReasonForTheRequestedProcedure, order.reason)
 	}
 	if order.issuer != "" {
