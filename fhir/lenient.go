@@ -145,6 +145,10 @@ func (reg *Registry) decodeField(raw []byte, dst reflect.Value, field objectFiel
 func (reg *Registry) decodeElement(raw []byte, dst reflect.Value, field objectField) error {
 	switch {
 	case field.valid != nil:
+		// A code slice cannot distinguish a null item from an empty string.
+		if bytes.Equal(raw, nullToken) {
+			return fmt.Errorf("fhir: %w: expected a code string", ErrUnknownCode)
+		}
 		value, _, err := DecodeCode(raw, field.valid, dst.Type().Name(), DecodeLenient)
 		if err != nil {
 			return err

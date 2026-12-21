@@ -35,6 +35,7 @@ func TestDecodeModes(t *testing.T) {
 			{`{"resourceType":"Patient","contained":[{"value":"private"}]}`, "Patient.contained[0]", "private", fhir.ErrUnknownResourceType},
 			{`{"resourceType":"Patient","contact":[{},{"gender":"private"}]}`, "Patient.contact[1].gender", "private", fhir.ErrUnknownCode},
 			{`{"resourceType":"AllergyIntolerance","category":["food","private"]}`, "AllergyIntolerance.category[1]", "private", fhir.ErrUnknownCode},
+			{`{"resourceType":"AllergyIntolerance","category":["food",""]}`, "AllergyIntolerance.category[1]", "", fhir.ErrUnknownCode},
 			{`{"resourceType":"Bundle","type":"private","total":1,"entry":[{"search":{}}]}`, "Bundle.type", "private", fhir.ErrUnknownCode},
 		} {
 			t.Run(release.name+"/"+tc.path+"/"+tc.rejected, func(t *testing.T) {
@@ -61,6 +62,7 @@ func TestDecodeModes(t *testing.T) {
 				`{"resourceType":"Patient","contained":[{"resourceType":5}]}`,
 				`{"resourceType":"Patient","contained":[{"resourceType":"Patient","active":"yes"}]}`,
 				`{"resourceType":"Patient","gender":true}`,
+				`{"resourceType":"AllergyIntolerance","category":["food",null]}`,
 				`{"resourceType":"Patient","contained":[`,
 			} {
 				if got, err := release.decode([]byte(input), fhir.DecodeLenient); err == nil || got != nil {
